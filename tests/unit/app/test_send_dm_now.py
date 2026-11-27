@@ -197,7 +197,7 @@ class TestTabCrashWarnsInsteadOfFilingAnError:
              patch(f"{_OUT}.login_to_linkedin"), \
              patch(f"{_OUT}.open_addressed_composer", return_value=ADDRESSED), \
              patch(f"{_OUT}._type_dm_into_composer"), \
-             patch(f"{_OUT}.click_element_wait_retry",
+             patch(f"{_OUT}._click_dm_send",
                    side_effect=TimeoutException("Finding Send Button")), \
              patch(f"{_OUT}.time.sleep"), \
              patch(f"{_OUT}.insert_new_log") as logged, \
