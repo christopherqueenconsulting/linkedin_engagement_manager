@@ -577,7 +577,8 @@ class TestTheNewPayloadsRequireEveryKeyTheirHandlersWrite:
     @pytest.mark.parametrize("name", [
         "ActivityEntry", "ArtifactCtaAttribution", "DashboardStats", "DmTemplate",
         "EngagementTarget", "EngagementTargetSuggestion", "EngagementTargetsDetail", "GateFinding",
-        "GroupPostDraftDetail", "LeadMagnetDetail", "NewsletterDraftDetail", "NewsletterEdition",
+        "GroupPostDraftDetail", "LeadMagnetDetail", "McpInfoDetail", "McpMintDetail",
+        "McpTokenRow", "NewsletterDraftDetail", "NewsletterEdition",
         "NewsletterSettingsDetail", "NewsletterSubscriberStat", "NewsletterSubscribersDetail",
         "PlannedTask", "PlannedTasksDetail", "PostSummary", "PostsPage", "StoryBankDetail",
         "StoryEntry", "UserGroup",
@@ -661,3 +662,41 @@ class TestThePublishedSchemaDocumentsThemAll:
         detail = schema["components"]["schemas"][component]["properties"]["detail"]
         assert detail.get("$ref") or detail.get("allOf") or detail.get("items") or detail.get(
             "anyOf"), detail
+
+
+_MCP_TOKENS = _API / "routers" / "mcp_tokens.py"
+
+
+class TestTheMcpTokenPayloadsDescribeTheirHandlers:
+    """#2685: the Agents tab's three payloads, no longer spelled by hand in the SPA hook."""
+
+    def test_the_info_payload_is_what_the_handler_returns(self):
+        from cqc_lem.api.response_schemas import McpInfoDetail
+
+        assert set(McpInfoDetail.model_fields) == _returned_detail("get_mcp_info", _MCP_TOKENS)
+
+    def test_a_token_row_is_the_dict_the_handler_appends(self):
+        from cqc_lem.api.response_schemas import McpTokenRow
+
+        shapes = [s for s in _dict_literals(_handler("get_mcp_info", _MCP_TOKENS))
+                  if "session_id" in s]
+        assert shapes == [set(McpTokenRow.model_fields)]
+
+    def test_the_mint_payload_is_the_dict_mint_builds(self):
+        from cqc_lem.api.response_schemas import McpMintDetail
+
+        node = _handler("_mint", _MCP_TOKENS)
+        ret = [n for n in ast.walk(node) if isinstance(n, ast.Return)][-1]
+        assert isinstance(ret.value, ast.Dict)
+        assert set(McpMintDetail.model_fields) == {k.value for k in ret.value.keys}
+
+    @pytest.mark.parametrize("path,method", [
+        ("/api/user/mcp-token/info", "get"),
+        ("/api/user/mcp-token", "post"),
+        ("/api/user/mcp-token/rotate", "post"),
+    ])
+    def test_the_operation_names_a_narrowed_payload(self, api_client, path, method):
+        schema = api_client.get("/api/openapi.json").json()
+        ref = (schema["paths"][path][method]["responses"]["200"]["content"]["application/json"]
+               ["schema"]["$ref"])
+        assert ref.rsplit("/", 1)[-1] != "ResponseModel_dict_str__Any__"

@@ -1,15 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '../api/client'
-import type { components } from '../api/schema'
-import type { ApiEnvelope } from '../api/types'
+import type { components, paths } from '../api/schema'
+import type { ApiDetail, GetDetail } from '../api/types'
 import { useAuth } from '../contexts/useAuth'
 
 // The MCP token surface (issue #2687; the routes are P2, #2685, in api/routers/mcp_tokens.py).
 //
-// Request bodies come from the GENERATED schema. The response `detail` payloads are spelled here
-// because the routes declare `ResponseModel[dict[str, Any]]`, so the schema has nothing narrower
-// than an open object for them. TODO(#2685): drop these three shapes for `GetDetail` / `ApiDetail`
-// once the routes declare typed response models.
+// Both halves come from the GENERATED schema: request bodies from the request models, response
+// `detail` payloads from the narrowed models the routes document (`api/response_schemas.py`).
+// `calls_7d` is null when Redis could not be read: unknown, which is not the same as 0 calls.
 
 type Schemas = components['schemas']
 
@@ -18,37 +17,15 @@ export type McpRotateRequest = Omit<Schemas['McpTokenRotateRequest'], 'session_t
 
 export type McpScope = 'mcp' | 'mcp_outreach'
 
-export interface McpTokenRow {
-  session_id: number
-  label: string | null
-  scope: McpScope | string
-  created_at: string | null
-  last_seen_at: string | null
-  expires_at: string | null
-  revoked: boolean
-  expired: boolean
-  /** null = Redis could not be read: unknown, which is not the same thing as 0 calls. */
-  calls_7d: number | null
-  last_client_name: string | null
-}
+export type McpTokenRow = Schemas['McpTokenRow']
 
-export interface McpInfo {
-  enabled: boolean
-  /** null when the server has no public base URL configured: there is nothing to connect to. */
-  mcp_url: string | null
-  tokens: McpTokenRow[]
-}
+/** `mcp_url` is null when the server has no public base URL: there is nothing to connect to. */
+export type McpInfo = GetDetail<'/api/user/mcp-token/info'>
 
 /** The ONLY response that carries a token. It is returned to the caller and never cached. */
-export interface McpMintResponse {
-  session_token: string
-  session_id: number
-  mcp_url: string | null
-  expires_at: string | null
-  label: string
-  scope: McpScope | string
-  ttl_days: number
-}
+export type McpMintResponse = ApiDetail<paths['/api/user/mcp-token']['post']>
+// Rotate documents the same payload; the hook returns it as a mint response.
+export type McpRotateResponse = ApiDetail<paths['/api/user/mcp-token/rotate']['post']>
 
 export const MCP_INFO_KEY = 'mcp-info'
 
@@ -84,7 +61,7 @@ export function useMcpCredentials() {
     queryKey: [MCP_INFO_KEY, sessionToken],
     queryFn: () =>
       api
-        .get<ApiEnvelope<McpInfo>>(`/user/mcp-token/info?session_token=${encodeURIComponent(sessionToken!)}`)
+        .get<{ detail: McpInfo }>(`/user/mcp-token/info?session_token=${encodeURIComponent(sessionToken!)}`)
         .then((r) => r.data.detail),
     enabled: !!sessionToken,
     staleTime: 30 * 1000,
@@ -95,13 +72,13 @@ export function useMcpCredentials() {
 
   async function mint(body: McpMintRequest): Promise<McpMintResponse> {
     const payload: Schemas['McpTokenRequest'] = { session_token: sessionToken, ...body }
-    const r = await api.post<ApiEnvelope<McpMintResponse>>('/user/mcp-token', payload)
+    const r = await api.post<{ detail: McpMintResponse }>('/user/mcp-token', payload)
     return r.data.detail
   }
 
   async function rotate(sessionId: number): Promise<McpMintResponse> {
     const payload: Schemas['McpTokenRotateRequest'] = { session_token: sessionToken, session_id: sessionId }
-    const r = await api.post<ApiEnvelope<McpMintResponse>>('/user/mcp-token/rotate', payload)
+    const r = await api.post<{ detail: McpRotateResponse }>('/user/mcp-token/rotate', payload)
     return r.data.detail
   }
 

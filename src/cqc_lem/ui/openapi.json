@@ -4539,6 +4539,91 @@
         "title": "McpGeneratePostRequest",
         "type": "object"
       },
+      "McpInfoDetail": {
+        "description": "`detail` of `GET /user/mcp-token/info`. `mcp_url` is None when no public base URL is set.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "mcp_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Url"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/McpTokenRow"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "mcp_url",
+          "tokens"
+        ],
+        "title": "McpInfoDetail",
+        "type": "object"
+      },
+      "McpMintDetail": {
+        "description": "`detail` of `POST /user/mcp-token` and `/rotate` \u2014 the ONLY response that carries a token.",
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "mcp_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Url"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "integer"
+          },
+          "session_token": {
+            "title": "Session Token",
+            "type": "string"
+          },
+          "ttl_days": {
+            "title": "Ttl Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_token",
+          "session_id",
+          "mcp_url",
+          "expires_at",
+          "label",
+          "scope",
+          "ttl_days"
+        ],
+        "title": "McpMintDetail",
+        "type": "object"
+      },
       "McpPostMediaRequest": {
         "additionalProperties": false,
         "description": "Body of `POST /user/mcp-spend/post-image` and `/post-video`.",
@@ -4634,6 +4719,107 @@
           "session_id"
         ],
         "title": "McpTokenRotateRequest",
+        "type": "object"
+      },
+      "McpTokenRow": {
+        "description": "One MCP token on `GET /user/mcp-token/info` \u2014 token-free: an id, a label and dates.\n\n`calls_7d` and `last_client_name` come from Redis and are None, never 0, when it cannot be read.",
+        "properties": {
+          "calls_7d": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calls 7D"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "last_client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Client Name"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "label",
+          "scope",
+          "created_at",
+          "last_seen_at",
+          "expires_at",
+          "revoked",
+          "expired",
+          "calls_7d",
+          "last_client_name"
+        ],
+        "title": "McpTokenRow",
         "type": "object"
       },
       "NewsletterCoverDecisionRequest": {
@@ -6952,6 +7138,40 @@
           "detail"
         ],
         "title": "ResponseModel[List[UserGroup]]",
+        "type": "object"
+      },
+      "ResponseModel_McpInfoDetail_": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/McpInfoDetail"
+          },
+          "status_code": {
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status_code",
+          "detail"
+        ],
+        "title": "ResponseModel[McpInfoDetail]",
+        "type": "object"
+      },
+      "ResponseModel_McpMintDetail_": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/McpMintDetail"
+          },
+          "status_code": {
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status_code",
+          "detail"
+        ],
+        "title": "ResponseModel[McpMintDetail]",
         "type": "object"
       },
       "ResponseModel_NewsletterDraftDetail_": {
@@ -15363,7 +15583,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResponseModel_dict_str__Any__"
+                  "$ref": "#/components/schemas/ResponseModel_McpMintDetail_"
                 }
               }
             },
@@ -15481,7 +15701,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResponseModel_dict_str__Any__"
+                  "$ref": "#/components/schemas/ResponseModel_McpInfoDetail_"
                 }
               }
             },
@@ -15526,7 +15746,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResponseModel_dict_str__Any__"
+                  "$ref": "#/components/schemas/ResponseModel_McpMintDetail_"
                 }
               }
             },

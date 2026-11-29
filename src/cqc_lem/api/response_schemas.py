@@ -48,6 +48,9 @@ __all__ = [
     "GroupPostDraftDetail",
     "IcpDefinitionDetail",
     "LeadMagnetDetail",
+    "McpInfoDetail",
+    "McpMintDetail",
+    "McpTokenRow",
     "NewsletterDraftDetail",
     "NewsletterEdition",
     "NewsletterSettingsDetail",
@@ -533,6 +536,44 @@ class LeadMagnetDetail(BaseModel):
     enabled: bool
     keyword: Optional[str]
     message: Optional[str]
+
+
+class McpTokenRow(BaseModel):
+    """One MCP token on `GET /user/mcp-token/info` — token-free: an id, a label and dates.
+
+    `calls_7d` and `last_client_name` come from Redis and are None, never 0, when it cannot be read.
+    """
+
+    session_id: int
+    label: Optional[str]
+    scope: str
+    created_at: Optional[str]
+    last_seen_at: Optional[str]
+    expires_at: Optional[str]
+    revoked: bool
+    expired: bool
+    calls_7d: Optional[int]
+    last_client_name: Optional[str]
+
+
+class McpInfoDetail(BaseModel):
+    """`detail` of `GET /user/mcp-token/info`. `mcp_url` is None when no public base URL is set."""
+
+    enabled: bool
+    mcp_url: Optional[str]
+    tokens: List[McpTokenRow]
+
+
+class McpMintDetail(BaseModel):
+    """`detail` of `POST /user/mcp-token` and `/rotate` — the ONLY response that carries a token."""
+
+    session_token: str
+    session_id: int
+    mcp_url: Optional[str]
+    expires_at: str
+    label: str
+    scope: str
+    ttl_days: int
 
 
 class DashboardStats(BaseModel):
