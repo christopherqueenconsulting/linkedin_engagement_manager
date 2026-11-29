@@ -658,8 +658,14 @@ def auto_scrape_post_stats(self, user_id: int) -> str:
             return lane_result(landed_or_no_op(api_captured),
                                "Skipped browser fallback — proxy tunnel failed" if api_captured else
                                "Skipped — proxy tunnel failed")
-        log_error("Error getting profile for post stats", exc=e, user_id=user_id,
-                  task_name="auto_scrape_post_stats")
+        if isinstance(e, TimeoutException) and "Finding Username Field" in str(e):
+            # DEBUG: `login_to_linkedin` already warned with the page it saw; an ERROR here filed a
+            # second `$exception` for the same event, and the next beat retries (#2877).
+            log_debug("Post stats scrape skipped — LinkedIn login did not complete", exc=e,
+                      user_id=user_id, task_name="auto_scrape_post_stats")
+        else:
+            log_error("Error getting profile for post stats", exc=e, user_id=user_id,
+                      task_name="auto_scrape_post_stats")
         if api_captured:
             return lane_result(landed_or_no_op(api_captured),
                                f"Community API updated {api_captured} post(s); browser fallback failed")

@@ -192,3 +192,31 @@ class TestProxyTunnelFailure:
             result = posting.auto_scrape_post_stats.run(user_id=1)
         warn.assert_called_once()
         assert "proxy tunnel failed" in str(result)
+
+
+class TestLoginFormTimeout:
+    """#2877: a login-form timeout was warned at the source; the sweep must not file an ERROR."""
+
+    def _run(self, exc):
+        from contextlib import ExitStack
+        with ExitStack() as es:
+            for p in _sweep_patches({"side_effect": exc}):
+                es.enter_context(p)
+            err = es.enter_context(patch(f"{_POST}.log_error"))
+            dbg = es.enter_context(patch(f"{_POST}.log_debug"))
+            from cqc_lem.app.task_outcome import LaneTaskFailed
+            with pytest.raises(LaneTaskFailed):
+                posting.auto_scrape_post_stats.run(user_id=1)
+        return err, dbg
+
+    def test_login_form_timeout_is_debug_not_error(self):
+        from selenium.common.exceptions import TimeoutException
+        err, dbg = self._run(TimeoutException("Finding Username Field"))
+        err.assert_not_called()
+        dbg.assert_called_once()
+
+    def test_other_timeout_still_errors(self):
+        from selenium.common.exceptions import TimeoutException
+        err, dbg = self._run(TimeoutException("Finding Password Field"))
+        err.assert_called_once()
+        dbg.assert_not_called()
