@@ -33,6 +33,7 @@ from cqc_lem.api.mcp.lifespan import MCP_PATH
 from cqc_lem.api.mcp.limits import claim_mint, read_activity
 from cqc_lem.api.mcp.notify import notify_token_event
 from cqc_lem.api.models import ResponseModel, SessionTokenField
+from cqc_lem.api.response_schemas import McpInfoDetail, McpMintDetail
 from cqc_lem.api.spa_assets import public_base_url
 from cqc_lem.utilities.auth_factors import has_strong_factor
 from cqc_lem.utilities.db import (
@@ -153,7 +154,7 @@ def _mint(user_id: int, label: str, scope: str, ttl_days: int,
 
 
 @router.post("", responses={
-    200: {"description": "Token minted; shown once"},
+    200: {"description": "Token minted; shown once", "model": ResponseModel[McpMintDetail]},
     401: {"description": "Invalid or expired session"},
     403: {"description": "Step-up required, or no strong factor enrolled"},
     404: {"description": "The MCP server is not enabled for this account"},
@@ -195,7 +196,8 @@ def _granted_ttl_days(row: dict[str, Any]) -> int:
 
 
 @router.post("/rotate", responses={
-    200: {"description": "Old token revoked, new token minted; shown once"},
+    200: {"description": "Old token revoked, new token minted; shown once",
+          "model": ResponseModel[McpMintDetail]},
     401: {"description": "Invalid or expired session"},
     403: {"description": "Step-up required, or no strong factor enrolled"},
     404: {"description": "No such live agent token on this account, or the server is not enabled"},
@@ -238,7 +240,8 @@ def rotate_mcp_token(request: McpTokenRotateRequest,
 
 
 @router.get("/info", responses={
-    200: {"description": "Whether the MCP server is enabled, its URL, and this account's tokens"},
+    200: {"description": "Whether the MCP server is enabled, its URL, and this account's tokens",
+          "model": ResponseModel[McpInfoDetail]},
     401: {"description": "Invalid or expired session"},
     503: {"description": "The token list could not be read"},
 })

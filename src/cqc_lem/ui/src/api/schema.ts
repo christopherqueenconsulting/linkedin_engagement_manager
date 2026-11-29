@@ -6232,6 +6232,38 @@ export interface components {
             topic: string;
         };
         /**
+         * McpInfoDetail
+         * @description `detail` of `GET /user/mcp-token/info`. `mcp_url` is None when no public base URL is set.
+         */
+        McpInfoDetail: {
+            /** Enabled */
+            enabled: boolean;
+            /** Mcp Url */
+            mcp_url: string | null;
+            /** Tokens */
+            tokens: components["schemas"]["McpTokenRow"][];
+        };
+        /**
+         * McpMintDetail
+         * @description `detail` of `POST /user/mcp-token` and `/rotate` — the ONLY response that carries a token.
+         */
+        McpMintDetail: {
+            /** Expires At */
+            expires_at: string;
+            /** Label */
+            label: string;
+            /** Mcp Url */
+            mcp_url: string | null;
+            /** Scope */
+            scope: string;
+            /** Session Id */
+            session_id: number;
+            /** Session Token */
+            session_token: string;
+            /** Ttl Days */
+            ttl_days: number;
+        };
+        /**
          * McpPostMediaRequest
          * @description Body of `POST /user/mcp-spend/post-image` and `/post-video`.
          */
@@ -6271,6 +6303,34 @@ export interface components {
             session_id: number;
             /** Session Token */
             session_token?: string | null;
+        };
+        /**
+         * McpTokenRow
+         * @description One MCP token on `GET /user/mcp-token/info` — token-free: an id, a label and dates.
+         *
+         *     `calls_7d` and `last_client_name` come from Redis and are None, never 0, when it cannot be read.
+         */
+        McpTokenRow: {
+            /** Calls 7D */
+            calls_7d: number | null;
+            /** Created At */
+            created_at: string | null;
+            /** Expired */
+            expired: boolean;
+            /** Expires At */
+            expires_at: string | null;
+            /** Label */
+            label: string | null;
+            /** Last Client Name */
+            last_client_name: string | null;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Revoked */
+            revoked: boolean;
+            /** Scope */
+            scope: string;
+            /** Session Id */
+            session_id: number;
         };
         /**
          * NewsletterCoverDecisionRequest
@@ -7177,6 +7237,18 @@ export interface components {
         ResponseModel_List_UserGroup__: {
             /** Detail */
             detail: components["schemas"]["UserGroup"][];
+            /** Status Code */
+            status_code: number;
+        };
+        /** ResponseModel[McpInfoDetail] */
+        ResponseModel_McpInfoDetail_: {
+            detail: components["schemas"]["McpInfoDetail"];
+            /** Status Code */
+            status_code: number;
+        };
+        /** ResponseModel[McpMintDetail] */
+        ResponseModel_McpMintDetail_: {
+            detail: components["schemas"]["McpMintDetail"];
             /** Status Code */
             status_code: number;
         };
@@ -13212,7 +13284,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ResponseModel_dict_str__Any__"];
+                    "application/json": components["schemas"]["ResponseModel_McpMintDetail_"];
                 };
             };
             /** @description Invalid or expired session */
@@ -13330,7 +13402,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ResponseModel_dict_str__Any__"];
+                    "application/json": components["schemas"]["ResponseModel_McpInfoDetail_"];
                 };
             };
             /** @description Invalid or expired session */
@@ -13377,7 +13449,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ResponseModel_dict_str__Any__"];
+                    "application/json": components["schemas"]["ResponseModel_McpMintDetail_"];
                 };
             };
             /** @description Invalid or expired session */
