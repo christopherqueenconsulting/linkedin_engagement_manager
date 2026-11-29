@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.227.5](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.227.4...v0.227.5) (2026-11-29)
+
+
+### Bug Fixes
+
+* **errors:** post-stats login-form timeout logs DEBUG, not ERROR (closes [#2877](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2877)) ([#2880](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2880)) ([4c88ace](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/4c88ace79cf907e621adbfcf5a5f5490e74c4d72))
+* **errors:** stale-invite login-form timeout logs DEBUG (closes [#2878](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2878)) ([#2879](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2879)) ([d9d63f3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/d9d63f3f341064b83b889b8af06dca9f8ad5cec1))
+* **errors:** stale-invite login-form timeout logs DEBUG, not ERROR (closes [#2878](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2878)) ([d9d63f3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/d9d63f3f341064b83b889b8af06dca9f8ad5cec1))
+
 ## [0.227.4](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.227.3...v0.227.4) (2026-11-28)
 
 
