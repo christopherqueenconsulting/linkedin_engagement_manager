@@ -106,3 +106,26 @@ class TestCleanStaleInvites:
         assert error.called
         quit_driver.assert_called_once_with(driver)
         track.assert_called_once()
+
+    @pytest.mark.parametrize("message,expect_error", [
+        ("Message: Finding Username Field", False),
+        ("Message: Finding Password Field", True),
+    ])
+    def test_login_form_timeout_is_debug_other_timeouts_still_error(self, message, expect_error):
+        from selenium.common import TimeoutException
+
+        from cqc_lem.app.engagement.invites import clean_stale_invites
+        driver = MagicMock()
+        with patch(f"{_INV}.plan_withdrawals", return_value=_plan(allowance=3, status="withdrew")), \
+                patch(f"{_INV}.get_driver_wait_pair", return_value=(driver, MagicMock())), \
+                patch(f"{_INV}.get_user_password_pair_by_id", return_value=("a@b.c", "pw")), \
+                patch(f"{_INV}.login_to_linkedin", side_effect=TimeoutException(message)), \
+                patch(f"{_INV}.quit_gracefully") as quit_driver, \
+                patch(f"{_INV}.log_error") as error, \
+                patch(f"{_INV}.log_debug") as debug, \
+                patch(f"{_INV}.track_stale_invite_run"):
+            result = clean_stale_invites.run(user_id=5)
+        assert result["status"] == "failed"
+        assert error.called is expect_error
+        assert debug.called is (not expect_error)
+        quit_driver.assert_called_once_with(driver)

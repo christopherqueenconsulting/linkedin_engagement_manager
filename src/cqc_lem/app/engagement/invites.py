@@ -182,6 +182,18 @@ def clean_stale_invites(self, user_id: int):
         report = {"status": WITHDRAW_STATUS_PAUSED, "cap": plan["cap"],
                   "withdrawn_today": plan["withdrawn_today"],
                   "threshold_days": plan["threshold_days"]}
+    except TimeoutException as e:
+        if "Finding Username Field" not in str(e):
+            # Only the login-form miss has already warned (helper.login_to_linkedin, #1908); any
+            # other timeout is unwarned, so it must still file an error.
+            log_error("Error while withdrawing stale invites", exc=e, user_id=user_id,
+                      task_name=task_name, action_type="invite")
+        else:
+            log_debug("Stale-invite withdrawal skipped — LinkedIn login did not complete", exc=e,
+                      user_id=user_id, task_name=task_name, action_type="invite")
+        report = {"status": WITHDRAW_STATUS_FAILED, "cap": plan["cap"],
+                  "withdrawn_today": plan["withdrawn_today"],
+                  "threshold_days": plan["threshold_days"]}
     except Exception as e:
         log_error("Error while withdrawing stale invites", exc=e, user_id=user_id,
                   task_name=task_name, action_type="invite")
