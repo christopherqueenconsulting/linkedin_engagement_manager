@@ -172,6 +172,7 @@ from cqc_lem.utilities.engagement_mode import (
     save_suggestion,
     skip_browser_lane,
     suggestion_exists,
+    suggestion_saved_message,
 )
 from cqc_lem.utilities.engagement_window import (
     PRE_POST_TASK_COMMENTING,
@@ -343,13 +344,13 @@ def comment_on_post(self, user_id: int, post_link: str, comment_text: str):
     `post_comment_inline` returns True only once the comment is verifiably posted, so the task no
     longer reports a typed-but-unsubmitted comment as a comment.
 
-    A suggest-only account (issue #2367) gets the drafted comment stored as a suggestion instead —
-    no claim, no log row, no browser.
+    A suggest-only account (issue #2367), or one with no usable proxy, gets the drafted comment
+    stored as a suggestion instead — no claim, no log row, no browser.
     """
-    if skip_browser_lane(user_id, "comment_on_post"):
+    if skipped := skip_browser_lane(user_id, "comment_on_post"):
         save_suggestion(user_id, EngagementSuggestionKind.COMMENT, "comment_on_post", comment_text,
                         dedup_key=comment_suggestion_key(post_link), target_url=post_link)
-        return SUGGESTION_SAVED_MESSAGE
+        return suggestion_saved_message(skipped)
     # Check the database logs / claim ledger to make sure user hasn't already commented here.
     if has_user_commented_on_post_url(user_id, post_link) or has_commented_post(user_id, post_link):
         # DEBUG on both guards below: the claim ledger exists BECAUSE this task is re-dispatched

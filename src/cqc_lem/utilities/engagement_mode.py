@@ -54,6 +54,8 @@ from cqc_lem.utilities.proxy import PROXY_READY, PROXY_REQUIRED_SKIP_MESSAGE, pr
 SUGGEST_ONLY_SKIP_MESSAGE = "Skipped — suggest-only engagement mode"
 #: What a send task returns when it stored its draft as a suggestion instead of sending it.
 SUGGESTION_SAVED_MESSAGE = "Saved as a suggestion — suggest-only engagement mode"
+#: What a send task returns when it stored its draft because the account has no usable proxy.
+PROXY_SUGGESTION_SAVED_MESSAGE = "Saved as a suggestion — no usable proxy for this account"
 #: What a draft-storing lane returns when it could not read the mode, and so did nothing.
 ENGAGEMENT_MODE_UNREADABLE_MESSAGE = "Deferred — engagement mode unreadable"
 #: What a queue-fed send lane returns when it completed a row as a dry run on a sandbox account.
@@ -323,6 +325,21 @@ def skip_browser_lane(user_id: Optional[int], task_name: str) -> Optional[str]:
         f"{task_name} skipped — no usable proxy for this account ({state})", user_id=user_id,
         task_name=task_name)
     return PROXY_REQUIRED_SKIP_MESSAGE
+
+
+def suggestion_saved_message(skip_reason: str) -> str:
+    """The result a send task returns after storing its draft instead of sending it.
+
+    Args:
+        skip_reason: what `skip_browser_lane` returned, naming the gate that stopped the send.
+
+    Returns:
+        `PROXY_SUGGESTION_SAVED_MESSAGE` when the proxy gate stopped it, else
+        `SUGGESTION_SAVED_MESSAGE`, so the Celery result names the right gate.
+    """
+    if skip_reason == PROXY_REQUIRED_SKIP_MESSAGE:
+        return PROXY_SUGGESTION_SAVED_MESSAGE
+    return SUGGESTION_SAVED_MESSAGE
 
 
 def require_browser_automation(user_id: Optional[int], session_name: str) -> None:

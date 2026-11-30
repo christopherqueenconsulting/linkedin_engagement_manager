@@ -209,6 +209,29 @@ class TestNoBrowserForAnAccountWithoutAUsableProxy:
         remote.assert_not_called()
 
 
+    @pytest.mark.parametrize("read", _NO_USABLE_PROXY)
+    @pytest.mark.parametrize("module,name,kwargs,kind,body,target", _SAVE_LANES,
+                             ids=[lane[1] for lane in _SAVE_LANES])
+    def test_a_finished_draft_is_kept_and_names_the_proxy(self, module, name, kwargs, kind, body,
+                                                          target, read):
+        from cqc_lem.utilities.db import ProxyRead
+        from cqc_lem.utilities.engagement_mode import PROXY_SUGGESTION_SAVED_MESSAGE
+
+        with ExitStack() as stack:
+            stack.enter_context(patch(_MODE, return_value=_state("automate")))
+            stack.enter_context(patch("cqc_lem.utilities.proxy.read_user_proxy",
+                                      return_value=ProxyRead(**read)))
+            driver, remote = _browser_tripwires(stack)
+            store = stack.enter_context(patch(
+                "cqc_lem.utilities.engagement_mode.insert_engagement_suggestion", return_value=True))
+            result = _task(module, name).run(**kwargs)
+        assert result == PROXY_SUGGESTION_SAVED_MESSAGE
+        assert result != SUGGESTION_SAVED_MESSAGE
+        driver.assert_not_called()
+        remote.assert_not_called()
+        store.assert_called_once()
+        assert store.call_args[0][3] == body
+
 _DRY_RUN_WRITERS = {
     "send_scheduled_dm": "cqc_lem.utilities.db.update_scheduled_dm_status",
     "send_connection_request": "cqc_lem.utilities.db.update_connection_request_status",

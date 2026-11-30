@@ -214,11 +214,11 @@ from cqc_lem.utilities.demo_mode import DemoModeError
 from cqc_lem.utilities.dm_templates import _draft_connect_note, render_dm_placeholders
 from cqc_lem.utilities.engagement_mode import (
     SANDBOX_DRY_RUN_MESSAGE,
-    SUGGESTION_SAVED_MESSAGE,
     dm_suggestion_key,
     sandbox_dry_run,
     save_suggestion,
     skip_browser_lane,
+    suggestion_saved_message,
 )
 from cqc_lem.utilities.engagement_window import (
     PRE_POST_TASK_VIEWER,
@@ -3148,12 +3148,13 @@ def send_dm_now(user_id: int, profile_url: str, message: str, person_name: str =
 def send_private_dm(self, user_id: int, profile_url: str, message: str):
     """Send dm message to a profile. Must be a 1st connection.
 
-    A suggest-only account (issue #2367) gets the message stored as a suggestion instead.
+    A suggest-only account (issue #2367), or one with no usable proxy, gets the message stored as a
+    suggestion instead.
     """
-    if skip_browser_lane(user_id, "send_private_dm"):
+    if skipped := skip_browser_lane(user_id, "send_private_dm"):
         save_suggestion(user_id, EngagementSuggestionKind.DM, "send_private_dm", message,
                         dedup_key=dm_suggestion_key(profile_url, message), target_url=profile_url)
-        return SUGGESTION_SAVED_MESSAGE
+        return suggestion_saved_message(skipped)
     dm_sent = send_dm_now(user_id, profile_url, message)
     result = "DM Sent Successfully" if dm_sent else "DM Failed"
     # A task wrapper is a caller (#1038): every way send_dm_now can fail already logged itself —
