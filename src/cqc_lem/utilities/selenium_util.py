@@ -699,12 +699,10 @@ def apply_proxy(options: Options, proxy_url: str, user_id: Optional[int] = None)
     Raises:
         ProxyRequired: `proxy_url` has no host or an unreadable port, so no route can be built.
     """
+    from cqc_lem.utilities.proxy import proxy_host_port
     parsed = urlparse(proxy_url or "")
     scheme = parsed.scheme or "http"
-    try:
-        host, port = parsed.hostname or "", parsed.port
-    except ValueError:  # a port that is not a number, or out of range
-        host, port = "", None
+    host, port = proxy_host_port(proxy_url)
     if not host:
         # WARNING: a saved proxy nothing can route is a configuration fault the user has to fix,
         # and it blocks every browser lane for the account until they do. The URL itself is not

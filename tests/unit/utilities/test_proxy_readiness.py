@@ -44,6 +44,26 @@ class TestProxyReadiness:
         with _read(PROXY_STATE_SET, None):
             assert proxy.proxy_readiness(7) == proxy.PROXY_UNREADABLE
 
+    @pytest.mark.parametrize("url", [
+        "http://:3128",                      # no host
+        "http://u:p@",                       # credentials, no host
+        "http://home.proxy.example:notaport",  # a port that is not a number
+        "http://home.proxy.example:99999",   # a port out of range
+    ])
+    def test_a_decryptable_url_apply_proxy_cannot_route_is_unreadable(self, url):
+        """Same parser as `apply_proxy`: a URL the seam would refuse is never reported `ready`."""
+        with _read(PROXY_STATE_SET, url):
+            assert proxy.proxy_readiness(7) == proxy.PROXY_UNREADABLE
+            with pytest.raises(proxy.ProxyRequired) as refused:
+                proxy.require_user_proxy(7, "Post Comment")
+        assert refused.value.state == proxy.PROXY_UNREADABLE
+
+    def test_readiness_and_apply_proxy_share_one_parser(self):
+        assert proxy.proxy_host_port(_URL) == ("home.proxy.example", 3128)
+        assert proxy.proxy_host_port("http://home.proxy.example") == ("home.proxy.example", None)
+        assert proxy.proxy_host_port("http://h:bad") == ("", None)
+        assert proxy.proxy_host_port(None) == ("", None)
+
     def test_a_reader_that_raises_is_unreadable_and_warns_once(self):
         with patch(_READ, side_effect=TypeError("unset DB port")), \
              patch("cqc_lem.utilities.proxy.log_warning") as warn:

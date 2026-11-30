@@ -41,7 +41,7 @@ class TestSkipBrowserLane:
         with _no_proxy(state), \
              patch("cqc_lem.utilities.engagement_mode.log_debug") as debug, \
              patch("cqc_lem.utilities.engagement_mode.log_warning") as warn:
-            assert em.skip_browser_lane(3, "automate_commenting") is True
+            assert em.skip_browser_lane(3, "automate_commenting") == PROXY_REQUIRED_SKIP_MESSAGE
         debug.assert_called_once()
         message = debug.call_args.args[0]
         assert "automate_commenting skipped — no usable proxy" in message
@@ -51,7 +51,7 @@ class TestSkipBrowserLane:
 
     def test_the_default_saved_proxy_runs_the_lane(self):
         with patch("cqc_lem.utilities.engagement_mode.log_debug") as debug:
-            assert em.skip_browser_lane(3, "automate_commenting") is False
+            assert em.skip_browser_lane(3, "automate_commenting") is None
         debug.assert_not_called()
 
     def test_the_first_proxy_skip_of_the_day_is_info_and_the_rest_debug(self):
@@ -74,7 +74,7 @@ class TestSkipBrowserLane:
     def test_a_suggest_account_is_skipped_by_its_mode_without_reading_the_proxy(self):
         with _suggest(), patch(_READ) as read, \
              patch("cqc_lem.utilities.engagement_mode.log_debug") as debug:
-            assert em.skip_browser_lane(3, "automate_commenting") is True
+            assert em.skip_browser_lane(3, "automate_commenting") == em.SUGGEST_ONLY_SKIP_MESSAGE
         read.assert_not_called()
         assert "suggest-only" in debug.call_args.args[0]
 

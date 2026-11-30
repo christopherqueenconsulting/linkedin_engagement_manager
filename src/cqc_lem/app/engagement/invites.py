@@ -70,7 +70,6 @@ from cqc_lem.utilities.db import (
 from cqc_lem.utilities.demo_mode import DemoModeError
 from cqc_lem.utilities.engagement_mode import (
     SANDBOX_DRY_RUN_MESSAGE,
-    SUGGEST_ONLY_SKIP_MESSAGE,
     sandbox_dry_run,
     skip_browser_lane,
 )
@@ -135,8 +134,8 @@ def clean_stale_invites(self, user_id: int):
     discovering that is a slot an engagement lane needed. Returns the run report so a Flower run and
     the `stale_invite_run` event tell the same story.
     """
-    if skip_browser_lane(user_id, "clean_stale_invites"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "clean_stale_invites"):
+        return skipped
     task_name = "clean_stale_invites"
 
     plan = plan_withdrawals(user_id)
@@ -1774,8 +1773,8 @@ def invite_to_connect(self, user_id: int, profile_url: str, message: str = None,
     `source` is the `connection_requests.source` of the ledger row a confirmed send writes. It is
     optional so a message queued before it existed still runs.
     """
-    if skip_browser_lane(user_id, "invite_to_connect"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "invite_to_connect"):
+        return skipped
     try:
         sent, reason = invite_to_connect_now(user_id, profile_url, message)
     except LinkedInRateLimited as e:
@@ -1812,8 +1811,8 @@ def send_roster_connect_invite(self, user_id: int, profile_url: str, message: st
     move it: a send that could not happen at all — throttled, nothing reached LinkedIn — hands the
     target back to the ladder, and a real failure is terminal ('failed'), never auto-retried.
     """
-    if skip_browser_lane(user_id, "send_roster_connect_invite"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "send_roster_connect_invite"):
+        return skipped
     try:
         sent, reason = invite_to_connect_now(user_id, profile_url, message)
     except LinkedInRateLimited as e:
@@ -1926,8 +1925,8 @@ def send_connection_request(self, request_id: int):
         # Before the acquisition hold and the caps: a sandbox row is completed, never held or counted.
         update_connection_request_status(request_id, ConnectionRequestStatus.SENT)
         return f"Connection request {request_id}: {SANDBOX_DRY_RUN_MESSAGE}"
-    if skip_browser_lane(user_id, "send_connection_request"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "send_connection_request"):
+        return skipped
     # Real dispatches this row has already spent. The three defers below add nothing to it — they
     # never reach LinkedIn — which is what makes `attempts == 0` mean "not attempted" on the event.
     attempts_before = int(req.get("attempts") or 0)
@@ -2050,8 +2049,8 @@ def automate_invites_to_company_page_for_user(self, user_id: int):
     discover that is a slot an engagement lane needed. A paused account stands down here too — page
     invites are discretionary amplification, never a response owed to someone.
     """
-    if skip_browser_lane(user_id, "automate_invites_to_company_page_for_user"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "automate_invites_to_company_page_for_user"):
+        return skipped
     task_name = "automate_invites_to_company_page_for_user"
 
     if is_automation_paused():

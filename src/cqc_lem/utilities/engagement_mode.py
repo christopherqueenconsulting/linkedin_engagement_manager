@@ -48,9 +48,9 @@ from cqc_lem.utilities.db import (
     insert_engagement_suggestion,
 )
 from cqc_lem.utilities.logger import log_debug, log_info, log_warning
-from cqc_lem.utilities.proxy import PROXY_READY, proxy_readiness
+from cqc_lem.utilities.proxy import PROXY_READY, PROXY_REQUIRED_SKIP_MESSAGE, proxy_readiness
 
-#: What a skipped lane task returns, so a Celery result reads the same on every lane.
+#: What a lane task skipped by the mode returns (via `skip_browser_lane`), the same on every lane.
 SUGGEST_ONLY_SKIP_MESSAGE = "Skipped — suggest-only engagement mode"
 #: What a send task returns when it stored its draft as a suggestion instead of sending it.
 SUGGESTION_SAVED_MESSAGE = "Saved as a suggestion — suggest-only engagement mode"
@@ -288,8 +288,8 @@ def _claim_daily_skip_log(user_id: Optional[int], reason: str = "engagement_mode
         return False
 
 
-def skip_browser_lane(user_id: Optional[int], task_name: str) -> bool:
-    """True when a Selenium lane must not run for this user, and logs the skip.
+def skip_browser_lane(user_id: Optional[int], task_name: str) -> Optional[str]:
+    """The reason a Selenium lane must not run for this user (truthy), or None; logs the skip.
 
     Two gates, each with its own message: the engagement mode (suggest-only, issue #2367) and the
     account's own proxy (`proxy.proxy_readiness`, per-user proxy plan) — a browser lane runs only
@@ -306,21 +306,23 @@ def skip_browser_lane(user_id: Optional[int], task_name: str) -> bool:
         task_name: the lane, for the log line.
 
     Returns:
-        True for a suggest-mode (or unreadable) account, or one with no usable proxy — the caller
-        returns without touching LinkedIn. False for an `automate` account with its own proxy.
+        The skip message a lane task returns as its result — `SUGGEST_ONLY_SKIP_MESSAGE` for a
+        suggest-mode (or unreadable) account, `PROXY_REQUIRED_SKIP_MESSAGE` for one with no usable
+        proxy — so the Celery result names the gate that stopped it. None for an `automate` account
+        with its own proxy.
     """
     if not browser_automation_allowed(user_id):
         (log_info if _claim_daily_skip_log(user_id) else log_debug)(
             f"{task_name} skipped — suggest-only engagement mode", user_id=user_id,
             task_name=task_name)
-        return True
+        return SUGGEST_ONLY_SKIP_MESSAGE
     state = proxy_readiness(user_id)
     if state == PROXY_READY:
-        return False
+        return None
     (log_info if _claim_daily_skip_log(user_id, "proxy_required") else log_debug)(
         f"{task_name} skipped — no usable proxy for this account ({state})", user_id=user_id,
         task_name=task_name)
-    return True
+    return PROXY_REQUIRED_SKIP_MESSAGE
 
 
 def require_browser_automation(user_id: Optional[int], session_name: str) -> None:

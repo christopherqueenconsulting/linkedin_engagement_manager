@@ -101,7 +101,7 @@ class TestTheLaneSkipIsAnExpectedNoOp:
         with patch(_MODE, return_value=_state("suggest")), \
              patch("cqc_lem.utilities.engagement_mode.log_debug") as debug, \
              patch("cqc_lem.utilities.engagement_mode.log_warning") as warn:
-            assert em.skip_browser_lane(3, "automate_commenting") is True
+            assert em.skip_browser_lane(3, "automate_commenting") == em.SUGGEST_ONLY_SKIP_MESSAGE
         debug.assert_called_once()
         assert debug.call_args.kwargs == {"user_id": 3, "task_name": "automate_commenting"}
         warn.assert_not_called()
@@ -131,14 +131,14 @@ class TestTheLaneSkipIsAnExpectedNoOp:
              patch("cqc_lem.utilities.linkedin.rate_limit.shared_redis_client", return_value=redis), \
              patch("cqc_lem.utilities.engagement_mode.log_info") as info, \
              patch("cqc_lem.utilities.engagement_mode.log_debug") as debug:
-            assert em.skip_browser_lane(3, "automate_commenting") is True
+            assert em.skip_browser_lane(3, "automate_commenting") == em.SUGGEST_ONLY_SKIP_MESSAGE
         info.assert_not_called()
         debug.assert_called_once()
 
     def test_an_automate_account_is_not_skipped_and_logs_nothing(self):
         with patch(_MODE, return_value=_state("automate")), \
              patch("cqc_lem.utilities.engagement_mode.log_debug") as debug:
-            assert em.skip_browser_lane(3, "automate_commenting") is False
+            assert em.skip_browser_lane(3, "automate_commenting") is None
         debug.assert_not_called()
 
     def test_require_raises_for_suggest_and_passes_for_automate(self):

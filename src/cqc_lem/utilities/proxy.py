@@ -8,10 +8,10 @@ behind the sustained /feed 429s.
 
 `proxy_readiness` is the ONE answer to "may this account have a browser session?" as far as egress
 goes. It is three-valued and fails CLOSED: `missing` (nothing saved) and `unreadable` (a database
-fault, or a saved proxy that will not decrypt) both block. Two layers use it, the same shape as the
-suggest-only gate in `engagement_mode`: every Selenium lane asks `skip_browser_lane` first, and
-`get_docker_driver` calls `require_user_proxy` as the backstop, which raises `ProxyRequired` before
-the session pool is touched.
+fault, a saved proxy that will not decrypt, or one with no host or a bad port) both block. Two
+layers use it, the same shape as the suggest-only gate in `engagement_mode`: every Selenium lane
+asks `skip_browser_lane` first, and `get_docker_driver` calls `require_user_proxy` as the
+backstop, which raises `ProxyRequired` before the session pool is touched.
 
 This is a safety control, not a feature flag: nothing here reads PostHog or an environment
 fallback. A session opened with no `user_id` (internal tooling that never signs in to LinkedIn)
@@ -20,6 +20,7 @@ browser, so they are not gated. Posture: docs/PER_USER_PROXY.md.
 """
 
 from typing import Optional
+from urllib.parse import urlparse
 
 from cqc_lem.utilities.db import (
     PROXY_STATE_MISSING,
@@ -82,9 +83,25 @@ def _read(user_id: int) -> ProxyRead:
         return ProxyRead(state=PROXY_STATE_UNREADABLE)
 
 
+def proxy_host_port(proxy_url: Optional[str]) -> tuple[str, Optional[int]]:
+    """The host and port `selenium_util.apply_proxy` routes to, parsed the one way both use.
+
+    Returns:
+        `(host, port)`; port is None when the URL names none. `("", None)` for a URL with no host,
+        or a port that is not a number or is out of range — a URL no route can be built from.
+    """
+    parsed = urlparse(proxy_url or "")
+    try:
+        return parsed.hostname or "", parsed.port
+    except ValueError:  # a port that is not a number, or out of range
+        return "", None
+
+
 def _state_of(read: ProxyRead) -> str:
     if read.state == PROXY_STATE_SET and read.url:
-        return PROXY_READY
+        # A URL that decrypts but cannot be routed is not ready: `apply_proxy` would refuse it at
+        # the seam, so the lane check must skip it rather than let the run reach a ProxyRequired.
+        return PROXY_READY if proxy_host_port(read.url)[0] else PROXY_UNREADABLE
     if read.state == PROXY_STATE_MISSING:
         return PROXY_MISSING
     return PROXY_UNREADABLE
@@ -97,8 +114,9 @@ def proxy_readiness(user_id: Optional[int]) -> str:
         user_id: The account. None (no account at all) is `missing`.
 
     Returns:
-        `ready` only when a proxy is saved AND decrypts; `missing` when none is saved; `unreadable`
-        for a database fault or a proxy that will not decrypt.
+        `ready` only when a proxy is saved, decrypts AND has a routable host and port; `missing` when
+        none is saved; `unreadable` for a database fault, a proxy that will not decrypt, or a URL
+        with no host or a bad port.
     """
     if user_id is None:
         return PROXY_MISSING
@@ -116,7 +134,7 @@ def require_user_proxy(user_id: int, session_name: Optional[str] = None) -> str:
         The decrypted `scheme://[user:pass@]host:port`.
 
     Raises:
-        ProxyRequired: No proxy is saved, or it cannot be read.
+        ProxyRequired: No proxy is saved, or it cannot be read or routed.
     """
     read = _read(user_id)
     state = _state_of(read)
