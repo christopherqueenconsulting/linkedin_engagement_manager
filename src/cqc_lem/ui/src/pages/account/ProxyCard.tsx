@@ -76,7 +76,11 @@ function errorText(e: unknown, fallback: string): string {
   return fallback
 }
 
-function statusOf(proxy: ProxyDetail | undefined): { dot: string; text: string } {
+function statusOf(proxy: ProxyDetail | undefined, loadFailed: boolean): { dot: string; text: string } {
+  // A failed read is never "Checking…": that would wait forever on a request already answered.
+  if (!proxy && loadFailed) {
+    return { dot: 'bg-danger', text: 'Could not load your proxy status.' }
+  }
   if (!proxy) return { dot: 'bg-hairline', text: 'Checking…' }
   if (proxy.state === 'missing') return { dot: 'bg-hairline', text: 'Not set' }
   if (proxy.state === 'unreadable') {
@@ -139,7 +143,12 @@ export default function ProxyCard() {
   const [testResult, setTestResult] = useState<ProxyTestResult | null>(null)
   const [testError, setTestError] = useState<string | null>(null)
 
-  const { data: proxy } = useQuery({
+  const {
+    data: proxy,
+    isError: proxyLoadFailed,
+    isFetching: proxyFetching,
+    refetch: refetchProxy,
+  } = useQuery({
     queryKey: ['user-proxy', sessionToken],
     queryFn: () =>
       api
@@ -220,7 +229,7 @@ export default function ProxyCard() {
 
   const providerName = appInfo?.proxy_provider_name?.trim() || null
   const signupUrl = safeHttpUrl(appInfo?.proxy_signup_url)
-  const status = statusOf(proxy)
+  const status = statusOf(proxy, proxyLoadFailed)
   const configured = proxy?.state === 'set'
   const hasStored = proxy?.state === 'set' || proxy?.state === 'unreadable'
 
@@ -281,6 +290,17 @@ export default function ProxyCard() {
       <div className="flex items-start gap-3" data-testid="proxy-status">
         <span className={`mt-1 w-3 h-3 rounded-full flex-shrink-0 ${status.dot}`} />
         <span className="text-sm text-fg break-words min-w-0">{status.text}</span>
+        {!proxy && proxyLoadFailed && (
+          <button
+            type="button"
+            data-testid="proxy-status-retry"
+            onClick={() => void refetchProxy()}
+            disabled={proxyFetching}
+            className="ml-auto min-h-11 px-2 text-sm text-accent font-medium hover:underline disabled:opacity-50"
+          >
+            {proxyFetching ? 'Retrying…' : 'Try again'}
+          </button>
+        )}
       </div>
 
       {proxy && !configured && (

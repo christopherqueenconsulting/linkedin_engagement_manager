@@ -86,6 +86,22 @@ describe('ProxyCard status', () => {
     expect(screen.getByText('Save proxy')).toBeTruthy()
   })
 
+  it('says the status could not load, never Checking, and retries on request', async () => {
+    mocks.get.mockRejectedValueOnce(Object.assign(new Error('503'), { response: { status: 503 } }))
+    harness()
+    await waitFor(() =>
+      expect(screen.getByTestId('proxy-status').textContent).toMatch(/Could not load your proxy status/),
+    )
+    expect(screen.getByTestId('proxy-status').textContent).not.toMatch(/Checking/)
+    expect(screen.queryByTestId('proxy-paused-notice')).toBeNull()
+
+    serve(MISSING)
+    fireEvent.click(screen.getByTestId('proxy-status-retry'))
+    await waitFor(() => expect(screen.getByTestId('proxy-status').textContent).toMatch(/Not set/))
+    expect(screen.queryByTestId('proxy-status-retry')).toBeNull()
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+  })
+
   it('links the configured provider in a new tab without an opener', async () => {
     serve(MISSING)
     harness()
