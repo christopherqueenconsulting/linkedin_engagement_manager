@@ -77,11 +77,27 @@ class TestGetUserProxy:
             from cqc_lem.utilities.db import get_user_proxy
             assert get_user_proxy(7) == URL
 
-    def test_undecryptable_url_is_none_never_the_envelope(self, keyed, fake_cursor):
-        conn, _ = fake_cursor(fetch_one=(encrypt_secret(URL, 999, FIELD),))
+    def test_undecryptable_url_raises_never_none_or_the_envelope(self, keyed, fake_cursor):
+        # Reading a saved-but-unreadable proxy as None would let the session resolve a shared or
+        # direct egress instead of the user's own: it must be a distinct, refusing answer.
+        envelope = encrypt_secret(URL, 999, FIELD)
+        conn, _ = fake_cursor(fetch_one=(envelope,))
         with patch(_CONN, return_value=conn):
-            from cqc_lem.utilities.db import get_user_proxy
-            assert get_user_proxy(7) is None
+            from cqc_lem.utilities.db import ProxyUnreadable, get_user_proxy
+            with pytest.raises(ProxyUnreadable) as err:
+                get_user_proxy(7)
+        assert envelope not in str(err.value) and "s3cret" not in str(err.value)
+
+    def test_missing_key_raises(self, monkeypatch, fake_cursor):
+        monkeypatch.setenv("LEM_SECRET_KEY", KEY)
+        monkeypatch.setenv("LEM_SECRET_KEY_VERSION", "1")
+        envelope = encrypt_secret(URL, 7, FIELD)
+        monkeypatch.delenv("LEM_SECRET_KEY")
+        conn, _ = fake_cursor(fetch_one=(envelope,))
+        with patch(_CONN, return_value=conn):
+            from cqc_lem.utilities.db import ProxyUnreadable, get_user_proxy
+            with pytest.raises(ProxyUnreadable):
+                get_user_proxy(7)
 
     def test_db_error_reads_none(self, fake_cursor):
         conn, _ = fake_cursor(execute_error=mysql.connector.Error("boom"))
@@ -196,10 +212,12 @@ class TestProxyConfigReadersDecrypt:
                 {"id": 10, "proxy_url": None, "country": "US"}]
 
     def _expected(self):
-        return [{"user_id": 7, "proxy_url": URL, "country": "US"},
-                {"user_id": 8, "proxy_url": "http://legacy.example.net:3128", "country": "GB"},
-                {"user_id": 9, "proxy_url": None, "country": None},
-                {"user_id": 10, "proxy_url": None, "country": "US"}]
+        # Only user 9 HAS a proxy that will not decrypt; user 10 simply has none.
+        return [{"user_id": 7, "proxy_url": URL, "country": "US", "proxy_unreadable": False},
+                {"user_id": 8, "proxy_url": "http://legacy.example.net:3128", "country": "GB",
+                 "proxy_unreadable": False},
+                {"user_id": 9, "proxy_url": None, "country": None, "proxy_unreadable": True},
+                {"user_id": 10, "proxy_url": None, "country": "US", "proxy_unreadable": False}]
 
     def test_users_proxy_config(self, required, fake_cursor):
         conn, _ = fake_cursor(fetch_all=self._rows())

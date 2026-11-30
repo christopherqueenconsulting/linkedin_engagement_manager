@@ -1956,6 +1956,14 @@ PROXY_STATE_MISSING = "missing"
 PROXY_STATE_UNREADABLE = "unreadable"
 
 
+class ProxyUnreadable(RuntimeError):
+    """The user HAS a saved proxy, but its sealed value will not decrypt.
+
+    Raised by `get_user_proxy` so the browser session refuses to open: reading it as "no proxy"
+    would send the account to LinkedIn through a shared or direct egress instead of its own.
+    """
+
+
 @dataclass(frozen=True)
 class ProxyRead:
     """What `read_user_proxy` found: three states, so an unreadable proxy never reads as "none".
@@ -2023,8 +2031,18 @@ def get_user_proxy(user_id: int) -> Optional[str]:
     """Return the user's egress proxy URL (scheme://[user:pass@]host:port) or None.
 
     Used by Selenium to route a user's browser session through an IP near where they
-    normally log in, reducing LinkedIn "new location" challenges. None = egress from
-    the host directly. Use `read_user_proxy` where "unreadable" must not read as "none".
+    normally log in, reducing LinkedIn "new location" challenges. None = no proxy is stored.
+    Use `read_user_proxy` where a database error must not read as "none" either.
+
+    Args:
+        user_id: The account.
+
+    Returns:
+        The decrypted proxy URL, or None when none is stored.
+
+    Raises:
+        ProxyUnreadable: A proxy is stored but will not decrypt (a dropped key version, a missing
+            or wrong `LEM_SECRET_KEY`, a corrupt envelope). `decrypt_secret` already logged why.
     """
     try:
         with db_cursor() as cursor:
@@ -2035,7 +2053,10 @@ def get_user_proxy(user_id: int) -> Optional[str]:
         row = None
     if not row or not row[0]:
         return None
-    return _unseal_proxy_url(row[0], user_id)
+    url = _unseal_proxy_url(row[0], user_id)
+    if not url:
+        raise ProxyUnreadable(f"Saved proxy for user {user_id} will not decrypt")
+    return url
 
 
 def update_user_proxy(user_id: int, proxy_url: Optional[str]) -> bool:
@@ -2156,9 +2177,16 @@ def update_avatar_preferences(user_id: int, prefs: dict) -> bool:
         log_error("Could not update avatar preferences", exc=err, user_id=user_id)
         return False
 def _proxy_config_row(row: dict) -> dict:
-    """One `(user_id, proxy_url, country)` row with the proxy decrypted (None when it will not)."""
-    return {"user_id": row["id"], "proxy_url": _unseal_proxy_url(row.get("proxy_url"), row["id"]),
-            "country": row.get("country")}
+    """One `(user_id, proxy_url, country, proxy_unreadable)` row with the proxy decrypted.
+
+    `proxy_unreadable` is True when a proxy IS stored but will not decrypt. Its `proxy_url` is then
+    None, so a consumer must check the flag first: resolving None would fall back to a shared or
+    direct egress for an account that has its own proxy.
+    """
+    stored = row.get("proxy_url")
+    url = _unseal_proxy_url(stored, row["id"])
+    return {"user_id": row["id"], "proxy_url": url, "country": row.get("country"),
+            "proxy_unreadable": bool(stored) and not url}
 
 
 def get_users_proxy_config(user_ids: list) -> list:

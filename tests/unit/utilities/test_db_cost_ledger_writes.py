@@ -100,8 +100,9 @@ class TestGetUsersProxyConfig:
             from cqc_lem.utilities.db import get_users_proxy_config
             got = get_users_proxy_config([1, 2])
 
-        assert got == [{"user_id": 1, "proxy_url": "http://p:3128", "country": "US"},
-                       {"user_id": 2, "proxy_url": None, "country": None}]
+        assert got == [{"user_id": 1, "proxy_url": "http://p:3128", "country": "US",
+                        "proxy_unreadable": False},
+                       {"user_id": 2, "proxy_url": None, "country": None, "proxy_unreadable": False}]
         sql, params = cur.execute.call_args[0]
         assert "IN (%s, %s)" in sql and params == (1, 2)
 

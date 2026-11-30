@@ -195,6 +195,8 @@ def configured_egress_proxies() -> Optional[list]:
         seen: list = []
         targets: list = []
         for row in get_users_proxy_config(list(user_ids)) if user_ids else []:
+            if row.get("proxy_unreadable"):
+                continue  # Its sessions are refused, so no egress of theirs exists to probe.
             url = resolve_proxy(row.get("proxy_url"), row.get("country"))
             if url and url not in seen:
                 seen.append(url)

@@ -344,6 +344,8 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
         DemoModeError: `DEMO_MODE` is on and the caller did not pass `demo_safe=True`.
         SuggestOnlyEngagement: `user_id` belongs to a suggest-only account (issue #2367).
         SessionDeferred: `SESSION_WINDOW_MODE=enforce` and a background session may not open now.
+        ProxyUnreadable: `user_id` has a saved proxy that will not decrypt. Raised before the
+            session request, so the account never reaches LinkedIn through any other egress.
     """
     if not demo_safe:
         guard_linkedin("selenium.get_docker_driver")
@@ -393,6 +395,8 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
             if geo.get("locale"):
                 user_locale = geo["locale"]
             user_country = geo.get("country")
+        # Raises ProxyUnreadable for a saved proxy that will not decrypt: never resolve that as
+        # "no proxy", which would fall back to a shared or direct egress.
         user_proxy = get_user_proxy(user_id)
 
     # Resolve egress proxy with zero user setup: explicit override → regional proxy
