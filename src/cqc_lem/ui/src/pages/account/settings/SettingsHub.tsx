@@ -6,6 +6,7 @@ import VideoCreditsCard from '../VideoCreditsCard'
 import AffiliateCard from '../AffiliateCard'
 import TimezoneCard from '../TimezoneCard'
 import LoginLocationCard from '../LoginLocationCard'
+import ProxyCard from '../ProxyCard'
 import LinkedInLoginCard from '../LinkedInLoginCard'
 import LinkedInDisplayNameCard from '../LinkedInDisplayNameCard'
 import LinkedInProfileRefreshCard from '../LinkedInProfileRefreshCard'
@@ -39,7 +40,7 @@ import { useSuggestOnly } from '../../../hooks/useEngagementMode'
 function SectionBody({ section }: { section: SectionKey }) {
   switch (section) {
     case 'setup':
-      return <><LinkedInLoginCard /><LinkedInDisplayNameCard /><LinkedInProfileRefreshCard /><CompanyPageCard /><TimezoneCard /><LoginLocationCard /><YouTubePublishingCard /><SafetyCard /></>
+      return <><LinkedInLoginCard /><LinkedInDisplayNameCard /><LinkedInProfileRefreshCard /><CompanyPageCard /><TimezoneCard /><LoginLocationCard /><ProxyCard /><YouTubePublishingCard /><SafetyCard /></>
     case 'voice':
       return <><VoiceSection /><VoiceExemplarsCard /></>
     case 'content':
