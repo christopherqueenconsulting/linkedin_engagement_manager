@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.229.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.228.0...v0.229.0) (2026-11-30)
+
+
+### Features
+
+* **engagement:** session window enforce-readiness audit + weekly verdict (closes [#2793](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2793)) ([#2808](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2808)) ([bb6c96c](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/bb6c96c64e51f7a85c562b1958fdfeaa09ee8345))
+* **proxy:** require the account's own proxy for every browser session (per-user proxy PR 3) ([#2894](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2894)) ([1f91dec](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/1f91decb058951fa046071042f68299947d05538))
+* **ui:** proxy card in Settings -&gt; Setup (per-user proxy, PR 2) ([#2893](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2893)) ([4fce449](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/4fce449e8d58cd11a6c8f5e03e41b5ba29726500))
+
+
+### Bug Fixes
+
+* **db:** retry deadlocks on dm_followups INSERT and scheduled_dms INSERT (closes [#2827](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2827)) ([2f5c472](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/2f5c472c1767256821af6945efbe006da6de2e14))
+* **db:** retry deadlocks on follow-up and scheduled-DM inserts (closes [#2827](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2827)) ([#2832](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2832)) ([2f5c472](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/2f5c472c1767256821af6945efbe006da6de2e14))
+* **reports:** impact beat pages releases, one report per ET day, excludes known outage (refs [#2643](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2643)) ([cdca9ae](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/cdca9aef6e13b0304b5200d836e894f69689722a))
+* **reports:** impact-report beat pages releases, one report per ET day, excludes outage (closes [#2816](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2816)) ([#2817](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2817)) ([cdca9ae](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/cdca9aef6e13b0304b5200d836e894f69689722a))
+
 ## [0.228.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.227.6...v0.228.0) (2026-11-30)
 
 
