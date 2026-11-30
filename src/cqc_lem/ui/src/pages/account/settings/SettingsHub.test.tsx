@@ -44,6 +44,7 @@ vi.mock('../SubscriptionCard', () => ({ default: () => <div data-testid="subscri
 vi.mock('../VideoCreditsCard', () => ({ default: () => <div data-testid="video-credits-card" /> }))
 vi.mock('../TimezoneCard', () => ({ default: () => <div data-testid="timezone-card" /> }))
 vi.mock('../LoginLocationCard', () => ({ default: () => <div data-testid="login-location-card" /> }))
+vi.mock('../ProxyCard', () => ({ default: () => <div data-testid="proxy-card" /> }))
 vi.mock('../LinkedInLoginCard', () => ({ default: () => <div data-testid="linkedin-login-card" /> }))
 vi.mock('../LinkedInDisplayNameCard', () => ({ default: () => <div data-testid="linkedin-display-name-card" /> }))
 vi.mock('../LinkedInProfileRefreshCard', () => ({ default: () => <div data-testid="linkedin-profile-refresh-card" /> }))
@@ -85,6 +86,13 @@ describe('SettingsHub card order', () => {
     const storyBank = screen.getByTestId('story-bank-card')
     expect(profile.compareDocumentPosition(publishing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(publishing.compareDocumentPosition(storyBank) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('places the proxy card right after Login Location on the setup section', () => {
+    harness('/account?section=setup')
+    const location = screen.getByTestId('login-location-card')
+    const proxy = screen.getByTestId('proxy-card')
+    expect(location.nextElementSibling).toBe(proxy)
   })
 
   it('keeps every other section body mounted but hidden', () => {
