@@ -357,6 +357,12 @@ app.conf.update(
             'task': 'cqc_lem.app.run_scheduler.auto_notify_missing_linkedin_session',
             'schedule': crontab(hour='9', minute='0')  # Daily 9:00 AM — throttled per-user to 1/week
         },
+        'notify-missing-proxy': {
+            'task': 'cqc_lem.app.run_scheduler.auto_notify_missing_proxy',
+            # Daily 9:05 AM — after the 9:00 missing-session email and before the 9:15 tripwire, so
+            # no two automated emails share a minute. Throttled per-user to 1/week (per-user proxy).
+            'schedule': crontab(hour='9', minute='5')
+        },
         'refresh-linkedin-tokens': {
             'task': 'cqc_lem.app.run_scheduler.auto_refresh_linkedin_tokens',
             # Daily 8:30 AM — BEFORE the 9:00 missing-session pass, so a token renewed here never

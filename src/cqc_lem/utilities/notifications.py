@@ -116,7 +116,76 @@ def notify_linkedin_token_expiring(user_id: int, days_remaining: Optional[int] =
     return sent
 
 
-MEMBER_ANALYTICS_EMAIL_TIER_KEY = "lem:member_analytics_token_email:{user_id}:{tier}:{expires_on}"
+PROXY_REQUIRED_EMAIL_KEY = "lem:proxy_required_email:{user_id}"
+
+
+def notify_proxy_required(user_id: int, state: str) -> bool:
+    """Email a user whose LinkedIn browser lanes are blocked because they have no usable proxy.
+
+    The weekly nudge of the per-user proxy plan (PR 4). Throttled per user to
+    `PROXY_REQUIRED_EMAIL_THROTTLE_DAYS` (default 7) through a Redis claim taken BEFORE the send, so
+    two workers never both email; a send that did not happen releases it so tomorrow's pass tries
+    again. A Redis outage fails open to at most one email a day, the same posture as
+    `notify_linkedin_token_expiring`: silence is the failure this email exists to prevent.
+
+    Never sent to a suggest-only account: its browser lanes are off for another reason, and the API
+    refuses to store a proxy for it. The body carries the provider link and the Settings link only;
+    nothing here reads the stored proxy URL.
+
+    Args:
+        user_id: The account.
+        state: The `proxy.proxy_readiness` answer: `missing`, or `unreadable` (a saved proxy that
+            cannot be read), which asks the user to save it again.
+
+    Returns:
+        True only if an email was actually sent.
+    """
+    if not credential_collection_allowed(user_id):
+        log_debug("Proxy-required email skipped — suggest-only account", user_id=user_id,
+                  action_type="proxy_required")
+        return False
+    throttle_days = int(os.getenv("PROXY_REQUIRED_EMAIL_THROTTLE_DAYS", "7"))
+    key = PROXY_REQUIRED_EMAIL_KEY.format(user_id=user_id)
+    claimed_client = None
+    if throttle_days > 0:
+        try:
+            from cqc_lem.utilities.linkedin.rate_limit import shared_redis_client
+            client = shared_redis_client()
+            if client is not None:
+                if not client.set(key, "1", nx=True, ex=throttle_days * 86400):
+                    log_debug("Proxy-required email throttled — sent within the week",
+                              user_id=user_id, action_type="proxy_required")
+                    return False
+                claimed_client = client
+        except Exception as e:
+            log_warning("Could not read proxy-required email throttle — sending anyway", exc=e,
+                        user_id=user_id, action_type="proxy_required")
+
+    sent = False
+    try:
+        email = get_user_email(user_id)
+        if email:
+            from cqc_lem.utilities.email import send_proxy_required_email
+            from cqc_lem.utilities.proxy import PROXY_UNREADABLE
+            from cqc_lem.utilities.proxy_settings import proxy_provider_name, proxy_signup_url
+            sent = send_proxy_required_email(email, proxy_signup_url(), proxy_provider_name(),
+                                             unreadable=(state == PROXY_UNREADABLE))
+        if sent:
+            log_info("Sent proxy-required notice", user_id=user_id, action_type="proxy_required")
+    except Exception as e:
+        log_warning("Could not send proxy-required notice", exc=e, user_id=user_id,
+                    action_type="proxy_required")
+
+    if not sent and claimed_client is not None:
+        try:
+            claimed_client.delete(key)
+        except Exception as e:
+            log_warning("Could not release proxy-required email throttle after a failed send",
+                        exc=e, user_id=user_id, action_type="proxy_required")
+    return sent
+
+
+MEMBER_ANALYTICS_EMAIL_TIER_KEY ="lem:member_analytics_token_email:{user_id}:{tier}:{expires_on}"
 MEMBER_ANALYTICS_EMAIL_DAILY_KEY = "lem:member_analytics_token_email_daily:{user_id}"
 
 
