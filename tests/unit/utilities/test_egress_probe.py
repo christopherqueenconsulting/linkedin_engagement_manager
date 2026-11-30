@@ -356,6 +356,15 @@ class TestConfiguredEgressProxies:
              patch("cqc_lem.utilities.db.get_users_proxy_config", return_value=rows):
             assert configured_egress_proxies() == ["http://own:1", "http://global:3128"]
 
+    def test_a_proxy_that_will_not_decrypt_is_not_probed_as_the_shared_route(self, monkeypatch):
+        monkeypatch.setenv("PROXY_URL", "http://global:3128")
+        monkeypatch.delenv("REGION_PROXIES", raising=False)
+        from cqc_lem.utilities.egress_probe import configured_egress_proxies
+        rows = [{"user_id": 1, "proxy_url": None, "country": "US", "proxy_unreadable": True}]
+        with patch("cqc_lem.utilities.db.get_active_user_ids", return_value=[1]), \
+             patch("cqc_lem.utilities.db.get_users_proxy_config", return_value=rows):
+            assert configured_egress_proxies() == []
+
     def test_no_active_users_is_an_empty_list(self):
         from cqc_lem.utilities.egress_probe import configured_egress_proxies
         with patch("cqc_lem.utilities.db.get_active_user_ids", return_value=[]):

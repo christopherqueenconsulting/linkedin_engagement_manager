@@ -195,7 +195,7 @@ NEVER_FIELDS = frozenset({
     "longitude", "city", "country", "display_name", "linkedin_display_name", "name",
     "company_page", "company_linkedin_url", "email", "token", "session_token", "api_key",
     "session", "sessions", "billing", "subscription", "stripe_customer_id", "plan", "tier",
-    "reply_inbound_address", "reply_inbound_token",
+    "reply_inbound_address", "reply_inbound_token", "proxy", "proxy_url",
 })
 
 KIND_ALLOWED, KIND_GROUP3, KIND_CAP, KIND_NEVER, KIND_UNKNOWN = (

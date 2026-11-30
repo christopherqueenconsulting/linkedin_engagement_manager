@@ -162,6 +162,17 @@ class TestFailClosedMode:
         # ...and an actual envelope still reads fine.
         assert decrypt_secret(encrypt_secret("s", 7, FIELD), 7, FIELD) == "s"
 
+    def test_legacy_plaintext_allowance_is_opt_in(self, keyed, monkeypatch):
+        # Only a field registered after the flag flipped passes it (db.py names which), so its
+        # not-yet-backfilled rows stay readable; the default stays fail-closed.
+        monkeypatch.setenv("ENCRYPTION_REQUIRED", "true")
+        assert decrypt_secret("legacy-plaintext", 7, FIELD, allow_legacy_plaintext=True) == \
+            "legacy-plaintext"
+        assert decrypt_secret("legacy-plaintext", 7, FIELD) is None
+        # An envelope bound elsewhere is still refused with the allowance on.
+        assert decrypt_secret(encrypt_secret("s", 8, FIELD), 7, FIELD,
+                              allow_legacy_plaintext=True) is None
+
     def test_missing_key_raises_rather_than_writing_plaintext(self, keyless, monkeypatch):
         monkeypatch.setenv("ENCRYPTION_REQUIRED", "true")
         with pytest.raises(SecretEncryptionError):

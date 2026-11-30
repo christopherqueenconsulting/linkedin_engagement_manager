@@ -398,3 +398,24 @@ def _capture_options(user_id=None, geo=None, proxy=None, needs_images=False):
         from cqc_lem.utilities.selenium_util import get_docker_driver
         get_docker_driver(headless=False, user_id=user_id, needs_images=needs_images)
     return captured["options"]
+
+
+class TestUnreadableProxyRefusesTheSession:
+    """A saved proxy that will not decrypt must never resolve as "no proxy" (per-user proxy plan)."""
+
+    def test_no_session_is_requested(self, monkeypatch):
+        # A regional/global fallback is configured, which is exactly what must NOT be used.
+        monkeypatch.setenv("PROXY_URL", "http://shared.example.net:3128")
+        from cqc_lem.utilities.db import ProxyUnreadable
+        with patch(f"{_MOD}._wait_for_selenium_ready"), \
+             patch(f"{_MOD}.DEVICE_FARM_PROJECT_ARN", None), \
+             patch(f"{_MOD}.TEST_GRID_PROJECT_ARN", None), \
+             patch(f"{_MOD}.webdriver.Remote") as remote, \
+             patch(f"{_MOD}.apply_proxy") as apply, \
+             patch("cqc_lem.utilities.db.get_user_geo", return_value=None), \
+             patch("cqc_lem.utilities.db.get_user_proxy", side_effect=ProxyUnreadable("x")):
+            from cqc_lem.utilities.selenium_util import get_docker_driver
+            with pytest.raises(ProxyUnreadable):
+                get_docker_driver(headless=False, user_id=7)
+        remote.assert_not_called()
+        apply.assert_not_called()

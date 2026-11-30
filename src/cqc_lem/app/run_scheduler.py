@@ -2938,7 +2938,8 @@ def _monthly_cost_accruals(user_rows: list, proxy_rate: float, region_rate: floa
     accruals = []
     shared: dict = {}
     for row in user_rows:
-        if row.get("proxy_url"):
+        # An unreadable proxy is still the user's own paid proxy, never a share of a regional one.
+        if row.get("proxy_url") or row.get("proxy_unreadable"):
             if proxy_rate:
                 accruals.append({"user_id": row["user_id"], "category": CostCategory.PROXY,
                                  "usd": proxy_rate, "provider": "per_user_proxy", "qty": 1})

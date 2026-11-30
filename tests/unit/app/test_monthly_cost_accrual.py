@@ -21,6 +21,15 @@ class TestMonthlyCostAccruals:
         assert got == [{"user_id": 1, "category": "proxy", "usd": 12.0,
                         "provider": "per_user_proxy", "qty": 1}]
 
+    def test_a_proxy_that_will_not_decrypt_is_still_the_users_own(self):
+        from cqc_lem.app.run_scheduler import _monthly_cost_accruals
+        rows = [{"user_id": 1, "proxy_url": None, "country": "US", "proxy_unreadable": True}]
+        with patch("cqc_lem.utilities.proxy.resolve_proxy") as resolve:
+            got = _monthly_cost_accruals(rows, 12.0, 30.0, 0)
+        resolve.assert_not_called()
+        assert got == [{"user_id": 1, "category": "proxy", "usd": 12.0,
+                        "provider": "per_user_proxy", "qty": 1}]
+
     def test_regional_proxy_cost_is_split_across_its_users(self):
         from cqc_lem.app.run_scheduler import _monthly_cost_accruals
         with patch("cqc_lem.utilities.proxy.resolve_proxy",

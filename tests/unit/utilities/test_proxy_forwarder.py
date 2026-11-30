@@ -191,6 +191,16 @@ class TestLoadRoutesFromDb:
         assert routes[1].host == "a" and routes[1].authorization == _basic("alice", _SECRET_A)
         assert routes[2].host == "g"
 
+    def test_a_proxy_that_will_not_decrypt_gets_no_route(self, monkeypatch):
+        # Without the flag check the row's None proxy_url would resolve to the shared PROXY_URL.
+        monkeypatch.delenv("REGION_PROXIES", raising=False)
+        monkeypatch.setenv("PROXY_URL", "http://g:3128")
+        rows = [{"user_id": 1, "proxy_url": None, "country": "US", "proxy_unreadable": True},
+                {"user_id": 2, "proxy_url": None, "country": None, "proxy_unreadable": False}]
+        with patch("cqc_lem.utilities.db.get_all_users_proxy_config", return_value=rows):
+            routes = pf.load_routes_from_db()
+        assert sorted(routes) == [2]
+
     def test_an_unreadable_database_is_none(self):
         with patch("cqc_lem.utilities.db.get_all_users_proxy_config", return_value=None):
             assert pf.load_routes_from_db() is None

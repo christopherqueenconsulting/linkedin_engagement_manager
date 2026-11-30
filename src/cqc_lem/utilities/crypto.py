@@ -255,17 +255,22 @@ def encrypt_secret(value: Optional[str], user_id: Optional[int], field: str) -> 
     return f"{SECRET_ENVELOPE_PREFIX}:{current_version}:{_b64url(nonce)}:{_b64url(blob)}"
 
 
-def decrypt_secret(value: Optional[str], user_id: Optional[int], field: str) -> Optional[str]:
+def decrypt_secret(value: Optional[str], user_id: Optional[int], field: str,
+                   allow_legacy_plaintext: bool = False) -> Optional[str]:
     """Dual-mode read (design §7 Stage 0): an envelope is decrypted, anything else is returned as
     legacy plaintext so a rollback mid-backfill is safe.
 
     Every failure returns **None**, never the ciphertext — a caller that got the raw envelope back
     would type it into LinkedIn's login form or send it as a bearer token.
+
+    `allow_legacy_plaintext` keeps plaintext readable under `ENCRYPTION_REQUIRED`. Only a field
+    registered AFTER that flag was flipped may pass it (db.py names which), because its existing
+    rows are plaintext the backfill has not sealed yet.
     """
     if not value:
         return value
     if not is_encrypted(value):
-        if encryption_required():
+        if encryption_required() and not allow_legacy_plaintext:
             log_error(f"Plaintext {field} found with ENCRYPTION_REQUIRED set — refusing to read it")
             return None
         return value

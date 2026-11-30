@@ -172,6 +172,9 @@ def load_routes_from_db() -> Optional[dict]:
     Every user, not only the active ones: a first sign-in (not yet "active") opens a browser too, and
     a user without a listener would fail closed rather than egress direct, which is safe but blocks
     onboarding.
+
+    A user whose saved proxy will not decrypt gets NO route, so their sessions fail closed: resolving
+    the unreadable value as "none" would hand them a shared regional or global proxy instead.
     """
     from cqc_lem.utilities.db import get_all_users_proxy_config
     from cqc_lem.utilities.proxy import resolve_proxy
@@ -181,6 +184,10 @@ def load_routes_from_db() -> Optional[dict]:
         return None
     routes: dict = {}
     for row in rows:
+        if row.get("proxy_unreadable"):
+            log_debug("Proxy forwarder: no route for a user whose proxy will not decrypt",
+                      user_id=row.get("user_id"))
+            continue
         upstream = parse_upstream(resolve_proxy(row.get("proxy_url"), row.get("country")))
         if upstream is not None:
             routes[int(row["user_id"])] = upstream

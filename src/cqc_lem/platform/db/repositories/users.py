@@ -8,6 +8,7 @@ re-exports every name below, so existing importers and patch targets keep resolv
 import json
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import (
     datetime,
     timedelta,
@@ -57,6 +58,15 @@ SECRET_FIELD_COOKIE_VALUE = "cookies.value"
 SECRET_FIELD_ACCESS_TOKEN = "users.access_token"
 SECRET_FIELD_REFRESH_TOKEN = "users.refresh_token"
 SECRET_FIELD_PASSWORD = "users.password"
+# The user's own egress proxy, `scheme://user:pass@host:port` (per-user proxy plan, PR 1). Same AAD
+# contract as the four above: never rename it.
+SECRET_FIELD_PROXY_URL = "users.proxy_url"
+# Fields whose legacy PLAINTEXT stays readable even under ENCRYPTION_REQUIRED. proxy_url joined the
+# registry after prod flipped that flag, so its existing rows are plaintext the backfill has not
+# reached yet; refusing them would drop those users' proxy routes and leave the backfill unable to
+# read what it must seal. Nothing else may join this set: the other fields were drained to zero
+# plaintext before the flag was flipped, which is what makes refusing them safe.
+_LEGACY_PLAINTEXT_FIELDS = frozenset({SECRET_FIELD_PROXY_URL})
 # The only statements the backfill/rotation pass may run — fixed literals, never composed from a
 # row, so there is no path by which data becomes SQL.
 _SECRET_UPDATE_SQL = {
@@ -64,6 +74,7 @@ _SECRET_UPDATE_SQL = {
     SECRET_FIELD_ACCESS_TOKEN: "UPDATE users SET access_token = %s WHERE id = %s",
     SECRET_FIELD_REFRESH_TOKEN: "UPDATE users SET refresh_token = %s WHERE id = %s",
     SECRET_FIELD_COOKIE_VALUE: "UPDATE cookies SET value = %s WHERE id = %s",
+    SECRET_FIELD_PROXY_URL: "UPDATE users SET proxy_url = %s WHERE id = %s",
 }
 def _store_cookie_rows(cursor: MySQLCursorAbstract, cookies: list[dict],
                        user_id: Optional[int]) -> list[str]:
@@ -957,7 +968,7 @@ def encrypt_secrets_at_rest(limit: Optional[int] = None) -> dict:
     connection = _connection.get_db_connection()
     cursor = connection.cursor(dictionary=True)
     try:
-        cursor.execute("SELECT id, password, access_token, refresh_token FROM users")
+        cursor.execute("SELECT id, password, access_token, refresh_token, proxy_url FROM users")
         user_rows = cursor.fetchall() or []
         cursor.execute("SELECT id, user_id, value FROM cookies WHERE user_id IS NOT NULL")
         cookie_rows = cursor.fetchall() or []
@@ -984,8 +995,10 @@ def encrypt_secrets_at_rest(limit: Optional[int] = None) -> dict:
     for row in user_rows:
         for column, field in (("password", SECRET_FIELD_PASSWORD),
                               ("access_token", SECRET_FIELD_ACCESS_TOKEN),
-                              ("refresh_token", SECRET_FIELD_REFRESH_TOKEN)):
-            targets.append((_SECRET_UPDATE_SQL[field], row["id"], row["id"], field, row[column]))
+                              ("refresh_token", SECRET_FIELD_REFRESH_TOKEN),
+                              ("proxy_url", SECRET_FIELD_PROXY_URL)):
+            targets.append((_SECRET_UPDATE_SQL[field], row["id"], row["id"], field,
+                            row.get(column)))
     for row in cookie_rows:
         targets.append((_SECRET_UPDATE_SQL[SECRET_FIELD_COOKIE_VALUE], row["id"], row["user_id"],
                         SECRET_FIELD_COOKIE_VALUE, row["value"]))
@@ -998,7 +1011,8 @@ def encrypt_secrets_at_rest(limit: Optional[int] = None) -> dict:
             if limit is not None and stats["rewritten"] >= limit:
                 stats["plaintext_remaining"] += 1
                 continue
-            plaintext = decrypt_secret(value, user_id, field)
+            plaintext = decrypt_secret(value, user_id, field,
+                                       allow_legacy_plaintext=field in _LEGACY_PLAINTEXT_FIELDS)
             if not plaintext:
                 stats["failed"] += 1
                 stats["plaintext_remaining"] += 1
@@ -1937,12 +1951,98 @@ def update_user_location(user_id: int, latitude: float, longitude: float,
     except mysql.connector.Error as err:
         log_error("Could not update location", exc=err, user_id=user_id)
         return False
+PROXY_STATE_SET = "set"
+PROXY_STATE_MISSING = "missing"
+PROXY_STATE_UNREADABLE = "unreadable"
+
+
+class ProxyUnreadable(RuntimeError):
+    """The user HAS a saved proxy, but its sealed value will not decrypt.
+
+    Raised by `get_user_proxy` so the browser session refuses to open: reading it as "no proxy"
+    would send the account to LinkedIn through a shared or direct egress instead of its own.
+    """
+
+
+@dataclass(frozen=True)
+class ProxyRead:
+    """What `read_user_proxy` found: three states, so an unreadable proxy never reads as "none".
+
+    Attributes:
+        state: `set` (url holds the decrypted proxy), `missing` (no proxy stored, or no such
+            user) or `unreadable` (the database failed, or the stored value would not decrypt).
+        url: The decrypted `scheme://[user:pass@]host:port`, only when `state` is `set`.
+        verified_at: When the proxy last passed a test, or None.
+        last_check: The outcome of the last test (an `egress_probe` state), or None.
+    """
+
+    state: str
+    url: Optional[str] = None
+    verified_at: Optional[datetime] = None
+    last_check: Optional[str] = None
+
+
+def _unseal_proxy_url(value: Optional[str], user_id: int) -> Optional[str]:
+    """Decrypt a stored proxy_url, reading legacy plaintext until the backfill seals it.
+
+    Args:
+        value: The stored column value.
+        user_id: The row's user, which the envelope is bound to.
+
+    Returns:
+        The proxy URL, or None when nothing is stored or the envelope cannot be decrypted.
+    """
+    if not value:
+        return None
+    return decrypt_secret(value, user_id, SECRET_FIELD_PROXY_URL, allow_legacy_plaintext=True)
+
+
+def read_user_proxy(user_id: int) -> ProxyRead:
+    """Read the user's own egress proxy, three-valued (per-user proxy plan, PR 1).
+
+    Unlike `get_user_proxy`, a database error or an undecryptable value is `unreadable`, never
+    `missing`, so a caller that must fail closed can tell the two apart.
+
+    Args:
+        user_id: The account.
+
+    Returns:
+        The `ProxyRead` for the account.
+    """
+    try:
+        with db_cursor(dictionary=True) as cursor:
+            cursor.execute(
+                "SELECT proxy_url, proxy_verified_at, proxy_last_check FROM users WHERE id = %s",
+                (user_id,))
+            row = cursor.fetchone()
+    except mysql.connector.Error as err:
+        log_error("Could not read proxy", exc=err, user_id=user_id)
+        return ProxyRead(state=PROXY_STATE_UNREADABLE)
+    if not row or not row.get("proxy_url"):
+        return ProxyRead(state=PROXY_STATE_MISSING)
+    url = _unseal_proxy_url(row["proxy_url"], user_id)
+    if not url:
+        return ProxyRead(state=PROXY_STATE_UNREADABLE)
+    return ProxyRead(state=PROXY_STATE_SET, url=url, verified_at=row.get("proxy_verified_at"),
+                     last_check=row.get("proxy_last_check"))
+
+
 def get_user_proxy(user_id: int) -> Optional[str]:
     """Return the user's egress proxy URL (scheme://[user:pass@]host:port) or None.
 
     Used by Selenium to route a user's browser session through an IP near where they
-    normally log in, reducing LinkedIn "new location" challenges. None = egress from
-    the host directly.
+    normally log in, reducing LinkedIn "new location" challenges. None = no proxy is stored.
+    Use `read_user_proxy` where a database error must not read as "none" either.
+
+    Args:
+        user_id: The account.
+
+    Returns:
+        The decrypted proxy URL, or None when none is stored.
+
+    Raises:
+        ProxyUnreadable: A proxy is stored but will not decrypt (a dropped key version, a missing
+            or wrong `LEM_SECRET_KEY`, a corrupt envelope). `decrypt_secret` already logged why.
     """
     try:
         with db_cursor() as cursor:
@@ -1953,18 +2053,53 @@ def get_user_proxy(user_id: int) -> Optional[str]:
         row = None
     if not row or not row[0]:
         return None
-    return row[0]
+    url = _unseal_proxy_url(row[0], user_id)
+    if not url:
+        raise ProxyUnreadable(f"Saved proxy for user {user_id} will not decrypt")
+    return url
+
+
 def update_user_proxy(user_id: int, proxy_url: Optional[str]) -> bool:
-    """Set (or clear, when proxy_url is None/empty) the user's egress proxy URL."""
+    """Set (or clear, when proxy_url is None/empty) the user's egress proxy URL, sealed at rest.
+
+    A new value has never been tested, so the stored verification and last check are reset with it.
+    """
     try:
         with db_cursor(commit=True) as cursor:
             cursor.execute(
-                "UPDATE users SET proxy_url = %s WHERE id = %s",
-                (proxy_url or None, user_id),
+                "UPDATE users SET proxy_url = %s, proxy_verified_at = NULL, "
+                "proxy_last_check = NULL WHERE id = %s",
+                (encrypt_secret(proxy_url, user_id, SECRET_FIELD_PROXY_URL) or None, user_id),
             )
             return cursor.rowcount >= 0
     except mysql.connector.Error as err:
         log_error("Could not update proxy", exc=err, user_id=user_id)
+        return False
+
+
+def record_proxy_check(user_id: int, outcome: str, verified: bool) -> bool:
+    """Store the outcome of a proxy test, stamping `proxy_verified_at` only when it passed.
+
+    Args:
+        user_id: The account.
+        outcome: The `egress_probe` state the test returned (at most 32 characters).
+        verified: True when the test passed.
+
+    Returns:
+        True when the row was written.
+    """
+    try:
+        with db_cursor(commit=True) as cursor:
+            if verified:
+                cursor.execute(
+                    "UPDATE users SET proxy_last_check = %s, proxy_verified_at = UTC_TIMESTAMP() "
+                    "WHERE id = %s", (outcome[:32], user_id))
+            else:
+                cursor.execute("UPDATE users SET proxy_last_check = %s WHERE id = %s",
+                               (outcome[:32], user_id))
+            return cursor.rowcount >= 0
+    except mysql.connector.Error as err:
+        log_error("Could not record proxy check", exc=err, user_id=user_id)
         return False
 def get_user_timezone(user_id: int) -> str:
     """Return the IANA timezone string for the user. Defaults to America/New_York to match the
@@ -2041,6 +2176,19 @@ def update_avatar_preferences(user_id: int, prefs: dict) -> bool:
     except mysql.connector.Error as err:
         log_error("Could not update avatar preferences", exc=err, user_id=user_id)
         return False
+def _proxy_config_row(row: dict) -> dict:
+    """One `(user_id, proxy_url, country, proxy_unreadable)` row with the proxy decrypted.
+
+    `proxy_unreadable` is True when a proxy IS stored but will not decrypt. Its `proxy_url` is then
+    None, so a consumer must check the flag first: resolving None would fall back to a shared or
+    direct egress for an account that has its own proxy.
+    """
+    stored = row.get("proxy_url")
+    url = _unseal_proxy_url(stored, row["id"])
+    return {"user_id": row["id"], "proxy_url": url, "country": row.get("country"),
+            "proxy_unreadable": bool(stored) and not url}
+
+
 def get_users_proxy_config(user_ids: list) -> list:
     """(user_id, proxy_url, country) for the given users — the inputs proxy.resolve_proxy() needs
     to decide which egress proxy (and therefore which monthly cost) applies to each user.
@@ -2055,10 +2203,7 @@ def get_users_proxy_config(user_ids: list) -> list:
                 f"SELECT id, proxy_url, country FROM users WHERE id IN ({placeholders})",
                 tuple(int(uid) for uid in user_ids),
             )
-            return [
-                {"user_id": row["id"], "proxy_url": row.get("proxy_url"), "country": row.get("country")}
-                for row in (cursor.fetchall() or [])
-            ]
+            return [_proxy_config_row(row) for row in (cursor.fetchall() or [])]
     except mysql.connector.Error as err:
         log_error("Could not fetch proxy config for users", exc=err)
         return []
@@ -2072,10 +2217,7 @@ def get_all_users_proxy_config() -> Optional[list]:
     try:
         with db_cursor(dictionary=True) as cursor:
             cursor.execute("SELECT id, proxy_url, country FROM users WHERE disabled_at IS NULL")
-            return [
-                {"user_id": row["id"], "proxy_url": row.get("proxy_url"), "country": row.get("country")}
-                for row in (cursor.fetchall() or [])
-            ]
+            return [_proxy_config_row(row) for row in (cursor.fetchall() or [])]
     except mysql.connector.Error as err:
         log_error("Could not fetch proxy config for all users", exc=err)
         return None
