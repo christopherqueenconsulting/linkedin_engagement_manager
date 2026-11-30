@@ -16,6 +16,26 @@ type RefreshResult = {
   retry_after_seconds: number
 }
 
+// The server's reason when the account has no proxy of its own: no browser may open, and the
+// day's one refresh was NOT spent, so the message names what to fix rather than a wait.
+const REASON_PROXY_REQUIRED = 'proxy_required'
+
+function refreshMessage(result: RefreshResult): { ok: boolean; text: string } {
+  if (result.queued) {
+    return { ok: true, text: 'Refreshing — your new profile reaches LEM within a few minutes.' }
+  }
+  if (result.reason === REASON_PROXY_REQUIRED) {
+    return {
+      ok: false,
+      text: 'Set up your proxy in Settings first — LinkedIn automation is paused for this account until one is set.',
+    }
+  }
+  return {
+    ok: false,
+    text: `Already refreshed today — you can refresh again ${waitText(result.retry_after_seconds)}.`,
+  }
+}
+
 // "in about 4 hours" reads better than a countdown nobody watches, and the window is a whole day.
 function waitText(seconds: number): string {
   const hours = Math.ceil(seconds / 3600)
@@ -62,14 +82,7 @@ export default function LinkedInProfileRefreshCard() {
     onSuccess: (result) => {
       // 202 either way — a spent window is an expected no-op, not an error.
       queryClient.invalidateQueries({ queryKey: ['linkedin-profile-refresh'] })
-      setMsg(
-        result.queued
-          ? { ok: true, text: 'Refreshing — your new profile reaches LEM within a few minutes.' }
-          : {
-              ok: false,
-              text: `Already refreshed today — you can refresh again ${waitText(result.retry_after_seconds)}.`,
-            },
-      )
+      setMsg(refreshMessage(result))
       setTimeout(() => setMsg(null), 8000)
     },
     onError: () => {

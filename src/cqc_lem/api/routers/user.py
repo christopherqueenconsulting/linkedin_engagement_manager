@@ -290,7 +290,13 @@ from cqc_lem.utilities.post_video import (
     remove_post_media_file,
     save_post_video_file,
 )
-from cqc_lem.utilities.profile_refresh import claim_profile_refresh, refresh_claimed_seconds
+from cqc_lem.utilities.profile_refresh import (
+    REASON_PROXY_REQUIRED,
+    RefreshClaim,
+    claim_profile_refresh,
+    refresh_claimed_seconds,
+)
+from cqc_lem.utilities.proxy import PROXY_READY, proxy_readiness
 from cqc_lem.utilities.proxy_settings import (
     ProxyInputError,
     assemble_proxy_url,
@@ -4654,9 +4660,19 @@ def refresh_user_linkedin_profile_endpoint(request: SessionOnlyRequest) -> Respo
     `_AGENT_SESSION_SURFACE`, so `_scope_allows` refuses it before the handler runs. Spending a
     Selenium slot is exactly the kind of capacity a headless token must not be able to draw on
     (same posture as `agent_may_not_configure`).
+
+    An account with no usable proxy of its own gets `queued: false, reason: proxy_required`, decided
+    BEFORE the claim: the scrape opens a browser, which such an account may not have, and taking
+    the claim first would burn the day's one refresh on a run that can only skip.
     """
     user_id = _main.require_session_user_id(request.session_token)
-    claim = claim_profile_refresh(user_id)
+    if proxy_readiness(user_id) != PROXY_READY:
+        # DEBUG: an expected no-op. The answer itself tells the user what to fix.
+        log_debug("Profile refresh not queued — no usable proxy for this account",
+                  user_id=user_id, task_name="update_stale_profile")
+        claim = RefreshClaim(queued=False, reason=REASON_PROXY_REQUIRED)
+    else:
+        claim = claim_profile_refresh(user_id)
     if claim.queued:
         update_stale_profile.apply_async(kwargs={"user_id": user_id, "force_refresh": True},
                                          retry=True, retry_policy={"max_retries": 1})
