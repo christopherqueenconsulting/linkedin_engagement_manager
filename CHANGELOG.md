@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.228.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.227.6...v0.228.0) (2026-11-30)
+
+
+### Features
+
+* **proxy:** per-user proxy storage + API (plan PR 1, no gating) ([#2892](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2892)) ([7c7368b](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/7c7368ba427a7e1805bc4224d66b5ab466e3696d))
+
 ## [0.227.6](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.227.5...v0.227.6) (2026-11-30)
 
 
