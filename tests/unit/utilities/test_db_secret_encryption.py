@@ -15,6 +15,7 @@ from cqc_lem.utilities.db import (
     SECRET_FIELD_ACCESS_TOKEN,
     SECRET_FIELD_COOKIE_VALUE,
     SECRET_FIELD_PASSWORD,
+    SECRET_FIELD_PROXY_URL,
     SECRET_FIELD_REFRESH_TOKEN,
     add_user,
     add_user_with_access_token,
@@ -391,6 +392,34 @@ class TestBackfillAndRotation:
         # Reported, never rewritten — the remedy is deletion, not encryption.
         assert stats["rewritten"] == 0
         assert not any("UPDATE" in c[0][0] for c in cur.execute.call_args_list)
+
+    def test_plaintext_proxy_url_is_sealed_even_under_encryption_required(
+            self, keyed, mock_database_connection, monkeypatch):
+        """The backfill must read proxy_url's legacy plaintext even under ENCRYPTION_REQUIRED.
+
+        proxy_url joined the registry after prod flipped the flag; refusing its plaintext would
+        leave user 1's proxy unsealed forever.
+        """
+        monkeypatch.setenv("ENCRYPTION_REQUIRED", "true")
+        url = "http://alice:s3cret@proxy.example.net:8080"
+        cur = mock_database_connection["cursor"]
+        self._rows(cur, [{"id": 1, "password": None, "access_token": None,
+                          "refresh_token": None, "proxy_url": url}], [])
+        stats = encrypt_secrets_at_rest()
+        assert stats["rewritten"] == 1 and stats["plaintext_remaining"] == 0
+        sql, params = next(c[0] for c in cur.execute.call_args_list if "UPDATE" in c[0][0])
+        assert "proxy_url" in sql and params[1] == 1
+        assert is_encrypted(params[0]) and decrypt_secret(params[0], 1, SECRET_FIELD_PROXY_URL) == url
+
+    def test_plaintext_password_stays_refused_under_encryption_required(
+            self, keyed, mock_database_connection, monkeypatch):
+        """The legacy-plaintext allowance is proxy_url's alone; the drained fields stay closed."""
+        monkeypatch.setenv("ENCRYPTION_REQUIRED", "true")
+        cur = mock_database_connection["cursor"]
+        self._rows(cur, [{"id": 1, "password": "pw", "access_token": None,
+                          "refresh_token": None, "proxy_url": None}], [])
+        stats = encrypt_secrets_at_rest()
+        assert stats["rewritten"] == 0 and stats["failed"] == 1
 
     def test_read_failure_returns_early(self, keyed, mock_database_connection):
         mock_database_connection["cursor"].execute.side_effect = mysql.connector.Error("boom")
