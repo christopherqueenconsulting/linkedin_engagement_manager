@@ -30,7 +30,10 @@ Two layers use it, the same shape as the suggest-only gate in `utilities/engagem
 - **Lanes.** Every Selenium lane asks `skip_browser_lane` first, and the dispatcher drops the
   same accounts through `_browser_lane_users`, so a proxy-less account is never queued. The first
   skip per account per UTC day logs INFO, the rest DEBUG: a blocked account is the gate working,
-  never a warning.
+  never a warning. The skip returns `PROXY_REQUIRED_SKIP_MESSAGE`, never the suggest-only one.
+  The two send lanes that already hold a finished draft (`comment_on_post`, `send_private_dm`)
+  keep it as an engagement suggestion the user can post by hand, and return
+  `PROXY_SUGGESTION_SAVED_MESSAGE` (owner ruling, 2026-11-30).
 - **Seam.** `get_docker_driver` calls `require_user_proxy` before the session pool is touched and
   raises `ProxyRequired` (a `BaseException`, so a lane's `except Exception` cannot swallow it). The
   Celery task base ends that run as `no_op`: no retry, no failure, no `$exception`.
