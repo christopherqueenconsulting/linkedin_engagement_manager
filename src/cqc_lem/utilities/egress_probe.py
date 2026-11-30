@@ -182,22 +182,22 @@ def chrome_path_target(proxy_url: str, user_id: Optional[int]) -> str:
 def configured_egress_proxies() -> Optional[list]:
     """One probe target per distinct egress proxy the active users' browsers are routed through.
 
-    Resolved with the same rule `get_driver_wait_pair` uses (`proxy.resolve_proxy`: the user's own
-    proxy, else their region's, else the global default), then turned into the route Chrome
-    actually takes (`chrome_path_target`). Returns an empty list when no active user is proxied,
-    and None only when resolving raised. Note the DB helpers swallow a MySQL error and return no
-    rows, so a database outage reads as an empty list (`direct`), not None.
+    Routing is per-user only (per-user proxy plan, PR 3): each active user's OWN saved proxy,
+    turned into the route Chrome actually takes (`chrome_path_target`). A user with no proxy, or
+    one that will not decrypt, has no browser session at all, so there is no egress of theirs to
+    probe. Returns an empty list when no active user is proxied, and None only when reading raised.
+    Note the DB helpers swallow a MySQL error and return no rows, so a database outage reads as an
+    empty list (`direct`), not None.
     """
     try:
         from cqc_lem.utilities.db import get_active_user_ids, get_users_proxy_config
-        from cqc_lem.utilities.proxy import resolve_proxy
         user_ids = get_active_user_ids() or []
         seen: list = []
         targets: list = []
         for row in get_users_proxy_config(list(user_ids)) if user_ids else []:
             if row.get("proxy_unreadable"):
                 continue  # Its sessions are refused, so no egress of theirs exists to probe.
-            url = resolve_proxy(row.get("proxy_url"), row.get("country"))
+            url = row.get("proxy_url")
             if url and url not in seen:
                 seen.append(url)
                 targets.append(chrome_path_target(url, row.get("user_id")))

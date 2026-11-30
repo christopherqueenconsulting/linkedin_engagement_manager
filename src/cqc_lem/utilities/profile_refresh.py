@@ -31,6 +31,9 @@ _KEY_PREFIX = "lem:profile_refresh"
 # Reasons, so the SPA renders one of three sentences instead of parsing prose.
 REASON_QUEUED = "queued"
 REASON_ALREADY_REFRESHED_TODAY = "already_refreshed_today"
+# The account has no usable proxy of its own, so no browser may open (per-user proxy plan). Decided
+# by the endpoint BEFORE the claim, so it never spends the day's one refresh.
+REASON_PROXY_REQUIRED = "proxy_required"
 
 
 @dataclass(frozen=True)

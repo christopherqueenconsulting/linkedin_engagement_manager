@@ -439,7 +439,7 @@
     "version": 1
   },
   "post.carousel": {
-    "changed_in": null,
+    "changed_in": "PR #2894",
     "content_hash": null,
     "history": [
       {
@@ -456,10 +456,15 @@
         "hash": "sha256:3c47d57e29a33227f0ecfd08713087320c63ae0e197a5040861970f2c57c5021",
         "retired": "2026-11-24",
         "version": 3
+      },
+      {
+        "hash": "sha256:38287f94880e57d2d04408ad1292a2c32b4338ede30a741f4eb6c35435fd3a59",
+        "retired": "2026-11-30",
+        "version": 4
       }
     ],
-    "source_hash": "sha256:38287f94880e57d2d04408ad1292a2c32b4338ede30a741f4eb6c35435fd3a59",
-    "version": 4
+    "source_hash": "sha256:510397edddc285998d5e225ee6b5c0df8e77f4ef9ddd557bf9b9508af0bb2fd0",
+    "version": 5
   },
   "post.engagement_prompt": {
     "changed_in": null,

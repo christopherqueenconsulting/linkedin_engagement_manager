@@ -169,8 +169,7 @@ class TestGetDockerDriverDebug:
              patch(f"{_MOD}.getBaseOptions", return_value=Options()), \
              patch(f"{_MOD}.webdriver.Remote", return_value=fake_driver), \
              patch(f"{_MOD}._record_session_wait"), \
-             patch("cqc_lem.utilities.db.get_user_geo", return_value=None), \
-             patch("cqc_lem.utilities.db.get_user_proxy", return_value=None):
+             patch("cqc_lem.utilities.db.get_user_geo", return_value=None):
             from cqc_lem.utilities.selenium_util import get_docker_driver
             get_docker_driver(user_id=1, debug=explicit_debug, debug_required=required)
             apply.assert_called_once()
@@ -198,8 +197,7 @@ class TestGetDockerDriverDebug:
              patch(f"{_MOD}.TEST_GRID_PROJECT_ARN", None), \
              patch(f"{_MOD}.getBaseOptions", return_value=Options()), \
              patch(f"{_MOD}.webdriver.Remote") as remote, \
-             patch("cqc_lem.utilities.db.get_user_geo", return_value=None), \
-             patch("cqc_lem.utilities.db.get_user_proxy", return_value=None):
+             patch("cqc_lem.utilities.db.get_user_geo", return_value=None):
             with pytest.raises(DebugNodeUnavailable):
                 get_docker_driver(user_id=1, debug_required=True)
             remote.assert_not_called()

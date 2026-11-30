@@ -2833,6 +2833,10 @@ export interface paths {
          *     `_AGENT_SESSION_SURFACE`, so `_scope_allows` refuses it before the handler runs. Spending a
          *     Selenium slot is exactly the kind of capacity a headless token must not be able to draw on
          *     (same posture as `agent_may_not_configure`).
+         *
+         *     An account with no usable proxy of its own gets `queued: false, reason: proxy_required`, decided
+         *     BEFORE the claim: the scrape opens a browser, which such an account may not have, and taking
+         *     the claim first would burn the day's one refresh on a run that can only skip.
          */
         post: operations["refresh_user_linkedin_profile_endpoint_api_user_linkedin_profile_refresh_post"];
         delete?: never;

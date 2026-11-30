@@ -481,16 +481,17 @@ def _user_id_for_email(user_email: str) -> Optional[int]:
 def _egress_label_for_user(user_id: int) -> str:
     """host:port of the egress this user's browser is routed through, or DIRECT — never credentials.
 
-    Re-resolved the same way `get_driver_wait_pair` resolves it, because the login gate is handed
-    a driver, not the proxy it was built with. Best-effort: an unreadable answer is "unknown" and
-    can never raise into the login path.
+    Re-read from the user's own saved proxy, the only route a user session takes (per-user proxy
+    plan, PR 3), because the login gate is handed a driver, not the proxy it was built with.
+    Best-effort: an unreadable answer is "unknown" and can never raise into the login path.
     """
     try:
-        from cqc_lem.utilities.db import get_user_geo, get_user_proxy
-        from cqc_lem.utilities.proxy import resolve_proxy
+        from cqc_lem.utilities.db import PROXY_STATE_MISSING, PROXY_STATE_SET, read_user_proxy
         from cqc_lem.utilities.selenium_util import _proxy_label
-        geo = get_user_geo(user_id) or {}
-        return _proxy_label(resolve_proxy(get_user_proxy(user_id), geo.get("country")))
+        read = read_user_proxy(user_id)
+        if read.state == PROXY_STATE_SET:
+            return _proxy_label(read.url)
+        return _proxy_label(None) if read.state == PROXY_STATE_MISSING else "unknown"
     except Exception:
         return "unknown"
 

@@ -17,38 +17,28 @@ def _users(*rows):
 class TestMonthlyCostAccruals:
     def test_per_user_proxy_charges_full_rate(self):
         from cqc_lem.app.run_scheduler import _monthly_cost_accruals
-        got = _monthly_cost_accruals(_users((1, "http://paid:3128", "US")), 12.0, 30.0, 0)
+        got = _monthly_cost_accruals(_users((1, "http://paid:3128", "US")), 12.0, 0)
         assert got == [{"user_id": 1, "category": "proxy", "usd": 12.0,
                         "provider": "per_user_proxy", "qty": 1}]
 
     def test_a_proxy_that_will_not_decrypt_is_still_the_users_own(self):
         from cqc_lem.app.run_scheduler import _monthly_cost_accruals
         rows = [{"user_id": 1, "proxy_url": None, "country": "US", "proxy_unreadable": True}]
-        with patch("cqc_lem.utilities.proxy.resolve_proxy") as resolve:
-            got = _monthly_cost_accruals(rows, 12.0, 30.0, 0)
-        resolve.assert_not_called()
+        got = _monthly_cost_accruals(rows, 12.0, 0)
         assert got == [{"user_id": 1, "category": "proxy", "usd": 12.0,
                         "provider": "per_user_proxy", "qty": 1}]
 
-    def test_regional_proxy_cost_is_split_across_its_users(self):
+    def test_users_without_their_own_proxy_accrue_no_proxy_cost(self, monkeypatch):
+        """Per-user only (proxy plan PR 3): no shared regional proxy is billed to anyone now."""
+        monkeypatch.setenv("REGION_PROXIES", '{"US":"http://us:3128"}')
+        monkeypatch.setenv("REGION_PROXY_COST", "30")
+        monkeypatch.setenv("PROXY_URL", "http://global:3128")
         from cqc_lem.app.run_scheduler import _monthly_cost_accruals
-        with patch("cqc_lem.utilities.proxy.resolve_proxy",
-                   side_effect=["http://us:3128", "http://us:3128", "http://gb:3128"]):
-            got = _monthly_cost_accruals(_users((1, None, "US"), (2, None, "US"), (3, None, "GB")), 0, 30.0, 0)
-
-        by_user = {a["user_id"]: a["usd"] for a in got}
-        assert by_user == {1: 15.0, 2: 15.0, 3: 30.0}
-        assert {a["provider"] for a in got} == {"region_proxy"}
-
-    def test_users_without_any_proxy_accrue_nothing(self):
-        from cqc_lem.app.run_scheduler import _monthly_cost_accruals
-        with patch("cqc_lem.utilities.proxy.resolve_proxy", return_value=None):
-            assert _monthly_cost_accruals(_users((1, None, None)), 12.0, 30.0, 0) == []
+        assert _monthly_cost_accruals(_users((1, None, "US"), (2, None, None)), 12.0, 0) == []
 
     def test_infra_is_amortized_across_active_users(self):
         from cqc_lem.app.run_scheduler import _monthly_cost_accruals
-        with patch("cqc_lem.utilities.proxy.resolve_proxy", return_value=None):
-            got = _monthly_cost_accruals(_users((1, None, None), (2, None, None), (3, None, None)), 0, 0, 60.0)
+        got = _monthly_cost_accruals(_users((1, None, None), (2, None, None), (3, None, None)), 0, 60.0)
 
         assert [a["usd"] for a in got] == [20.0, 20.0, 20.0]
         assert {a["category"] for a in got} == {"infra"}
@@ -56,7 +46,7 @@ class TestMonthlyCostAccruals:
     def test_unset_rates_write_nothing(self):
         """No prices configured (the default) must not litter the ledger with $0 rows."""
         from cqc_lem.app.run_scheduler import _monthly_cost_accruals
-        assert _monthly_cost_accruals(_users((1, "http://paid:3128", "US")), 0, 0, 0) == []
+        assert _monthly_cost_accruals(_users((1, "http://paid:3128", "US")), 0, 0) == []
 
 
 class TestEnvRate:
@@ -74,7 +64,6 @@ class TestAutoAccrueMonthlyCosts:
     def test_accrues_for_the_current_month(self, monkeypatch):
         monkeypatch.setenv("INFRA_FIXED_MONTHLY", "40")
         monkeypatch.setenv("PROXY_COST_PER_USER_MONTH", "0")
-        monkeypatch.setenv("REGION_PROXY_COST", "0")
         with patch(f"{_SCHED}.get_active_user_ids", return_value=[1, 2]), \
              patch("cqc_lem.utilities.db.get_users_proxy_config",
                    return_value=_users((1, None, None), (2, None, None))), \

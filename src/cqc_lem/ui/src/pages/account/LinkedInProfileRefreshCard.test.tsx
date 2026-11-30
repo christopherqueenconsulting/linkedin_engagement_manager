@@ -72,6 +72,18 @@ describe('LinkedInProfileRefreshCard (issue #1076)', () => {
     await waitFor(() => expect(screen.getByText(/Already refreshed today/i)).toBeTruthy())
   })
 
+  it('names the missing proxy instead of a wait when the account has none', async () => {
+    get.mockResolvedValue(profile(0))
+    post.mockResolvedValue({
+      data: { detail: { queued: false, reason: 'proxy_required', retry_after_seconds: 0 } },
+    })
+    harness(<LinkedInProfileRefreshCard />)
+    await waitFor(() => expect(button().disabled).toBe(false))
+    fireEvent.click(button())
+    await waitFor(() => expect(screen.getByText(/Set up your proxy in Settings first/i)).toBeTruthy())
+    expect(screen.queryByText(/Already refreshed today/i)).toBeNull()
+  })
+
   it('surfaces a failed request', async () => {
     get.mockResolvedValue(profile(0))
     post.mockRejectedValue(new Error('boom'))

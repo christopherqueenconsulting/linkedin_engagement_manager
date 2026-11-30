@@ -4,7 +4,7 @@ import base64
 import io
 import json
 import zipfile
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -50,10 +50,26 @@ def test_inline_credentials_stripped_from_proxy_server():
     assert all("secret" not in a for a in _args(opts))
 
 
-def test_invalid_url_no_host_is_ignored():
+@pytest.mark.parametrize("url", ["not-a-url", "http://host.example:notaport", ""])
+def test_an_unroutable_url_refuses_the_session_never_unproxied(url):
+    """Fail closed (per-user proxy plan): the old path dropped to direct egress here."""
+    from cqc_lem.utilities.proxy import PROXY_INVALID, ProxyRequired
     opts = MagicMock()
-    apply_proxy(opts, "not-a-url")
+    with patch("cqc_lem.utilities.selenium_util.log_warning") as warn, \
+         pytest.raises(ProxyRequired) as refused:
+        apply_proxy(opts, url, user_id=5)
+    assert refused.value.state == PROXY_INVALID
+    assert refused.value.user_id == 5
     assert not any(a.startswith("--proxy-server") for a in _args(opts))
+    warn.assert_called_once()
+    assert "host.example" not in warn.call_args.args[0]
+
+
+def test_a_fault_while_applying_propagates_instead_of_going_direct():
+    opts = MagicMock()
+    opts.add_argument.side_effect = RuntimeError("options broke")
+    with pytest.raises(RuntimeError, match="options broke"):
+        apply_proxy(opts, "http://10.0.0.5:8080")
 
 
 def test_default_scheme_when_missing():

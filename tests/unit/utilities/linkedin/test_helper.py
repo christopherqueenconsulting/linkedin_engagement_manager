@@ -1335,26 +1335,31 @@ class TestPersistSessionCookies:
 class TestEgressHelpers:
     """The label and recovery helpers the egress escalation uses (#2346)."""
 
-    def test_label_is_the_resolved_host_and_port_without_credentials(self, monkeypatch):
-        monkeypatch.delenv("REGION_PROXIES", raising=False)
-        monkeypatch.delenv("PROXY_URL", raising=False)
+    @staticmethod
+    def _read(state, url=None):
+        from cqc_lem.utilities.db import ProxyRead
+        return patch("cqc_lem.utilities.db.read_user_proxy",
+                     return_value=ProxyRead(state=state, url=url))
+
+    def test_label_is_the_users_own_host_and_port_without_credentials(self):
         from cqc_lem.utilities.linkedin.helper import _egress_label_for_user
-        with patch("cqc_lem.utilities.db.get_user_geo", return_value={"country": "US"}), \
-             patch("cqc_lem.utilities.db.get_user_proxy",
-                   return_value="http://user:secret@proxy.example:8080"):
+        with self._read("set", "http://user:secret@proxy.example:8080"):
             assert _egress_label_for_user(7) == "proxy.example:8080"
 
-    def test_label_is_direct_without_a_proxy(self, monkeypatch):
-        monkeypatch.delenv("REGION_PROXIES", raising=False)
-        monkeypatch.delenv("PROXY_URL", raising=False)
+    def test_label_is_direct_without_a_proxy_whatever_the_env_says(self, monkeypatch):
+        monkeypatch.setenv("PROXY_URL", "http://global:3128")
         from cqc_lem.utilities.linkedin.helper import _egress_label_for_user
-        with patch("cqc_lem.utilities.db.get_user_geo", return_value=None), \
-             patch("cqc_lem.utilities.db.get_user_proxy", return_value=None):
+        with self._read("missing"):
             assert _egress_label_for_user(7) == "DIRECT"
+
+    def test_label_is_unknown_for_an_unreadable_proxy(self):
+        from cqc_lem.utilities.linkedin.helper import _egress_label_for_user
+        with self._read("unreadable"):
+            assert _egress_label_for_user(7) == "unknown"
 
     def test_label_is_unknown_when_the_lookup_fails(self):
         from cqc_lem.utilities.linkedin.helper import _egress_label_for_user
-        with patch("cqc_lem.utilities.db.get_user_geo", side_effect=RuntimeError("db down")):
+        with patch("cqc_lem.utilities.db.read_user_proxy", side_effect=RuntimeError("db down")):
             assert _egress_label_for_user(7) == "unknown"
 
     def test_no_user_id_counts_nothing(self):

@@ -312,7 +312,9 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
 
     A `user_id` whose engagement mode is not a readable `automate` raises `SuggestOnlyEngagement`
     before anything else happens (issue #2367) — the fail-closed backstop behind each lane's own
-    `skip_browser_lane` check.
+    `skip_browser_lane` check. Next, a `user_id` without a usable proxy of its OWN raises
+    `ProxyRequired` (`proxy.require_user_proxy`): there is no shared or direct fallback for a user
+    session. A session with no `user_id` never signs in to LinkedIn and egresses direct.
 
     Blocks here while the fixed session pool is full, and records that wait either way
     (`_record_session_wait`) — a request that gives up waiting is the loudest capacity signal there
@@ -344,8 +346,9 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
         DemoModeError: `DEMO_MODE` is on and the caller did not pass `demo_safe=True`.
         SuggestOnlyEngagement: `user_id` belongs to a suggest-only account (issue #2367).
         SessionDeferred: `SESSION_WINDOW_MODE=enforce` and a background session may not open now.
-        ProxyUnreadable: `user_id` has a saved proxy that will not decrypt. Raised before the
-            session request, so the account never reaches LinkedIn through any other egress.
+        ProxyRequired: `user_id` has no saved proxy, one that will not decrypt or route, or its
+            proxy cannot be read. Raised before the session pool is touched, so the account never
+            reaches LinkedIn through any other egress.
     """
     if not demo_safe:
         guard_linkedin("selenium.get_docker_driver")
@@ -354,6 +357,10 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
         # whose mode cannot be read, never gets a browser — raised BEFORE the pool is touched.
         from cqc_lem.utilities.engagement_mode import require_browser_automation
         require_browser_automation(user_id, session_name)
+        # The account's OWN proxy or no session (per-user proxy plan, PR 3). Before the session
+        # window, so a proxy-less account ends as a no-op rather than re-queueing to the next window.
+        from cqc_lem.utilities.proxy import require_user_proxy
+        effective_proxy = require_user_proxy(user_id, session_name)
         from cqc_lem.utilities.engagement_window import observe_session_window
         observe_session_window(user_id, session_name, user_started=user_started)  # #2628
 
@@ -372,9 +379,8 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
     # where the user normally logs in, to reduce LinkedIn "new location" challenges.
     user_timezone = TZ
     user_locale = "en-US"
-    user_proxy = None
-    user_country = None
     if user_id is None:
+        effective_proxy = None
         # Without a user_id there is no proxy, no timezone, no locale and no geo — the session
         # egresses straight from the host (a datacenter IP on the VPS) with a mismatched location.
         # That is the configuration that drove the sustained LinkedIn /feed 429s, and it used to
@@ -385,7 +391,7 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
             "for any session that touches LinkedIn.",
             action_type="login")
     else:
-        from cqc_lem.utilities.db import get_user_geo, get_user_proxy
+        from cqc_lem.utilities.db import get_user_geo
         geo = get_user_geo(user_id)
         if geo:
             if lat is None and geo.get("latitude") is not None:
@@ -394,15 +400,6 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
                 user_timezone = geo["timezone"]
             if geo.get("locale"):
                 user_locale = geo["locale"]
-            user_country = geo.get("country")
-        # Raises ProxyUnreadable for a saved proxy that will not decrypt: never resolve that as
-        # "no proxy", which would fall back to a shared or direct egress.
-        user_proxy = get_user_proxy(user_id)
-
-    # Resolve egress proxy with zero user setup: explicit override → regional proxy
-    # matched to the user's country → global default → none (direct egress).
-    from cqc_lem.utilities.proxy import resolve_proxy
-    effective_proxy = resolve_proxy(user_proxy, user_country)
 
     # A metered proxy (IPRoyal et al., docs/PER_USER_PROXY.md) bills per GB. LinkedIn's feed/
     # profile pages are image-heavy and every LEM selector reads text/DOM, never pixels, so
@@ -693,47 +690,50 @@ def apply_proxy(options: Options, proxy_url: str, user_id: Optional[int] = None)
     With the forwarder off (the rollback path), auth-less proxies (IP-allowlisted,
     Tailscale/cloudflared exit node) work via a bare --proxy-server=scheme://host:port, and
     credentialed proxies additionally get the legacy MV3 auth-handler extension (see
-    docs/PER_USER_PROXY.md). Best-effort: a malformed URL is logged and ignored rather
-    than failing driver creation.
+    docs/PER_USER_PROXY.md).
+
+    Fails CLOSED (per-user proxy plan, PR 3): a URL with no host raises `ProxyRequired`, and any
+    other fault propagates, so the session is never created. Dropping to direct egress was the
+    old behaviour, and it sent the account to LinkedIn from the datacenter IP.
+
+    Raises:
+        ProxyRequired: `proxy_url` has no host or an unreadable port, so no route can be built.
     """
-    try:
-        parsed = urlparse(proxy_url)
-        scheme = parsed.scheme or "http"
-        host = parsed.hostname or ""
-        if not host:
-            # WARNING: a proxy that was configured and then ignored means this session egresses
-            # from the datacentre IP, which is what #372 exists to prevent. The URL itself is not
-            # interpolated — it carries credentials.
-            log_warning("Invalid proxy_url (no host) — session will egress unproxied",
-                        action_type="login")
-            return
-        hostport = f"{host}:{parsed.port}" if parsed.port else host
-        from cqc_lem.utilities import proxy_forwarder
-        if user_id is not None and proxy_forwarder.is_enabled() and \
-                proxy_forwarder.can_forward(proxy_url):
-            server = proxy_forwarder.chrome_proxy_server(user_id)
-            if server is None:
-                # The id maps outside the port range. Point Chrome at a port that refuses every
-                # request rather than dropping the proxy: unproxied is the one outcome never allowed.
-                log_warning("Proxy forwarder has no port for this user — the session will fail "
-                            "closed", user_id=user_id, action_type="login")
-                server = proxy_forwarder.unroutable_proxy_server()
-            options.add_argument(f"--proxy-server={server}")
-            log_info(f"Routing browser egress via the proxy forwarder to {scheme}://{hostport}")
-            return
-        options.add_argument(f"--proxy-server={scheme}://{hostport}")
-        log_info(f"Routing browser egress via proxy {scheme}://{hostport}")
-        if parsed.username and parsed.password:
-            options.add_encoded_extension(
-                _build_proxy_auth_extension_b64(parsed.username, parsed.password))
-            log_info("Loaded proxy auth extension for credentialed proxy")
-        elif parsed.username:
-            log_info("Proxy URL has a username but no password; sending host:port only. "
-                    "Use user:pass or an IP-allowlisted proxy (see docs/PER_USER_PROXY.md).")
-    except Exception as e:
-        # Same consequence as the no-host branch: the browser starts, unproxied.
-        log_warning("Could not apply proxy — session will egress unproxied", exc=e,
+    from cqc_lem.utilities.proxy import proxy_host_port
+    parsed = urlparse(proxy_url or "")
+    scheme = parsed.scheme or "http"
+    host, port = proxy_host_port(proxy_url)
+    if not host:
+        # WARNING: a saved proxy nothing can route is a configuration fault the user has to fix,
+        # and it blocks every browser lane for the account until they do. The URL itself is not
+        # interpolated — it carries credentials.
+        log_warning("Invalid proxy_url (no host or port) — browser session refused", user_id=user_id,
                     action_type="login")
+        from cqc_lem.utilities.proxy import PROXY_INVALID, ProxyRequired
+        raise ProxyRequired(user_id, PROXY_INVALID)
+    hostport = f"{host}:{port}" if port else host
+    from cqc_lem.utilities import proxy_forwarder
+    if user_id is not None and proxy_forwarder.is_enabled() and \
+            proxy_forwarder.can_forward(proxy_url):
+        server = proxy_forwarder.chrome_proxy_server(user_id)
+        if server is None:
+            # The id maps outside the port range. Point Chrome at a port that refuses every
+            # request rather than dropping the proxy: unproxied is the one outcome never allowed.
+            log_warning("Proxy forwarder has no port for this user — the session will fail "
+                        "closed", user_id=user_id, action_type="login")
+            server = proxy_forwarder.unroutable_proxy_server()
+        options.add_argument(f"--proxy-server={server}")
+        log_info(f"Routing browser egress via the proxy forwarder to {scheme}://{hostport}")
+        return
+    options.add_argument(f"--proxy-server={scheme}://{hostport}")
+    log_info(f"Routing browser egress via proxy {scheme}://{hostport}")
+    if parsed.username and parsed.password:
+        options.add_encoded_extension(
+            _build_proxy_auth_extension_b64(parsed.username, parsed.password))
+        log_info("Loaded proxy auth extension for credentialed proxy")
+    elif parsed.username:
+        log_info("Proxy URL has a username but no password; sending host:port only. "
+                "Use user:pass or an IP-allowlisted proxy (see docs/PER_USER_PROXY.md).")
 
 
 def add_headless_options(options: Options) -> Options:

@@ -175,6 +175,63 @@ class TestNoBrowserForASuggestOnlyAccount:
 # A sandbox account rides the same gate: its mode reads `suggest` whatever is stored, so every lane
 # above skips and no driver opens. The four queue-fed send lanes that are in `_SKIP_LANES` complete the
 # row as a DRY RUN instead (`post_to_linkedin` has its own test in test_sandbox_send_invariants.py).
+# An `automate` account whose own proxy cannot be used: nothing saved, a reader fault, and a saved
+# URL that decrypts but names no routable host/port (per-user proxy plan).
+_NO_USABLE_PROXY = [
+    pytest.param({"state": "missing"}, id="proxy-missing"),
+    pytest.param({"state": "unreadable"}, id="proxy-unreadable"),
+    pytest.param({"state": "set", "url": "http://:3128"}, id="proxy-no-host"),
+    pytest.param({"state": "set", "url": "http://host.example:notaport"}, id="proxy-bad-port"),
+]
+
+
+class TestNoBrowserForAnAccountWithoutAUsableProxy:
+    """The proxy skip reports ITSELF: a proxy-less `automate` account is not "suggest-only"."""
+
+    @pytest.mark.parametrize("read", _NO_USABLE_PROXY)
+    @pytest.mark.parametrize("module,name,kwargs,rows", _SKIP_LANES,
+                             ids=[lane[1] for lane in _SKIP_LANES])
+    def test_the_lane_returns_the_proxy_reason(self, module, name, kwargs, rows, read):
+        from cqc_lem.utilities.db import ProxyRead
+        from cqc_lem.utilities.proxy import PROXY_REQUIRED_SKIP_MESSAGE
+
+        with ExitStack() as stack:
+            stack.enter_context(patch(_MODE, return_value=_state("automate")))
+            stack.enter_context(patch("cqc_lem.utilities.proxy.read_user_proxy",
+                                      return_value=ProxyRead(**read)))
+            driver, remote = _browser_tripwires(stack)
+            for target, row in rows.items():
+                stack.enter_context(patch(target, return_value=row))
+            result = _task(module, name).run(**kwargs)
+        assert result == PROXY_REQUIRED_SKIP_MESSAGE
+        assert result != SUGGEST_ONLY_SKIP_MESSAGE
+        driver.assert_not_called()
+        remote.assert_not_called()
+
+
+    @pytest.mark.parametrize("read", _NO_USABLE_PROXY)
+    @pytest.mark.parametrize("module,name,kwargs,kind,body,target", _SAVE_LANES,
+                             ids=[lane[1] for lane in _SAVE_LANES])
+    def test_a_finished_draft_is_kept_and_names_the_proxy(self, module, name, kwargs, kind, body,
+                                                          target, read):
+        from cqc_lem.utilities.db import ProxyRead
+        from cqc_lem.utilities.engagement_mode import PROXY_SUGGESTION_SAVED_MESSAGE
+
+        with ExitStack() as stack:
+            stack.enter_context(patch(_MODE, return_value=_state("automate")))
+            stack.enter_context(patch("cqc_lem.utilities.proxy.read_user_proxy",
+                                      return_value=ProxyRead(**read)))
+            driver, remote = _browser_tripwires(stack)
+            store = stack.enter_context(patch(
+                "cqc_lem.utilities.engagement_mode.insert_engagement_suggestion", return_value=True))
+            result = _task(module, name).run(**kwargs)
+        assert result == PROXY_SUGGESTION_SAVED_MESSAGE
+        assert result != SUGGESTION_SAVED_MESSAGE
+        driver.assert_not_called()
+        remote.assert_not_called()
+        store.assert_called_once()
+        assert store.call_args[0][3] == body
+
 _DRY_RUN_WRITERS = {
     "send_scheduled_dm": "cqc_lem.utilities.db.update_scheduled_dm_status",
     "send_connection_request": "cqc_lem.utilities.db.update_connection_request_status",

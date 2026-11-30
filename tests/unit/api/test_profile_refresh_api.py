@@ -98,6 +98,27 @@ class TestQueueing:
         assert order == ["claim", "dispatch"]
 
 
+class TestNoProxyNoRefresh:
+    """Per-user proxy plan PR 3: the scrape opens a browser, which a proxy-less account may not have."""
+
+    @pytest.mark.parametrize("state", ["missing", "unreadable"])
+    def test_answers_proxy_required_without_spending_the_days_claim(self, api_client, state):
+        from cqc_lem.utilities.db import ProxyRead
+        with patch("cqc_lem.api.main.get_session_user_id", return_value=_USER_ID), \
+             patch("cqc_lem.utilities.proxy.read_user_proxy", return_value=ProxyRead(state=state)), \
+             patch("cqc_lem.api.routers.user.claim_profile_refresh") as claim, \
+             patch("cqc_lem.api.routers.user.update_stale_profile") as task:
+            resp = api_client.post(_PATH, json={"session_token": _SESSION})
+        assert resp.status_code == 202
+        assert resp.json()["detail"] == {
+            "queued": False, "reason": "proxy_required", "retry_after_seconds": 0,
+        }
+        # Checked BEFORE the claim: the user's one refresh of the day is still there once they
+        # save a proxy.
+        claim.assert_not_called()
+        task.apply_async.assert_not_called()
+
+
 class TestProfileGetReportsTheWindow:
     def test_the_get_peeks_the_window_so_a_reload_keeps_the_button_disabled(self, api_client):
         with patch("cqc_lem.api.main.get_session_user_id", return_value=_USER_ID), \

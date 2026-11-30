@@ -213,6 +213,28 @@ def _engagement_mode_defaults_to_automate():
         yield
 
 
+#: The proxy every unit-lane test user has saved, unless the test says otherwise.
+UNIT_TEST_USER_PROXY = "http://user-proxy.test:3128"
+
+
+@pytest.fixture(autouse=True)
+def _user_has_own_proxy_by_default():
+    """Every test user has saved their OWN proxy unless the test says otherwise (per-user proxy plan).
+
+    The proxy gate fails CLOSED: with no MySQL in this lane the reader answers `unreadable`, which
+    would turn every Selenium lane test into a test of the skip path. Same shape as
+    `_engagement_mode_defaults_to_automate`: only the stored-value reader `utilities/proxy.py` calls
+    is replaced, so `proxy_readiness`, `skip_browser_lane` and the `get_docker_driver` backstop all
+    still run. A test of a missing or unreadable proxy patches the same name; its patch nests
+    inside this one and wins.
+    """
+    from cqc_lem.utilities.db import PROXY_STATE_SET, ProxyRead
+
+    with patch("cqc_lem.utilities.proxy.read_user_proxy",
+               return_value=ProxyRead(state=PROXY_STATE_SET, url=UNIT_TEST_USER_PROXY)):
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _no_real_title_card_encode():
     """No unit test encodes a real title-card video by accident (showcase round 4).

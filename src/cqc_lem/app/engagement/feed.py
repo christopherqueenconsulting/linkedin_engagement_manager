@@ -166,13 +166,13 @@ from cqc_lem.utilities.db import (
 from cqc_lem.utilities.dm_templates import _draft_connect_note
 from cqc_lem.utilities.engagement_mode import (
     ENGAGEMENT_MODE_UNREADABLE_MESSAGE,
-    SUGGEST_ONLY_SKIP_MESSAGE,
     SUGGESTION_SAVED_MESSAGE,
     comment_suggestion_key,
     read_engagement_mode,
     save_suggestion,
     skip_browser_lane,
     suggestion_exists,
+    suggestion_saved_message,
 )
 from cqc_lem.utilities.engagement_window import (
     PRE_POST_TASK_COMMENTING,
@@ -344,13 +344,13 @@ def comment_on_post(self, user_id: int, post_link: str, comment_text: str):
     `post_comment_inline` returns True only once the comment is verifiably posted, so the task no
     longer reports a typed-but-unsubmitted comment as a comment.
 
-    A suggest-only account (issue #2367) gets the drafted comment stored as a suggestion instead —
-    no claim, no log row, no browser.
+    A suggest-only account (issue #2367), or one with no usable proxy, gets the drafted comment
+    stored as a suggestion instead — no claim, no log row, no browser.
     """
-    if skip_browser_lane(user_id, "comment_on_post"):
+    if skipped := skip_browser_lane(user_id, "comment_on_post"):
         save_suggestion(user_id, EngagementSuggestionKind.COMMENT, "comment_on_post", comment_text,
                         dedup_key=comment_suggestion_key(post_link), target_url=post_link)
-        return SUGGESTION_SAVED_MESSAGE
+        return suggestion_saved_message(skipped)
     # Check the database logs / claim ledger to make sure user hasn't already commented here.
     if has_user_commented_on_post_url(user_id, post_link) or has_commented_post(user_id, post_link):
         # DEBUG on both guards below: the claim ledger exists BECAUSE this task is re-dispatched
@@ -3108,8 +3108,8 @@ def crawl_comment_candidates(self, user_id: int):
     Flag-gated (`COMMENT_CANDIDATE_CRAWL_ENABLED` plus the pool flag), capped per day, and
     read-only. The dispatcher only fires it inside the user's weekday daytime window.
     """
-    if skip_browser_lane(user_id, "crawl_comment_candidates"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "crawl_comment_candidates"):
+        return skipped
     if not crawl_enabled(user_id):
         log_debug("Comment-candidate crawl is off for this user", user_id=user_id,
                   task_name="crawl_comment_candidates")
@@ -3798,8 +3798,8 @@ def consolidate_duplicate_comments_for_user(self, user_id: int, dry_run: bool = 
     actually delete. Only real post URLs are actionable; feed comments logged under a synthetic key
     (no navigable URL) are reported as skipped.
     """
-    if skip_browser_lane(user_id, "consolidate_duplicate_comments_for_user"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "consolidate_duplicate_comments_for_user"):
+        return skipped
     dupes = get_duplicate_comment_posts(user_id, hours)
     if not dupes:
         return "No duplicate-commented posts found"
@@ -4371,8 +4371,8 @@ def auto_sync_user_groups(self, user_id: int):
     New groups default to enabled; a stored group this walk PROVED is not a membership is switched
     off (never deleted).
     """
-    if skip_browser_lane(user_id, "auto_sync_user_groups"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "auto_sync_user_groups"):
+        return skipped
     try:
         # needs_images=True (issue #1778): /groups/ is fastboot the same way /messaging/* is
         # (#1774) — its `<img>` load events drive the client boot, so a bandwidth-saver session
@@ -4483,8 +4483,8 @@ def auto_comment_in_groups(self, user_id: int, max_per_group: int = 2):
     run`, moving it to the back of the line for next time. A run only sets out for the groups its
     budget fits (`_plan_group_walk`, issue #2134), and each gets an even share of what is left.
     """
-    if skip_browser_lane(user_id, "auto_comment_in_groups"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "auto_comment_in_groups"):
+        return skipped
     started_ts = time.time()
     enabled = get_enabled_group_ids(user_id)
     if not enabled:
@@ -4963,8 +4963,8 @@ def auto_post_to_group(self, user_id: int, group_id: str, group_name: str = None
     un-previewed generation. Best-effort — the group composer selectors are validated in the live
     pass.
     """
-    if skip_browser_lane(user_id, "auto_post_to_group"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "auto_post_to_group"):
+        return skipped
     draft = get_group_post_draft(draft_id) if draft_id else None
     if (draft is None or draft.get("user_id") != user_id
             or str(draft.get("status")) != str(GroupPostDraftStatus.READY)):
@@ -5100,8 +5100,8 @@ def automate_commenting(self, user_id: int, loop_for_duration: int = None, futur
     that post actually happened (issue #547). A window run is ONE pass: it claims its lane for the
     post and never self-requeues, so a second dispatch for the same post is a no-op (issue #2093).
     """
-    if skip_browser_lane(user_id, "automate_commenting"):
-        return SUGGEST_ONLY_SKIP_MESSAGE
+    if skipped := skip_browser_lane(user_id, "automate_commenting"):
+        return skipped
     log_info("Starting Automate Commenting Thread...")
 
     # Comment-quality hold (issue #628): when the weekly outcome report finds our comments are being

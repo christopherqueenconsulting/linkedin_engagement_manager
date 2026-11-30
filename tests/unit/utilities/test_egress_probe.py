@@ -344,9 +344,10 @@ class TestShouldDegrade:
 
 
 class TestConfiguredEgressProxies:
-    def test_resolves_each_active_user_and_dedupes(self, monkeypatch):
+    def test_probes_each_users_own_proxy_once_and_never_a_shared_fallback(self, monkeypatch):
+        """Per-user only (proxy plan PR 3): a user with no proxy has no session, so no egress."""
         monkeypatch.setenv("PROXY_URL", "http://global:3128")
-        monkeypatch.delenv("REGION_PROXIES", raising=False)
+        monkeypatch.setenv("REGION_PROXIES", '{"DEFAULT":"http://region:3128"}')
         from cqc_lem.utilities.egress_probe import configured_egress_proxies
         rows = [{"user_id": 1, "proxy_url": "http://own:1", "country": "US"},
                 {"user_id": 2, "proxy_url": None, "country": "US"},
@@ -354,11 +355,9 @@ class TestConfiguredEgressProxies:
                 {"user_id": 4, "proxy_url": "http://own:1", "country": "US"}]
         with patch("cqc_lem.utilities.db.get_active_user_ids", return_value=[1, 2, 3, 4]), \
              patch("cqc_lem.utilities.db.get_users_proxy_config", return_value=rows):
-            assert configured_egress_proxies() == ["http://own:1", "http://global:3128"]
+            assert configured_egress_proxies() == ["http://own:1"]
 
-    def test_a_proxy_that_will_not_decrypt_is_not_probed_as_the_shared_route(self, monkeypatch):
-        monkeypatch.setenv("PROXY_URL", "http://global:3128")
-        monkeypatch.delenv("REGION_PROXIES", raising=False)
+    def test_a_proxy_that_will_not_decrypt_is_not_probed(self):
         from cqc_lem.utilities.egress_probe import configured_egress_proxies
         rows = [{"user_id": 1, "proxy_url": None, "country": "US", "proxy_unreadable": True}]
         with patch("cqc_lem.utilities.db.get_active_user_ids", return_value=[1]), \
@@ -416,8 +415,6 @@ class TestChromePathTarget:
 
     def test_configured_targets_go_through_the_forwarder_once_per_upstream(self, monkeypatch):
         monkeypatch.setenv("PROXY_FORWARDER_HOST", "proxy-forwarder")
-        monkeypatch.delenv("REGION_PROXIES", raising=False)
-        monkeypatch.delenv("PROXY_URL", raising=False)
         rows = [{"user_id": 1, "proxy_url": "http://a:pw@own:1", "country": "US"},
                 {"user_id": 2, "proxy_url": "http://a:pw@own:1", "country": "US"},
                 {"user_id": 3, "proxy_url": "http://b:pw@other:2", "country": "US"}]

@@ -120,9 +120,7 @@ class TestCostLedgerPipeline:
         period = date(2026, 7, 1)
         users = [{"user_id": 1, "proxy_url": "http://paid:3128", "country": "US"},
                  {"user_id": 2, "proxy_url": None, "country": None}]
-        with patch("cqc_lem.utilities.proxy.resolve_proxy", return_value=None):
-            accruals = _monthly_cost_accruals(users, proxy_rate=12.0, region_rate=0.0,
-                                              infra_monthly=40.0)
+        accruals = _monthly_cost_accruals(users, proxy_rate=12.0, infra_monthly=40.0)
         assert accrue_monthly_fixed_costs(period, accruals) == 3
         # Re-running the monthly task must not double-charge.
         assert accrue_monthly_fixed_costs(period, accruals) == 0
