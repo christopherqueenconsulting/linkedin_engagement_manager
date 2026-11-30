@@ -11,7 +11,9 @@ the two halves only real infrastructure can answer:
   `profiles` row rather than against `set_profile_synthesis` having been called.
 
 Only the two external boundaries are faked: the Redis handle, and the Chrome session + LLM call the
-task would otherwise make.
+task would otherwise make. A browser lane runs only for an account with its OWN proxy (per-user
+proxy plan), so the button's users are given one; the round trip's user saves a real one, so the
+gate reads it back from MySQL like production does.
 """
 
 from unittest.mock import MagicMock, patch
@@ -20,6 +22,7 @@ import mysql.connector
 import pytest
 
 from cqc_lem.utilities import db
+from cqc_lem.utilities.db import PROXY_STATE_MISSING, PROXY_STATE_SET, ProxyRead
 
 pytestmark = pytest.mark.integration
 
@@ -31,6 +34,9 @@ _LIMITER = "cqc_lem.utilities.profile_refresh"
 _AUTOMATION = "cqc_lem.app.engagement.posting"
 _TOK = "session-token"
 _EMAIL = "profile-refresh-1076@example.test"
+# `proxy_readiness` reads the account's proxy through this name, so it is patched where it is used.
+_PROXY_READER = "cqc_lem.utilities.proxy.read_user_proxy"
+_USER_PROXY = "http://user-proxy.test:3128"
 
 
 class _FakeRedis:
@@ -62,6 +68,14 @@ def redis():
         yield fake
 
 
+@pytest.fixture
+def own_proxy():
+    """The pressing users have saved their own proxy, so the button reaches the Redis window."""
+    with patch(_PROXY_READER, return_value=ProxyRead(state=PROXY_STATE_SET, url=_USER_PROXY)):
+        yield
+
+
+@pytest.mark.usefixtures("own_proxy")
 class TestTheWindowBoundsTheButton:
     def test_two_presses_ask_for_exactly_one_chrome_session(self, api_client, redis):
         with patch(f"{_M}.get_session_user_id", return_value=4242), \
@@ -101,6 +115,25 @@ class TestTheWindowBoundsTheButton:
                                    json={"session_token": _TOK})
         assert resp.json()["detail"]["queued"] is True
         assert task.apply_async.call_count == 2
+
+
+class TestNoProxyNeverSpendsTheWindow:
+    def test_a_proxy_less_press_is_refused_and_the_day_stays_unspent(self, api_client, redis):
+        """No proxy is decided BEFORE the claim, so the day's one refresh survives the refusal."""
+        with patch(f"{_M}.get_session_user_id", return_value=4246), \
+             patch(_PROXY_READER, return_value=ProxyRead(state=PROXY_STATE_MISSING)), \
+             patch(f"{_USER}.update_stale_profile") as task, \
+             patch(f"{_USER}.get_linkedin_profile_url_by_user_id", return_value=None):
+            resp = api_client.post("/api/user/linkedin-profile/refresh",
+                                   json={"session_token": _TOK})
+            after = api_client.get(f"/api/user/linkedin-profile?session_token={_TOK}")
+
+        assert resp.status_code == 202
+        assert resp.json()["detail"]["queued"] is False
+        assert resp.json()["detail"]["reason"] == "proxy_required"
+        task.apply_async.assert_not_called()
+        assert redis.counts == {}
+        assert after.json()["detail"]["refresh_available_in_seconds"] == 0
 
 
 def _schema_available() -> bool:
@@ -147,6 +180,8 @@ def user_with_profile():
     _exec("DELETE FROM profiles WHERE email=%s", (_EMAIL,))
     db.add_user(_EMAIL, "x")
     uid = db.get_user_id(_EMAIL)
+    # The refresh is a browser lane, which runs only through the account's OWN proxy.
+    assert db.update_user_proxy(uid, _USER_PROXY)
     # A new account is suggest-only (issue #2367) and the refresh is a browser lane, so this models
     # an existing PAID `automate` account — the one the round trip below is about. A trial account
     # is suggest-only whatever engagement_mode says, so the subscription is set too.
