@@ -277,8 +277,8 @@ nine hours, and every LinkedIn lane failed at login and backed off quietly. This
 read `healthy` throughout, because it measured only Celery. `utilities/egress_probe.py` is the
 missing reading.
 
-- **What it does:** for each distinct egress the active users resolve to (`proxy.resolve_proxy`, the
-  same rule the browser uses), send `CONNECT www.linkedin.com:443` and classify the proxy's answer:
+- **What it does:** for each distinct egress proxy the active users have saved (each user's OWN
+  `users.proxy_url`, the only route a user session takes; a user with none has no session), send `CONNECT www.linkedin.com:443` and classify the proxy's answer:
   `200` is `ok`, `407` is `auth_failed`, any other status is `refused`, and no connection, a hang-up,
   a timeout or a reply that trickles past the deadline is `unreachable`.
 - **What reaches LinkedIn:** on a `200` the proxy has opened a TCP connection to
@@ -325,7 +325,7 @@ missing reading.
 | `egress` | What it means | Check |
 |---|---|---|
 | `unreachable` | no TCP connection to the proxy, or it hung up or stalled | `nc -vz <host> <port>` from the host; the provider's status page and dashboard |
-| `auth_failed` | the proxy answered 407: the credentials (or its IP allowlist) refused us | the proxy credentials in `users.proxy_url` / `REGION_PROXIES` / `PROXY_URL`, and the provider's allowlist |
+| `auth_failed` | the proxy answered 407: the credentials (or its IP allowlist) refused us | the proxy credentials the user saved in `users.proxy_url`, and the provider's allowlist |
 | `refused` | the proxy answered but would not open the tunnel | the provider's target restrictions and plan status |
 
 The probe takes the route Chrome takes (#2620): with `PROXY_FORWARDER_HOST` set it goes through
@@ -343,16 +343,15 @@ Selenium session logs the egress it used, as host:port and never with credential
 grep -o "egress=[^ ]*" /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log | sort | uniq -c
 ```
 
-`PROXY_URL` and `REGION_PROXIES` are set in `/opt/lem/.env`, and per-user overrides are in
-`users.proxy_url` (`docs/PER_USER_PROXY.md`). Those values carry credentials, and the log's
+Each user's proxy is in `users.proxy_url`, sealed at rest (`docs/PER_USER_PROXY.md`). Those values
+carry credentials, and the log's
 `egress=` label already gives the host:port, so do not read them for this and never paste them
 into a ticket or chat. `/opt/lem/.env` also holds every other production secret, so never `cat`,
 open or paste it whole; read or change one line at a time with the commands in the Rollback bullet
 below.
 
-The egress for each user is resolved by `utilities/proxy.py:resolve_proxy`: the user's own
-`users.proxy_url`, else `REGION_PROXIES` for their country, else `REGION_PROXIES["DEFAULT"]`, else
-`PROXY_URL`. Recovery is
+A user's egress is their own `users.proxy_url` and nothing else (`utilities/proxy.py`); with none,
+their browser sessions are refused rather than sent direct. Recovery is
 `egress: ok` here, then the next scheduled LinkedIn session logs `Already logged in!`; no restart
 is needed. The owner of the response is whoever receives the layer 3 monitor's alert.
 

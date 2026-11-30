@@ -233,8 +233,8 @@ mangling the gzipped POST body, but that session differs from a real browser in 
 the MV3 proxy-auth extension is injected into every proxied session, and Chrome runs headless under
 automation flags. Nobody has re-run the check in the grid with the proxy off, which is the test that
 would settle it. Don't read the caveat as "proxied = silent" either: `get_docker_driver()` applies
-whatever `resolve_proxy()` returns (explicit user proxy → regional → global default → **none**), and
-a session built without `user_id` egresses straight from the host.
+only the user's own saved proxy (no proxy, no session; `docs/PER_USER_PROXY.md`), and a session built
+without `user_id` egresses straight from the host.
 
 Two things follow for anyone re-checking this:
 

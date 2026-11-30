@@ -2190,8 +2190,8 @@ def _proxy_config_row(row: dict) -> dict:
 
 
 def get_users_proxy_config(user_ids: list) -> list:
-    """(user_id, proxy_url, country) for the given users — the inputs proxy.resolve_proxy() needs
-    to decide which egress proxy (and therefore which monthly cost) applies to each user.
+    """(user_id, proxy_url, country) for the given users: each one's OWN proxy, the only egress a
+    user session takes, read by the egress probe and the monthly proxy-cost accrual.
     """
     if not user_ids:
         return []

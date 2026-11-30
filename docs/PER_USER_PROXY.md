@@ -1,91 +1,103 @@
-# Per-user egress proxy
+# Per-user egress proxy: required, user-supplied
 
-Routes each user's automation browser through an egress IP near where they normally
-sign in — the durable fix for LinkedIn's "new location" device-approval challenges.
-**Zero user-side setup:** routing is derived automatically from the user's stored
-location; the user installs/configures nothing.
+Every account's automation browser reaches LinkedIn only through that account's **own static
+residential proxy**, in the city or state where its owner lives. The user buys it and enters it in
+Settings. **No own proxy means no LinkedIn browser session**, and the gate fails CLOSED. There is
+no shared, regional or direct fallback for a user session.
 
-## The problem
+## Why
 
-LinkedIn challenges a login when its **IP geolocates far from the user's usual
-location**, and again when the IP keeps changing. Our automation egresses from the
-VPS's single datacenter IP — wrong location for most users, and unstable across the
-fleet. Browser-fingerprint stealth (shipped: `navigator.webdriver`, UA, timezone,
-locale, geolocation overrides) makes the session look non-automated but **cannot
-change the IP**, which is the dominant signal. So we need per-user egress from a
-**stable IP near that user's location**.
+LinkedIn challenges a login when its **IP geolocates far from the user's usual location**, and
+again when the IP keeps changing. Browser-fingerprint stealth (`navigator.webdriver`, UA, timezone,
+locale, geolocation overrides) makes the session look non-automated but **cannot change the IP**,
+which is the dominant signal. Direct egress is the VPS's datacenter IP, the configuration behind the
+sustained `/feed` 429s. A shared or regional IP does not place the account at its owner's home
+either, so only the user's own proxy counts.
 
-## How it resolves (automatic, no user action)
+## The gate (`utilities/proxy.py`)
 
-`get_docker_driver(user_id=…)` calls `resolve_proxy(explicit, country)` —
-`utilities/proxy.py` — which picks, first match wins:
+`proxy_readiness(user_id)` is the ONE answer to "may this account have a browser session?" as far
+as egress goes. It reads `users.proxy_url` through `read_user_proxy` and is three-valued:
 
-1. **`users.proxy_url`** — explicit per-user override (power users / paid proxies).
-2. **`REGION_PROXIES[country]`** — a regional proxy matched to the user's **stored
-   country** (we already capture location, incl. IP auto-capture). **This is the
-   zero-setup path:** the user just has a location (often auto-detected) and is routed
-   automatically.
-3. **`PROXY_URL`** — a global default.
-4. **none** — direct egress (today's behavior).
+| State | Meaning | Browser session |
+|---|---|---|
+| `ready` | a proxy is saved and decrypts | allowed |
+| `missing` | nothing saved (or no such account) | refused |
+| `unreadable` | a database fault, or a saved proxy that will not decrypt | refused |
 
-`REGION_PROXIES` is a JSON map of ISO country codes (+ optional `"DEFAULT"`) → proxy
-URL. Chrome gets `--proxy-server=scheme://host:port`.
+Two layers use it, the same shape as the suggest-only gate in `utilities/engagement_mode.py`:
 
-## Options that need NO user setup
+- **Lanes.** Every Selenium lane asks `skip_browser_lane` first, and the dispatcher drops the
+  same accounts through `_browser_lane_users`, so a proxy-less account is never queued. The first
+  skip per account per UTC day logs INFO, the rest DEBUG: a blocked account is the gate working,
+  never a warning.
+- **Seam.** `get_docker_driver` calls `require_user_proxy` before the session pool is touched and
+  raises `ProxyRequired` (a `BaseException`, so a lane's `except Exception` cannot swallow it). The
+  Celery task base ends that run as `no_op`: no retry, no failure, no `$exception`.
+- **No fail-open leaks.** `apply_proxy` raises `ProxyRequired` on a saved URL with no host or an
+  unreadable port and lets any other fault propagate. It never drops to direct egress.
+- **Not a feature flag.** A safety control: nothing reads PostHog or an environment fallback. The
+  retired `REGION_PROXIES`, `PROXY_URL` and `REGION_PROXY_COST` variables are no longer read.
+- A session opened with **no `user_id`** (internal tooling that never signs in to LinkedIn, the
+  tutorial-video capture) has no proxy to apply and egresses direct.
 
-### 1. A few cheap regional egress nodes — recommended ✅
+**What keeps running without a proxy:** everything that does not open a browser. REST-API posting,
+the API seed comment, AI content generation, and PIN submission are unaffected by egress IP.
+**What stops:** every LinkedIn browser lane, including feed commenting, replies, DMs, invites,
+groups, newsletter publish, stats scraping, profile refresh, outreach scans, and occasion posts.
+Profile refresh checks the proxy BEFORE it claims the user's one daily refresh, and answers
+`queued: false, reason: proxy_required`. Content generation keeps using the cached profile.
 
-Stand up one tiny proxy (Squid/3proxy on a `t4g.nano` / Lightsail / cheap VPS, ~$3–4/mo)
-in each region your users cluster in (e.g. `us-east`, `us-west`, `eu-west`,
-`ap-southeast`). Put their URLs in `REGION_PROXIES`. Each user is auto-routed to the
-node matching their country.
+## Storage and the user's side
 
-- **Zero user setup** — derived from location we already have.
-- **Cost scales with *regions* (a handful), not users** — one node serves everyone in
-  its region, so it stays cheap at SaaS scale.
-- **Stable IP per region** — once a user's device is approved from that IP, cookies +
-  "recognize this device" keep subsequent logins clean.
-- Uses infra we already have (**AWS** account / the same VPS provider).
-- Trade-off: these are *datacenter* IPs. The **geography matches** (kills the "new
-  location" flag), but datacenter is a minor residual signal vs. residential. In
-  practice geography-match + stable IP + one-time approval is enough for most users.
-  Provision these as a small Terraform/CDK module or a per-region cloud-init script
-  (follow-up — the app side is done and config-driven).
+- `users.proxy_url` holds `scheme://user:pass@host:port`, **sealed at rest** under
+  `SECRET_FIELD_PROXY_URL = "users.proxy_url"` (AES-256-GCM, `docs/secrets-at-rest.md`; the field
+  name is AAD and is never renamed). The nightly backfill seals a legacy plaintext value in place.
+  `proxy_verified_at` and `proxy_last_check` record the last test.
+- `GET /user/proxy` reports `{configured, host, port, protocol, verified_at, last_check}` and
+  never the username or password. `PUT /user/proxy` takes `{protocol, host, port, username,
+  password}` (fields, because providers hand out `host:port:user:pass`) and assembles the URL.
+  `DELETE /user/proxy` removes it. All writes are step-up gated, and `PUT` is refused for a
+  suggest-only account. A `socks5` proxy is accepted only without credentials: Chrome cannot
+  authenticate to SOCKS and the forwarder carries HTTP(S) only.
+- `POST /user/proxy/test` runs `egress_probe.probe_proxy` (reachable, credentials accepted), then
+  one request through the proxy to `PROXY_GEO_LOOKUP_URL` to read the exit IP's city, and compares
+  it to the user's Login Location. A far or unknown exit is a **warning** shown to the user, never
+  a block. Rate-limited per user (`claim_proxy_test`).
+- The provider the SPA links to is env-configurable and read per request: `PROXY_SIGNUP_URL`
+  (default `https://bestproxy.com/`) and `PROXY_PROVIDER_NAME` (default `BestProxy`), served on
+  `GET /app-info`, so a change needs a restart, never an SPA rebuild.
+- `GET /user/account-readiness` carries a `proxy` item, required when browser automation applies.
+  It surfaces in the Account checklist, the readiness banner and MCP `lem_get_setup_checklist`.
+  `proxy` and `proxy_url` are in the MCP `NEVER_FIELDS` and `NEVER_RETURNED_KEYS`.
 
-### 2. Cloudflare WARP on the box — free baseline 🟡
+**What to buy:** a **static residential** proxy (not rotating, not datacenter) whose location
+matches the user's Login Location. A stable home-area IP plus cookie reuse
+(`docs/LINKEDIN_COOKIE.md`) removes the "new location" challenge.
 
-Run WARP (`warp-cli`, free) on the VPS / a sidecar and set it as `REGION_PROXIES`'
-`DEFAULT` (or `PROXY_URL`). Free, zero setup, sheds the raw datacenter IP for a
-cleaner Cloudflare egress — but it's **one shared location**, so it doesn't match
-per-user geography. Good as the catch-all default beneath the regional nodes.
+### The weekly nudge
 
-### 3. Commercial residential proxy — opt-in, paid 🟡
+`auto_notify_missing_proxy` (beat `notify-missing-proxy`, daily 09:05 UTC) emails each active
+`automate` account whose `proxy_readiness` is not `ready`. `notify_proxy_required` sends at most once
+per `PROXY_REQUIRED_EMAIL_THROTTLE_DAYS` (default 7) per user, through a Redis claim taken BEFORE the
+send and released on a failed one. A Redis outage fails open, to at most one email a day. A
+suggest-only account is never emailed, because the API refuses to store a proxy for it. The body
+links the provider (`PROXY_SIGNUP_URL` / `PROXY_PROVIDER_NAME`) and Settings, Setup section. It never
+carries a host, port or credential: the notifier does not read the stored URL. An `unreadable` proxy
+gets "save it again" wording instead of "buy one".
 
-Point a user's `users.proxy_url` at a residential provider (Bright Data, Oxylabs,
-Smartproxy…). Best stealth (real residential IPs), but **per-GB billing** that grows
-with usage — so keep it opt-in for users who want turnkey and will pay, not the default.
+### Not supported
 
-## Not recommended here
-
-- **BYO home exit node (Tailscale / `cloudflared`)** — gives a genuine residential IP
-  at zero marginal cost, but **requires the user to install software at home**. Ruled
-  out: we want no user-side setup. (Left reachable only as a `users.proxy_url` override
-  for a technical user who opts in.)
-- **Tor** — free but LinkedIn blocks exit nodes and you can't pin exit geography.
-
-## Recommendation
-
-Ship the resolver (this change) → run **a few regional egress nodes (#1)** keyed by
-country via `REGION_PROXIES`, with **WARP (#2)** as the free `DEFAULT`. Users do
-nothing. Combined with the existing one-time device approval + cookie persistence,
-this removes the "new location" challenge without per-GB spend or user onboarding.
+- **BYO home exit node (Tailscale / `cloudflared`)** works only if the user exposes it as an
+  http(s) proxy they enter like any other. LEM installs nothing on the user's side.
+- **Tor**: LinkedIn blocks exit nodes, and exit geography cannot be pinned.
+- **Buying proxies on the user's behalf** or any provider API integration.
 
 ## Browser identity — how credentials actually reach the proxy
 
-Chrome's `--proxy-server` **cannot carry inline `user:pass`**, and never will. The regional-node
-options above sidestep that by authenticating on *source IP* (lock the nodes to the VPS's IP).
-A credentialed commercial proxy — one whose sticky-session and geo target live in the *username*,
-as DataImpulse's do — cannot.
+Chrome's `--proxy-server` **cannot carry inline `user:pass`**, and never will. An IP-allowlisted
+proxy sidesteps that by authenticating on *source IP*. A credentialed commercial proxy (one whose
+sticky-session and geo target live in the *username*, as DataImpulse's do) cannot.
 
 ### The proxy forwarder (#2620) — the live path
 
@@ -95,9 +107,10 @@ them. It runs as the `proxy-forwarder` compose service and is switched on by
 
 - **One listener per user, and the port is the identity.** User N's Chrome is started with
   `--proxy-server=http://proxy-forwarder:<PROXY_FORWARDER_BASE_PORT + N>` (base 20000). A
-  connection on that port is forwarded only to user N's own upstream, resolved by the same
-  `resolve_proxy` rule as everything else (own `users.proxy_url`, else region, else `PROXY_URL`).
-  One user's session can never leave through another user's proxy.
+  connection on that port is forwarded only to user N's own upstream: the proxy user N saved in
+  `users.proxy_url`, and nothing else. A user with no proxy, or one that will not decrypt, gets no
+  listener, so a session for them fails closed here too. One user's session can never leave
+  through another user's proxy.
 - **The forwarder adds `Proxy-Authorization` upstream** and drops any the client sent. Chrome
   connects with no credentials, so nothing depends on an extension or an IP allowlist.
 - **Fails closed.** It never connects to a destination itself. No route for a port, an unreachable
@@ -175,9 +188,7 @@ line reports `images=` and `video=`. Still on the wire: LinkedIn's JS/CSS bundle
 downloads again because every Grid session starts with an empty cache. A persistent per-user disk
 cache is the next lever if IPRoyal usage stays high.
 
-## Status / follow-ups
+## Status
 
-- App side (DB field, resolver, Selenium wiring, MV3 auth extension, tests) — **done,
-  config-driven**.
-- Provision the regional nodes (Terraform/CDK or cloud-init) + lock to the box IP.
-- `GET/PUT /user/proxy` + Settings UI (only needed for the opt-in override).
+- Storage, API, gate, forwarder routing and the weekly nudge: **done**. The Settings card
+  (`ProxyCard.tsx` in Settings, Setup section) is the user-facing half of `PUT /user/proxy`.
