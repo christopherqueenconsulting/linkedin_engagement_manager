@@ -6957,6 +6957,71 @@
         "title": "ProfileAuditTrendPoint",
         "type": "object"
       },
+      "ProxySettingsRequest": {
+        "description": "Body of `PUT /user/proxy`: the fields a proxy provider hands out, never a pasted URL.\n\nProviders give `host:port:user:pass`; assembling the URL here means a user never has to\npercent-encode a password by hand.",
+        "properties": {
+          "host": {
+            "maxLength": 253,
+            "title": "Host",
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "protocol": {
+            "default": "http",
+            "enum": [
+              "http",
+              "https",
+              "socks5"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          },
+          "session_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Token"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "host",
+          "port"
+        ],
+        "title": "ProxySettingsRequest",
+        "type": "object"
+      },
       "RejectProposalRequest": {
         "description": "Body of `POST /user/settings-proposals/{id}/reject`.",
         "properties": {
@@ -8947,7 +9012,7 @@
     },
     "/api/app-info": {
       "get": {
-        "description": "Public: the SPA footer reads the running release version + whether to display it.",
+        "description": "Public: the SPA footer reads the running release version + whether to display it.\n\nAlso the proxy provider the Settings card links to, read per request so changing\n`PROXY_SIGNUP_URL` / `PROXY_PROVIDER_NAME` needs a restart, never an SPA rebuild.",
         "operationId": "get_app_info_api_app_info_get",
         "responses": {
           "200": {
@@ -16994,6 +17059,166 @@
           }
         },
         "summary": "Post Profile Audit Finding Endpoint"
+      }
+    },
+    "/api/user/proxy": {
+      "delete": {
+        "description": "Remove the caller's proxy. Step-up gated: removing it changes where LinkedIn sees them from.\n\nNo suggest-only refusal: any account may clear a proxy it holds.",
+        "operationId": "delete_proxy_endpoint_api_user_proxy_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionOnlyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseModel_str_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Proxy Endpoint"
+      },
+      "get": {
+        "description": "The caller's own egress proxy: whether one is set, its protocol/host/port, and its last test.\n\n`state` is three-valued (`set` / `missing` / `unreadable`): a saved proxy that cannot be read\nback says so instead of reading as \"not set\". The username and password are never returned.",
+        "operationId": "get_proxy_endpoint_api_user_proxy_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "session_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseModel_dict_str__Any__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Proxy Endpoint"
+      },
+      "put": {
+        "description": "Save the caller's static residential proxy, sealed at rest.\n\nThe `POST /user/linkedin-cookie` order: session, then the suggest-only refusal (nothing is\nstored for an account that runs no browser), then step-up, then 422 validation. The response is\nthe same shape as `GET /user/proxy`, so nothing secret is echoed back.",
+        "operationId": "put_proxy_endpoint_api_user_proxy_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxySettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseModel_dict_str__Any__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Proxy Endpoint"
+      }
+    },
+    "/api/user/proxy/test": {
+      "post": {
+        "description": "Test the caller's SAVED proxy: reachable, credentials accepted, and where its exit IP is.\n\nRate-limited per user (`claim_proxy_test`, fails open). The exit location is compared with the\nLogin Location; a far exit is reported as `near_home: false`, a warning, never a block. The\noutcome is stored as `last_check`, and a pass stamps `verified_at`.",
+        "operationId": "test_proxy_endpoint_api_user_proxy_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionOnlyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseModel_dict_str__Any__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Proxy Endpoint"
       }
     },
     "/api/user/recovery-codes/regenerate": {

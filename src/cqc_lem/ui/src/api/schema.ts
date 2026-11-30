@@ -38,6 +38,9 @@ export interface paths {
         /**
          * Get App Info
          * @description Public: the SPA footer reads the running release version + whether to display it.
+         *
+         *     Also the proxy provider the Settings card links to, read per request so changing
+         *     `PROXY_SIGNUP_URL` / `PROXY_PROVIDER_NAME` needs a restart, never an SPA rebuild.
          */
         get: operations["get_app_info_api_app_info_get"];
         put?: never;
@@ -3710,6 +3713,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/user/proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Proxy Endpoint
+         * @description The caller's own egress proxy: whether one is set, its protocol/host/port, and its last test.
+         *
+         *     `state` is three-valued (`set` / `missing` / `unreadable`): a saved proxy that cannot be read
+         *     back says so instead of reading as "not set". The username and password are never returned.
+         */
+        get: operations["get_proxy_endpoint_api_user_proxy_get"];
+        /**
+         * Put Proxy Endpoint
+         * @description Save the caller's static residential proxy, sealed at rest.
+         *
+         *     The `POST /user/linkedin-cookie` order: session, then the suggest-only refusal (nothing is
+         *     stored for an account that runs no browser), then step-up, then 422 validation. The response is
+         *     the same shape as `GET /user/proxy`, so nothing secret is echoed back.
+         */
+        put: operations["put_proxy_endpoint_api_user_proxy_put"];
+        post?: never;
+        /**
+         * Delete Proxy Endpoint
+         * @description Remove the caller's proxy. Step-up gated: removing it changes where LinkedIn sees them from.
+         *
+         *     No suggest-only refusal: any account may clear a proxy it holds.
+         */
+        delete: operations["delete_proxy_endpoint_api_user_proxy_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/user/proxy/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Proxy Endpoint
+         * @description Test the caller's SAVED proxy: reachable, credentials accepted, and where its exit IP is.
+         *
+         *     Rate-limited per user (`claim_proxy_test`, fails open). The exit location is compared with the
+         *     Login Location; a far exit is reported as `near_home: false`, a warning, never a block. The
+         *     outcome is stored as `last_check`, and a pass stamps `verified_at`.
+         */
+        post: operations["test_proxy_endpoint_api_user_proxy_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/user/recovery-codes/regenerate": {
         parameters: {
             query?: never;
@@ -7174,6 +7238,31 @@ export interface components {
             period_key: string;
             /** Score */
             score: number | null;
+        };
+        /**
+         * ProxySettingsRequest
+         * @description Body of `PUT /user/proxy`: the fields a proxy provider hands out, never a pasted URL.
+         *
+         *     Providers give `host:port:user:pass`; assembling the URL here means a user never has to
+         *     percent-encode a password by hand.
+         */
+        ProxySettingsRequest: {
+            /** Host */
+            host: string;
+            /** Password */
+            password?: string | null;
+            /** Port */
+            port: number;
+            /**
+             * Protocol
+             * @default http
+             * @enum {string}
+             */
+            protocol: "http" | "https" | "socks5";
+            /** Session Token */
+            session_token?: string | null;
+            /** Username */
+            username?: string | null;
         };
         /**
          * RejectProposalRequest
@@ -14671,6 +14760,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResponseModel_str_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_proxy_endpoint_api_user_proxy_get: {
+        parameters: {
+            query?: {
+                session_token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseModel_dict_str__Any__"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_proxy_endpoint_api_user_proxy_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxySettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseModel_dict_str__Any__"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_proxy_endpoint_api_user_proxy_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionOnlyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseModel_str_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_proxy_endpoint_api_user_proxy_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionOnlyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseModel_dict_str__Any__"];
                 };
             };
             /** @description Validation Error */
