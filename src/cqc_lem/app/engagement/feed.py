@@ -4379,6 +4379,12 @@ def auto_sync_user_groups(self, user_id: int):
         # with images blocked never mounts <main> at all, live-confirmed on 2026-08-31.
         driver, wait, user_email, my_profile = get_current_profile(user_id=user_id, session_name="Sync Groups",
                                                                     needs_images=True)
+    except TimeoutException as e:
+        # Login form never rendered; `get_current_profile` already warned where it was detected and
+        # recurrence escalates that warning — an ERROR here files a second ungrouped $exception (#2884).
+        log_debug("Group sync skipped — LinkedIn login did not complete", user_id=user_id,
+                  task_name="auto_sync_user_groups")
+        return f"Skipped — login did not complete: {e}"
     except Exception as e:
         log_error("Error getting profile for group sync", exc=e, user_id=user_id, task_name="auto_sync_user_groups")
         return f"Failed: {e}"

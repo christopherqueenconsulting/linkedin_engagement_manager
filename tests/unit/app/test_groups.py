@@ -502,6 +502,20 @@ class TestEnumerateJoinedGroups:
 
 
 class TestSyncUserGroups:
+    def test_login_timeout_is_a_skip_not_an_error(self):
+        """Issue #2884: `TimeoutException: Finding Username Field` already warned in the session."""
+        from selenium.common import TimeoutException
+
+        from cqc_lem.app.engagement.feed import auto_sync_user_groups
+        with patch(f"{_FEED}.get_current_profile",
+                   side_effect=TimeoutException("Finding Username Field")), \
+             patch(f"{_FEED}.log_error") as err, \
+             patch(f"{_FEED}._read_groups_directory") as walk:
+            result = auto_sync_user_groups.run(user_id=1)
+        err.assert_not_called()
+        walk.assert_not_called()
+        assert "login did not complete" in str(result)
+
     def test_upserts_enumerated(self):
         from cqc_lem.app.engagement.feed import GroupsDirectoryReading, auto_sync_user_groups
         reading = GroupsDirectoryReading(joined=[("1", "A"), ("2", "B")], recommended=[])
