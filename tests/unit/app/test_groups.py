@@ -516,6 +516,16 @@ class TestSyncUserGroups:
         walk.assert_not_called()
         assert "login did not complete" in str(result)
 
+    def test_other_timeout_still_errors(self):
+        from selenium.common import TimeoutException
+
+        from cqc_lem.app.engagement.feed import auto_sync_user_groups
+        with patch(f"{_FEED}.get_current_profile", side_effect=TimeoutException("Page load")), \
+             patch(f"{_FEED}.log_error") as err:
+            result = auto_sync_user_groups.run(user_id=1)
+        err.assert_called_once()
+        assert str(result).startswith("Failed")
+
     def test_upserts_enumerated(self):
         from cqc_lem.app.engagement.feed import GroupsDirectoryReading, auto_sync_user_groups
         reading = GroupsDirectoryReading(joined=[("1", "A"), ("2", "B")], recommended=[])
