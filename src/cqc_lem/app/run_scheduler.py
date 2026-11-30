@@ -2374,17 +2374,25 @@ def auto_notify_missing_proxy() -> str:
     inside `notify_proxy_required`, which also skips suggest-only accounts, so this runs daily
     without spamming. Opens no browser.
 
+    `unreadable` is also what a database fault reads as, so it must hold on a second read in this
+    run, and `notify_proxy_required` emails it only once it has persisted across daily passes.
+
     Returns:
         A one-line summary for the Celery result.
     """
-    from cqc_lem.utilities.notifications import notify_proxy_required
+    from cqc_lem.utilities.notifications import clear_proxy_unreadable_marker, notify_proxy_required
+    from cqc_lem.utilities.proxy import PROXY_UNREADABLE
 
     users = get_active_user_ids()
     notified = 0
     for user_id in users:
         try:
             state = proxy_readiness(user_id)
-            if state != PROXY_READY and notify_proxy_required(user_id, state):
+            if state == PROXY_UNREADABLE:
+                state = proxy_readiness(user_id)
+            if state == PROXY_READY:
+                clear_proxy_unreadable_marker(user_id)
+            elif notify_proxy_required(user_id, state):
                 notified += 1
         except Exception as e:
             log_warning("Failed to notify missing proxy", exc=e, user_id=user_id,

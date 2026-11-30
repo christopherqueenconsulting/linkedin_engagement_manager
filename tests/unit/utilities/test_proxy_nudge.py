@@ -18,6 +18,11 @@ _REDIS = "cqc_lem.utilities.linkedin.rate_limit.shared_redis_client"
 _READER = "cqc_lem.utilities.proxy.read_user_proxy"
 
 
+def _released(client: MagicMock) -> bool:
+    """The weekly throttle claim was given back (`missing` also clears the unreadable marker)."""
+    return [c.args for c in client.delete.call_args_list].count(("lem:proxy_required_email:7",)) == 1
+
+
 class TestProxyRequiredEmail:
     def _send(self, **kwargs: object) -> tuple[str, str]:
         from cqc_lem.utilities.email import send_proxy_required_email
@@ -73,11 +78,57 @@ class TestNotifyProxyRequired:
         send.assert_called_once_with("u@e.com", "https://provider.test/signup", "ProviderCo",
                                      unreadable=False)
         assert client.set.call_args.kwargs == {"nx": True, "ex": 7 * 86400}
-        client.delete.assert_not_called()
+        # A definite `missing` forgets any earlier `unreadable` sighting; the claim is kept.
+        client.delete.assert_called_once_with("lem:proxy_unreadable_first_seen:7")
 
-    def test_unreadable_state_reaches_the_email(self) -> None:
-        _, send = self._notify("unreadable")
+    def _unreadable_client(self, first_seen_ago_s: int) -> MagicMock:
+        import time
+        client = MagicMock()
+        client.set.return_value = True
+        client.get.return_value = str(int(time.time()) - first_seen_ago_s).encode()
+        return client
+
+    def test_a_persisting_unreadable_state_reaches_the_email(self) -> None:
+        client = self._unreadable_client(21 * 3600)
+        result, send = self._notify("unreadable", client=client)
+        assert result is True
         assert send.call_args.kwargs["unreadable"] is True
+        marker = client.set.call_args_list[0]
+        assert marker.args[0] == "lem:proxy_unreadable_first_seen:7"
+        assert marker.kwargs["nx"] is True
+
+    def test_a_first_unreadable_sighting_is_not_emailed(self) -> None:
+        # One read cannot tell a DB blip from a proxy that will not decrypt: wait a pass.
+        client = self._unreadable_client(0)
+        result, send = self._notify("unreadable", client=client)
+        assert result is False
+        send.assert_not_called()
+        assert [c.args[0] for c in client.set.call_args_list] == ["lem:proxy_unreadable_first_seen:7"]
+
+    def test_unreadable_without_redis_is_not_emailed(self) -> None:
+        result, send = self._notify("unreadable", client=None)
+        assert result is False
+        send.assert_not_called()
+
+    def test_unreadable_with_a_redis_fault_is_not_emailed(self) -> None:
+        from cqc_lem.utilities.notifications import notify_proxy_required
+        with patch(f"{_NOTIFY}.credential_collection_allowed", return_value=True), \
+             patch(_REDIS, side_effect=RuntimeError("redis down")), \
+             patch(f"{_EMAIL}.send_proxy_required_email", return_value=True) as send:
+            assert notify_proxy_required(7, "unreadable") is False
+        send.assert_not_called()
+
+    def test_a_lapsed_marker_is_not_emailed(self) -> None:
+        client = self._unreadable_client(0)
+        client.get.return_value = None
+        result, send = self._notify("unreadable", client=client)
+        assert result is False
+        send.assert_not_called()
+
+    def test_clearing_the_marker_tolerates_a_redis_fault(self) -> None:
+        from cqc_lem.utilities.notifications import clear_proxy_unreadable_marker
+        with patch(_REDIS, side_effect=RuntimeError("redis down")):
+            clear_proxy_unreadable_marker(7)
 
     def test_a_suggest_only_account_is_never_emailed(self) -> None:
         client = MagicMock()
@@ -98,7 +149,7 @@ class TestNotifyProxyRequired:
         client.set.return_value = True
         result, _ = self._notify(client=client, sent=False)
         assert result is False
-        client.delete.assert_called_once_with("lem:proxy_required_email:7")
+        assert _released(client)
 
     def test_no_email_address_sends_nothing_and_releases(self) -> None:
         client = MagicMock()
@@ -106,7 +157,7 @@ class TestNotifyProxyRequired:
         result, send = self._notify(client=client, email=None)
         assert result is False
         send.assert_not_called()
-        client.delete.assert_called_once()
+        assert _released(client)
 
     def test_a_redis_fault_fails_open(self) -> None:
         from cqc_lem.utilities.notifications import notify_proxy_required
@@ -127,7 +178,7 @@ class TestNotifyProxyRequired:
              patch(_REDIS, return_value=client), \
              patch(f"{_EMAIL}.send_proxy_required_email", side_effect=RuntimeError("smtp")):
             assert notify_proxy_required(7, "missing") is False
-        client.delete.assert_called_once()
+        assert _released(client)
 
     def test_throttle_zero_skips_redis(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("PROXY_REQUIRED_EMAIL_THROTTLE_DAYS", "0")
@@ -142,9 +193,45 @@ class TestAutoNotifyMissingProxy:
         from cqc_lem.app import run_scheduler
         with patch.object(run_scheduler, "get_active_user_ids", return_value=list(reads)), \
              patch(_READER, side_effect=lambda uid: reads[uid]), \
+             patch(f"{_NOTIFY}.clear_proxy_unreadable_marker"), \
              patch(f"{_NOTIFY}.notify_proxy_required", return_value=notify_result) as notify:
             result = run_scheduler.auto_notify_missing_proxy()
         return result, notify
+
+    def _run_sequence(self, reads: list[ProxyRead]) -> tuple[MagicMock, MagicMock, MagicMock]:
+        from cqc_lem.app import run_scheduler
+        with patch.object(run_scheduler, "get_active_user_ids", return_value=[4]), \
+             patch(_READER, side_effect=reads) as reader, \
+             patch(f"{_NOTIFY}.clear_proxy_unreadable_marker") as clear, \
+             patch(f"{_NOTIFY}.notify_proxy_required", return_value=True) as notify:
+            run_scheduler.auto_notify_missing_proxy()
+        return reader, clear, notify
+
+    def test_unreadable_that_clears_on_a_second_read_is_not_nudged(self) -> None:
+        reader, clear, notify = self._run_sequence([
+            ProxyRead(state=PROXY_STATE_UNREADABLE),
+            ProxyRead(state="set", url="http://user-proxy.test:3128"),
+        ])
+        assert reader.call_count == 2
+        notify.assert_not_called()
+        clear.assert_called_once_with(4)
+
+    def test_unreadable_on_both_reads_goes_to_the_notifier(self) -> None:
+        reader, clear, notify = self._run_sequence([ProxyRead(state=PROXY_STATE_UNREADABLE)] * 2)
+        assert reader.call_count == 2
+        notify.assert_called_once_with(4, "unreadable")
+        clear.assert_not_called()
+
+    def test_unreadable_then_missing_is_nudged_as_missing(self) -> None:
+        _, _, notify = self._run_sequence([ProxyRead(state=PROXY_STATE_UNREADABLE),
+                                           ProxyRead(state=PROXY_STATE_MISSING)])
+        notify.assert_called_once_with(4, "missing")
+
+    def test_a_ready_account_is_read_once_and_forgets_any_sighting(self) -> None:
+        reader, clear, notify = self._run_sequence([ProxyRead(state="set", url="http://p.test:1")])
+        assert reader.call_count == 1
+        clear.assert_called_once_with(4)
+        notify.assert_not_called()
 
     def test_only_blocked_accounts_are_nudged(self) -> None:
         reads = {
