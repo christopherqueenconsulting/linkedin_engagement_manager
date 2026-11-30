@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.227.6](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.227.5...v0.227.6) (2026-11-30)
+
+
+### Bug Fixes
+
+* **errors:** catch-up scan login-form timeout logs DEBUG, not ERROR (closes [#2885](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2885)) ([#2886](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2886)) ([6304273](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/630427314c4f01a6e44d44f4e0e3566e734b6ef2))
+* **errors:** group sync login timeout is a skip, not an ERROR (closes [#2884](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2884)) ([#2887](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2887)) ([7cc4531](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/7cc45310f364f0906a0a40976ef1cd7f27fd6213))
+
 ## [0.227.5](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.227.4...v0.227.5) (2026-11-29)
 
 
