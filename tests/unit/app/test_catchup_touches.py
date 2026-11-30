@@ -1296,6 +1296,28 @@ class TestCatchupRunReport:
             [_moment()], profile=patch(f"{_OUT}.get_current_profile", side_effect=RuntimeError("boom")))
         assert report["status"] == "session_failed"
 
+    def _run_timeout(self, message):
+        from selenium.common import TimeoutException
+
+        from cqc_lem.app.engagement.outreach import automate_catchup_touches
+        p = self._patches([_moment()])
+        profile = patch(f"{_OUT}.get_current_profile", side_effect=TimeoutException(message))
+        with p["prefs"], profile, patch(f"{_OUT}.track_catchup_run") as track, \
+             patch(f"{_OUT}.log_error") as err, patch(f"{_OUT}.log_debug") as dbg:
+            automate_catchup_touches.run(user_id=1)
+        return track.call_args.args[1], err, dbg
+
+    def test_login_form_timeout_logs_debug_not_error(self):
+        report, err, dbg = self._run_timeout("Finding Username Field")
+        assert report["status"] == "session_failed"
+        err.assert_not_called()
+        dbg.assert_called()
+
+    def test_other_timeout_still_logs_error(self):
+        report, err, _ = self._run_timeout("something else")
+        assert report["status"] == "session_failed"
+        err.assert_called_once()
+
     def test_a_scrape_failure_reports_scrape_failed(self):
         report = self._run_scan(
             [_moment()], scrape=patch(f"{_OUT}._scrape_catchup_moments", side_effect=RuntimeError("boom")))

@@ -4797,6 +4797,19 @@ def automate_catchup_touches(self, user_id: int, max_moments: int = 40, max_draf
         report["status"] = CATCHUP_STATUS_THROTTLED
         report_catchup_run(user_id, report, task_name)
         return "Catch-up scan deferred (LinkedIn throttled)"
+    except TimeoutException as e:
+        if "Finding Username Field" not in str(e):
+            log_error("Failed to get profile for catch-up scan", exc=e, user_id=user_id,
+                      task_name=task_name)
+        else:
+            # The login form never rendered; `login_to_linkedin` already warned with the page
+            # snippet (#1908). A second ERROR re-files the same event (#2860, #2885). The next
+            # rotation retries.
+            log_debug("Catch-up scan skipped — LinkedIn login did not complete", exc=e,
+                      user_id=user_id, task_name=task_name)
+        report["status"] = CATCHUP_STATUS_SESSION_FAILED
+        report_catchup_run(user_id, report, task_name)
+        return f"Failed to start catch-up scan: {e}"
     except Exception as e:
         log_error("Failed to get profile for catch-up scan", exc=e, user_id=user_id,
                   task_name=task_name)
