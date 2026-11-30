@@ -100,7 +100,7 @@ def assemble_proxy_url(protocol: str, host: str, port: int, username: Optional[s
     """Build `scheme://[user:pass@]host:port` from a provider's fields.
 
     Args:
-        protocol: `http`, `https` or `socks5`.
+        protocol: `http`, `https` or `socks5` (socks5 only without credentials).
         host: The proxy host name or public IPv4 address.
         port: 1-65535.
         username: The proxy username, or None for an IP-allowlisted proxy.
@@ -122,6 +122,11 @@ def assemble_proxy_url(protocol: str, host: str, port: int, username: Optional[s
     secret = password or ""
     if secret and not user:
         raise ProxyInputError("A proxy password needs a username.")
+    if scheme == "socks5" and user:
+        # Chrome cannot authenticate to a SOCKS proxy and the forwarder carries HTTP(S) only, so a
+        # credentialed socks5 proxy could never carry a session, however well its test went.
+        raise ProxyInputError("A socks5 proxy with a username is not supported. Use your "
+                              "provider's http proxy details, or an IP-allowlisted socks5 proxy.")
     for value in (user, secret):
         if len(value) > _MAX_CREDENTIAL_CHARS or any(ord(c) < 32 or ord(c) == 127 for c in value):
             raise ProxyInputError("The proxy username or password is not valid.")
@@ -238,19 +243,24 @@ def run_proxy_test(proxy_url: str, home: Optional[tuple]) -> dict:
 
     Returns:
         `{state, exit_city, exit_country, distance_km, near_home}`. `state` is the
-        `egress_probe` outcome; the geo fields are None when unknown, and `near_home` is None
-        whenever the distance is.
+        `egress_probe` outcome, except that a socks5 `ok` whose exit could not be read is
+        `unknown` (the probe only saw a TCP accept); the geo fields are None when unknown, and
+        `near_home` is None whenever the distance is.
 
     Raises:
         ProxyInputError: The proxy host does not resolve to public addresses only.
     """
-    from cqc_lem.utilities.egress_probe import EGRESS_OK, probe_proxy
+    from cqc_lem.utilities.egress_probe import EGRESS_OK, EGRESS_UNKNOWN, probe_proxy
 
     host = describe_proxy_url(proxy_url)["host"]
     if not host_is_public(host):
         raise ProxyInputError("The proxy host does not resolve to a public address.")
     state = probe_proxy(proxy_url)
     geo = lookup_exit_geo(proxy_url) if state == EGRESS_OK else None
+    if state == EGRESS_OK and geo is None and describe_proxy_url(proxy_url)["protocol"] == "socks5":
+        # For SOCKS the probe's `ok` is only a TCP accept. Only the geo request, made THROUGH the
+        # proxy, proves it carries traffic, so without one the test cannot call it verified.
+        state = EGRESS_UNKNOWN
     distance = None
     if geo and home and geo.latitude is not None and geo.longitude is not None:
         distance = round(haversine_km(home[0], home[1], geo.latitude, geo.longitude), 1)

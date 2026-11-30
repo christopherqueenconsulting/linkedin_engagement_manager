@@ -66,7 +66,7 @@ class TestPutProxy:
 
     @pytest.mark.parametrize("patch_body", [
         {"host": "redis"}, {"host": "10.0.0.5"}, {"port": 0}, {"port": 70000},
-        {"username": None}, {"host": "bad host.example"},
+        {"username": None}, {"host": "bad host.example"}, {"protocol": "socks5"},
     ])
     def test_422_and_nothing_stored(self, api_client, signed_in, patch_body):
         with patch(f"{_USER}.update_user_proxy", return_value=True) as store:

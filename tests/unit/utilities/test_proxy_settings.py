@@ -32,8 +32,19 @@ class TestAssembleProxyUrl:
         assert ps.assemble_proxy_url("http", "Proxy.Example.net", 8080, "alice", "s3cret") == _URL
 
     def test_credentials_are_percent_encoded(self):
-        url = ps.assemble_proxy_url("socks5", "proxy.example.net", 1080, "a@b", "p:w/d")
-        assert url == "socks5://a%40b:p%3Aw%2Fd@proxy.example.net:1080"
+        url = ps.assemble_proxy_url("http", "proxy.example.net", 1080, "a@b", "p:w/d")
+        assert url == "http://a%40b:p%3Aw%2Fd@proxy.example.net:1080"
+
+    def test_allowlisted_socks5_is_accepted(self):
+        assert ps.assemble_proxy_url("SOCKS5", "proxy.example.net", 1080, None, None) == \
+            "socks5://proxy.example.net:1080"
+
+    @pytest.mark.parametrize("user,secret", [("alice", "s3cret"), ("alice", None)])
+    def test_credentialed_socks5_is_refused(self, user, secret):
+        # Neither Chrome nor the forwarder can authenticate to SOCKS, so it could never carry a
+        # session; storing it would only let a TCP-accept test call it verified.
+        with pytest.raises(ps.ProxyInputError, match="socks5"):
+            ps.assemble_proxy_url("socks5", "proxy.example.net", 1080, user, secret)
 
     def test_allowlisted_proxy_has_no_credentials(self):
         assert ps.assemble_proxy_url("https", "8.8.8.8", 443, "", "") == "https://8.8.8.8:443"
@@ -186,11 +197,23 @@ class TestLookupExitGeo:
 
 
 class TestRunProxyTest:
-    def _run(self, probe_state, geo, home, public=True):
+    def _run(self, probe_state, geo, home, public=True, url=_URL):
         with patch.object(ps, "host_is_public", return_value=public), \
              patch("cqc_lem.utilities.egress_probe.probe_proxy", return_value=probe_state) as probe, \
              patch.object(ps, "lookup_exit_geo", return_value=geo) as lookup:
-            return ps.run_proxy_test(_URL, home), probe, lookup
+            return ps.run_proxy_test(url, home), probe, lookup
+
+    def test_socks5_ok_without_traffic_through_it_is_not_ok(self):
+        # A SOCKS probe `ok` is only a TCP accept; with no geo answer through the proxy nothing
+        # proved it carries traffic, so it must not read as verified.
+        result, _, lookup = self._run("ok", None, (30.0, -97.0), url="socks5://proxy.example.net:1080")
+        assert result["state"] == "unknown"
+        lookup.assert_called_once_with("socks5://proxy.example.net:1080")
+
+    def test_socks5_ok_with_a_geo_answer_through_it_stays_ok(self):
+        geo = ps.ExitGeo(city="Austin", country="US", latitude=30.2, longitude=-97.7)
+        result, _, _ = self._run("ok", geo, None, url="socks5://proxy.example.net:1080")
+        assert result["state"] == "ok" and result["exit_city"] == "Austin"
 
     def test_near_home(self, monkeypatch):
         monkeypatch.delenv("PROXY_NEAR_HOME_KM", raising=False)
