@@ -4380,6 +4380,13 @@ def auto_sync_user_groups(self, user_id: int):
         driver, wait, user_email, my_profile = get_current_profile(user_id=user_id, session_name="Sync Groups",
                                                                     needs_images=True)
     except Exception as e:
+        if isinstance(e, TimeoutException) and "Finding Username Field" in str(e):
+            # Login form never rendered; `login_to_linkedin` already warned where it was detected and
+            # recurrence escalates that warning — an ERROR here files a second ungrouped $exception
+            # (#2884). Any OTHER timeout is unwarned, so it still falls through to ERROR.
+            log_debug("Group sync skipped — LinkedIn login did not complete", user_id=user_id,
+                      task_name="auto_sync_user_groups")
+            return f"Skipped — login did not complete: {e}"
         log_error("Error getting profile for group sync", exc=e, user_id=user_id, task_name="auto_sync_user_groups")
         return f"Failed: {e}"
     try:
