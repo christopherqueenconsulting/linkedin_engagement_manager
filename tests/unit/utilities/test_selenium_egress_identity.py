@@ -3,6 +3,7 @@ and a pinned User-Agent that contradicts Chrome's User-Agent Client Hints.
 """
 
 import ast
+import contextlib
 import pathlib
 from unittest.mock import MagicMock, patch
 
@@ -361,6 +362,15 @@ class TestProxyLeanNetwork:
         assert "video=blocked" in " ".join(str(c.args[0]) for c in info.call_args_list)
 
 
+def _own_proxy(url):
+    """The account's own saved proxy is `url`; None keeps the unit lane's default saved proxy."""
+    if url is None:
+        return contextlib.nullcontext()
+    from cqc_lem.utilities.db import PROXY_STATE_SET, ProxyRead
+    return patch("cqc_lem.utilities.proxy.read_user_proxy",
+                 return_value=ProxyRead(state=PROXY_STATE_SET, url=url))
+
+
 def _capture_driver(user_id=None, geo=None, proxy=None, needs_images=False):
     """Like `_capture_options`, but also return the mocked driver so CDP calls can be read."""
     captured = {}
@@ -375,7 +385,7 @@ def _capture_driver(user_id=None, geo=None, proxy=None, needs_images=False):
          patch(f"{_MOD}.TEST_GRID_PROJECT_ARN", None), \
          patch(f"{_MOD}.webdriver.Remote", side_effect=_remote), \
          patch("cqc_lem.utilities.db.get_user_geo", return_value=geo), \
-         patch("cqc_lem.utilities.db.get_user_proxy", return_value=proxy):
+         _own_proxy(proxy):
         from cqc_lem.utilities.selenium_util import get_docker_driver
         get_docker_driver(headless=False, user_id=user_id, needs_images=needs_images)
     return captured["options"], driver
@@ -394,28 +404,67 @@ def _capture_options(user_id=None, geo=None, proxy=None, needs_images=False):
          patch(f"{_MOD}.TEST_GRID_PROJECT_ARN", None), \
          patch(f"{_MOD}.webdriver.Remote", side_effect=_remote), \
          patch("cqc_lem.utilities.db.get_user_geo", return_value=geo), \
-         patch("cqc_lem.utilities.db.get_user_proxy", return_value=proxy):
+         _own_proxy(proxy):
         from cqc_lem.utilities.selenium_util import get_docker_driver
         get_docker_driver(headless=False, user_id=user_id, needs_images=needs_images)
     return captured["options"]
 
 
-class TestUnreadableProxyRefusesTheSession:
-    """A saved proxy that will not decrypt must never resolve as "no proxy" (per-user proxy plan)."""
+class TestTheSessionNeedsTheAccountsOwnProxy:
+    """The seam half of the per-user proxy gate (plan PR 3): own proxy or no session, ever."""
 
-    def test_no_session_is_requested(self, monkeypatch):
-        # A regional/global fallback is configured, which is exactly what must NOT be used.
-        monkeypatch.setenv("PROXY_URL", "http://shared.example.net:3128")
-        from cqc_lem.utilities.db import ProxyUnreadable
-        with patch(f"{_MOD}._wait_for_selenium_ready"), \
+    @staticmethod
+    def _refused(state, monkeypatch=None):
+        from cqc_lem.utilities.db import ProxyRead
+        from cqc_lem.utilities.proxy import ProxyRequired
+        with patch(f"{_MOD}._wait_for_selenium_ready") as ready, \
              patch(f"{_MOD}.DEVICE_FARM_PROJECT_ARN", None), \
              patch(f"{_MOD}.TEST_GRID_PROJECT_ARN", None), \
              patch(f"{_MOD}.webdriver.Remote") as remote, \
              patch(f"{_MOD}.apply_proxy") as apply, \
+             patch("cqc_lem.utilities.engagement_window.observe_session_window") as window, \
              patch("cqc_lem.utilities.db.get_user_geo", return_value=None), \
-             patch("cqc_lem.utilities.db.get_user_proxy", side_effect=ProxyUnreadable("x")):
+             patch("cqc_lem.utilities.proxy.read_user_proxy", return_value=ProxyRead(state=state)):
             from cqc_lem.utilities.selenium_util import get_docker_driver
-            with pytest.raises(ProxyUnreadable):
-                get_docker_driver(headless=False, user_id=7)
+            with pytest.raises(ProxyRequired) as refused:
+                get_docker_driver(headless=False, session_name="Post Comment", user_id=7)
+        return refused.value, ready, remote, apply, window
+
+    @pytest.mark.parametrize("state", ["missing", "unreadable"])
+    def test_no_usable_proxy_is_refused_before_the_pool_is_touched(self, state, monkeypatch):
+        # The retired fallbacks are configured, which is exactly what must NOT be used.
+        monkeypatch.setenv("PROXY_URL", "http://shared.example.net:3128")
+        monkeypatch.setenv("REGION_PROXIES", '{"DEFAULT":"http://region.example.net:3128"}')
+        refused, ready, remote, apply, window = self._refused(state)
+        assert refused.state == state and refused.user_id == 7
+        assert refused.session_name == "Post Comment"
+        ready.assert_not_called()
         remote.assert_not_called()
         apply.assert_not_called()
+        # Before the session window, so a proxy-less run ends as a no-op instead of re-queueing.
+        window.assert_not_called()
+
+    def test_the_accounts_own_proxy_is_the_one_applied(self):
+        options = _capture_options(user_id=3, proxy="http://home.example:3128")
+        assert "--proxy-server=http://home.example:3128" in options.arguments
+
+    def test_a_suggest_account_is_refused_by_its_mode_before_the_proxy_is_read(self):
+        from cqc_lem.utilities.engagement_mode import SuggestOnlyEngagement
+        with patch("cqc_lem.utilities.engagement_mode.get_user_engagement_state",
+                   return_value={"engagement_mode": "suggest", "subscription_status": "active",
+                                 "subscription_tier": "professional", "account_kind": "standard"}), \
+             patch("cqc_lem.utilities.proxy.read_user_proxy") as read, \
+             patch(f"{_MOD}._wait_for_selenium_ready"):
+            from cqc_lem.utilities.selenium_util import get_docker_driver
+            with pytest.raises(SuggestOnlyEngagement):
+                get_docker_driver(headless=False, user_id=7)
+        read.assert_not_called()
+
+    def test_a_session_with_no_user_egresses_direct_whatever_the_env_says(self, monkeypatch):
+        """`user_id=None` is internal tooling that never signs in to LinkedIn: no proxy at all."""
+        monkeypatch.setenv("PROXY_URL", "http://shared.example.net:3128")
+        monkeypatch.setenv("REGION_PROXIES", '{"DEFAULT":"http://region.example.net:3128"}')
+        with patch("cqc_lem.utilities.proxy.read_user_proxy") as read:
+            options = _capture_options(user_id=None)
+        read.assert_not_called()
+        assert not any(a.startswith("--proxy-server") for a in options.arguments)

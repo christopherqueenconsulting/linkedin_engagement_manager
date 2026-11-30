@@ -10,10 +10,11 @@ provider moved the proxy to a new IP, the allowlist moved with it, and every bro
 How it works. One listener per user, on ``PROXY_FORWARDER_BASE_PORT + user_id``, inside the compose
 network only (the service publishes no port). Chrome for user N is started with
 ``--proxy-server=http://<PROXY_FORWARDER_HOST>:<base+N>``. The listener's port IS the identity: a
-connection on port base+N is only ever forwarded to user N's own upstream, resolved with the same
-rule every session uses (`proxy.resolve_proxy`: the user's own proxy, else their region's, else the
-global default). The upstream credentials are added here as ``Proxy-Authorization`` and never leave
-this process: Chrome, the Grid and the logs see none of them.
+connection on port base+N is only ever forwarded to user N's own upstream: the proxy user N saved,
+and nothing else (per-user proxy plan, PR 3; the shared regional and global fallbacks are retired).
+A user with no proxy gets no listener, so a session for them fails closed here too. The upstream
+credentials are added here as ``Proxy-Authorization`` and never leave this process: Chrome, the
+Grid and the logs see none of them.
 
 Fail closed. Nothing here ever connects to a destination directly. No route for a port, an
 unreachable upstream, or an upstream that refuses the tunnel is an error response to Chrome (502,
@@ -173,11 +174,10 @@ def load_routes_from_db() -> Optional[dict]:
     a user without a listener would fail closed rather than egress direct, which is safe but blocks
     onboarding.
 
-    A user whose saved proxy will not decrypt gets NO route, so their sessions fail closed: resolving
-    the unreadable value as "none" would hand them a shared regional or global proxy instead.
+    Only a user's OWN saved proxy is a route. A user with none, or one whose saved proxy will not
+    decrypt, gets NO route, so their sessions fail closed.
     """
     from cqc_lem.utilities.db import get_all_users_proxy_config
-    from cqc_lem.utilities.proxy import resolve_proxy
 
     rows = get_all_users_proxy_config()
     if rows is None:
@@ -188,7 +188,7 @@ def load_routes_from_db() -> Optional[dict]:
             log_debug("Proxy forwarder: no route for a user whose proxy will not decrypt",
                       user_id=row.get("user_id"))
             continue
-        upstream = parse_upstream(resolve_proxy(row.get("proxy_url"), row.get("country")))
+        upstream = parse_upstream(row.get("proxy_url"))
         if upstream is not None:
             routes[int(row["user_id"])] = upstream
     return routes

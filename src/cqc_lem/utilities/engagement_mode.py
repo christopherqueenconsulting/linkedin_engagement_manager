@@ -16,7 +16,8 @@ Three rules hold everywhere this module is used:
 - **Two layers.** Every Selenium lane task asks `skip_browser_lane` before it does anything (INFO
   once per account per day, DEBUG otherwise). `get_docker_driver` asks `require_browser_automation`
   as well, so a lane that forgot the first check still cannot open a session for a suggest user —
-  it raises `SuggestOnlyEngagement` instead.
+  it raises `SuggestOnlyEngagement` instead. `skip_browser_lane` also skips an account with no
+  usable proxy of its own (`utilities/proxy.py`), whose backstop at the seam is `ProxyRequired`.
 - **Not a feature flag.** This is a per-account safety control stored in the database. It never
   falls back to an environment variable and is never read from PostHog (`utilities/flags.py`).
 
@@ -47,6 +48,7 @@ from cqc_lem.utilities.db import (
     insert_engagement_suggestion,
 )
 from cqc_lem.utilities.logger import log_debug, log_info, log_warning
+from cqc_lem.utilities.proxy import PROXY_READY, proxy_readiness
 
 #: What a skipped lane task returns, so a Celery result reads the same on every lane.
 SUGGEST_ONLY_SKIP_MESSAGE = "Skipped — suggest-only engagement mode"
@@ -262,11 +264,12 @@ def credential_collection_allowed(user_id: Optional[int]) -> bool:
     return browser_automation_allowed(user_id)
 
 
-def _claim_daily_skip_log(user_id: Optional[int]) -> bool:
-    """True when this is the first lane skip logged for the account today (a Redis claim).
+def _claim_daily_skip_log(user_id: Optional[int], reason: str = "engagement_mode") -> bool:
+    """True when this is the first lane skip for `reason` logged for the account today (a Redis claim).
 
-    Fails to False — DEBUG — when Redis is unavailable or the claim errors, so a Redis outage can
-    never turn every skip into an INFO line.
+    Each reason has its own claim, so an account's first proxy skip of the day is not hidden by a
+    suggest-mode skip logged earlier, or the other way round. Fails to False — DEBUG — when Redis is
+    unavailable or the claim errors, so a Redis outage can never turn every skip into an INFO line.
     """
     if user_id is None:
         return False
@@ -279,7 +282,7 @@ def _claim_daily_skip_log(user_id: Optional[int]) -> bool:
         if client is None:
             return False
         day = datetime.now(timezone.utc).date().isoformat()
-        return bool(client.set(f"engagement_mode:skip_logged:{user_id}:{day}", "1", nx=True,
+        return bool(client.set(f"{reason}:skip_logged:{user_id}:{day}", "1", nx=True,
                                ex=_SKIP_LOG_CLAIM_TTL_SECONDS))
     except Exception:
         return False
@@ -288,22 +291,35 @@ def _claim_daily_skip_log(user_id: Optional[int]) -> bool:
 def skip_browser_lane(user_id: Optional[int], task_name: str) -> bool:
     """True when a Selenium lane must not run for this user, and logs the skip.
 
-    The first skip per account per UTC day logs at INFO, so an account wrongly left in `suggest`
-    leaves one trace in the production log (which runs at INFO); every other skip is DEBUG. Neither
-    is a warning — a suggest-mode account skipping every browser lane is the mode working.
+    Two gates, each with its own message: the engagement mode (suggest-only, issue #2367) and the
+    account's own proxy (`proxy.proxy_readiness`, per-user proxy plan) — a browser lane runs only
+    for an `automate` account whose own proxy is saved and readable. The proxy gate is deliberately
+    NOT part of `browser_automation_allowed`, which also decides whether LinkedIn credentials may be
+    collected: a user must be able to save a cookie before they have bought a proxy.
+
+    The first skip per account, per gate, per UTC day logs at INFO, so an account wrongly left in
+    `suggest` or without a proxy leaves one trace in the production log (which runs at INFO); every
+    other skip is DEBUG. Neither is a warning — both are the gate working.
 
     Args:
         user_id: the account the lane would run as.
         task_name: the lane, for the log line.
 
     Returns:
-        True for a suggest-mode (or unreadable) account — the caller returns without touching
-        LinkedIn. False for an `automate` account.
+        True for a suggest-mode (or unreadable) account, or one with no usable proxy — the caller
+        returns without touching LinkedIn. False for an `automate` account with its own proxy.
     """
-    if browser_automation_allowed(user_id):
+    if not browser_automation_allowed(user_id):
+        (log_info if _claim_daily_skip_log(user_id) else log_debug)(
+            f"{task_name} skipped — suggest-only engagement mode", user_id=user_id,
+            task_name=task_name)
+        return True
+    state = proxy_readiness(user_id)
+    if state == PROXY_READY:
         return False
-    (log_info if _claim_daily_skip_log(user_id) else log_debug)(
-        f"{task_name} skipped — suggest-only engagement mode", user_id=user_id, task_name=task_name)
+    (log_info if _claim_daily_skip_log(user_id, "proxy_required") else log_debug)(
+        f"{task_name} skipped — no usable proxy for this account ({state})", user_id=user_id,
+        task_name=task_name)
     return True
 
 

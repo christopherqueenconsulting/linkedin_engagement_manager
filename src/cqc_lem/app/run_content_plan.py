@@ -259,6 +259,7 @@ from cqc_lem.utilities.observability import (
     llm_step,
     track_video_asset_probe,
 )
+from cqc_lem.utilities.proxy import ProxyRequired
 from cqc_lem.utilities.quality_gates import (
     GATE_DECK_COUNT,
     GATE_DECK_TOPIC,
@@ -4670,6 +4671,12 @@ def _resolve_user_profile(user_id: int) -> LinkedInProfile:
             # Outside the session window (#2628): write from the cached profile below.
             log_debug(f"Live profile scrape deferred ({deferred.reason}) — using cached profile",
                       user_id=user_id)
+            driver = None
+        except ProxyRequired as refused:
+            # No usable proxy of the account's own (per-user proxy plan): no browser, so the post
+            # is written from the cached profile below. Content generation is never gated on it.
+            log_debug(f"Live profile scrape skipped — no usable proxy ({refused.state}); using "
+                      "cached profile", user_id=user_id)
             driver = None
         if driver is not None:
             try:

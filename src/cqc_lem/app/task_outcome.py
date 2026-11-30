@@ -30,6 +30,7 @@ from cqc_lem.utilities.linkedin.rate_limit import (
     end_egress_task_scope,
 )
 from cqc_lem.utilities.logger import log_debug
+from cqc_lem.utilities.proxy import PROXY_REQUIRED_SKIP_MESSAGE, ProxyRequired
 
 
 class TaskOutcome(str, Enum):
@@ -74,6 +75,9 @@ def lane_result(outcome: TaskOutcome, message: str, cause: Optional[BaseExceptio
 class DailyCapAwareTask(Task):
     """Every LEM task's base: the free-trial daily AI cap ends a run as `no_op`, never FAILURE (#2378).
 
+    So does `ProxyRequired` — a browser session refused because the account has no usable proxy of
+    its own (per-user proxy plan): no retry, no failure, no `$exception`.
+
     The cap is a designed stop, exactly the kind the outcome contract above calls `no_op`. Without
     this, a refusal raised mid-task would end the task in Celery FAILURE and count against the
     `celery_task` failure alert for working behaviour. Converted HERE, at the task boundary, because
@@ -86,7 +90,7 @@ class DailyCapAwareTask(Task):
     abstract = True
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        """Run the task; a cap refusal returns a `no_op` result, an egress-blocked run raises.
+        """Run the task; a cap or proxy refusal returns a `no_op` result, an egress-blocked run raises.
 
         Raises:
             LaneTaskFailed: The task's last login could not reach linkedin.com through the egress
@@ -104,6 +108,13 @@ class DailyCapAwareTask(Task):
                                    f"Paused by the free-trial daily AI cap until {exc.resets_at.isoformat()}")
             except SessionDeferred as exc:
                 return self._requeue_deferred(exc, args, kwargs)
+            except ProxyRequired as exc:
+                # A designed stop, not a fault: the account has no usable proxy of its own, so no
+                # browser opens until the user saves one. DEBUG — `skip_browser_lane` already
+                # logged the account's first skip of the day at INFO.
+                log_debug(f"Task stopped — no usable proxy for this account ({exc.state})",
+                          user_id=exc.user_id, task_name=getattr(self, "name", None))
+                return lane_result(TaskOutcome.NO_OP, PROXY_REQUIRED_SKIP_MESSAGE)
             if token is not None and egress_unreachable_in_task():
                 return egress_failed_result(result)
             return result

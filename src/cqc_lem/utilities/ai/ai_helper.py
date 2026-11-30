@@ -4309,6 +4309,7 @@ def generate_carousel_content(user_id: int, stage: str, prefs: dict = None,
     from cqc_lem.utilities.engagement_window import SessionDeferred
     from cqc_lem.utilities.linkedin.helper import get_my_profile
     from cqc_lem.utilities.linkedin.profile import LinkedInProfile as _Profile
+    from cqc_lem.utilities.proxy import ProxyRequired
     from cqc_lem.utilities.selenium_util import get_driver_wait_pair, quit_gracefully
 
     # The shared resolver, never a local stage map: the schema named in the prompt is read off the
@@ -4330,9 +4331,14 @@ def generate_carousel_content(user_id: int, stage: str, prefs: dict = None,
             profile = get_my_profile(driver, wait, user_email, user_password, user_id=user_id)
         finally:
             quit_gracefully(driver)
-    except (Exception, SessionDeferred) as exc:
+    except (Exception, SessionDeferred, ProxyRequired) as exc:
         if isinstance(exc, SessionDeferred):
             log_debug("Live profile scrape deferred for carousel generation (session window)",
+                      user_id=user_id)
+        elif isinstance(exc, ProxyRequired):
+            # The account has no usable proxy of its own, so no browser: the cached profile is
+            # the designed answer, not a failed scrape.
+            log_debug("Live profile scrape skipped for carousel generation — no usable proxy",
                       user_id=user_id)
         elif isinstance(exc, SuggestOnlyEngagement):
             log_debug("Live profile scrape skipped for carousel generation — suggest-only account",

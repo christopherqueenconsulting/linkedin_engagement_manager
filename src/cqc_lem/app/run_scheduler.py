@@ -144,6 +144,7 @@ from cqc_lem.utilities.linkedin.rate_limit import (
 from cqc_lem.utilities.logger import log_debug, log_info, log_warning
 from cqc_lem.utilities.notifications import notify_linkedin_session
 from cqc_lem.utilities.observability import FEATURE_CONTENT, FEATURE_NEWSLETTER, attribute_llm_cost, llm_attribution
+from cqc_lem.utilities.proxy import PROXY_READY, proxy_readiness
 from cqc_lem.utilities.trial_access import trial_lapsed
 
 # How close to its slot a post's missing media stops being a self-healing state and becomes a
@@ -186,26 +187,33 @@ def _skip_if_throttled(name: str, measurement_only: bool = False, **context) -> 
 
 
 def _browser_lane_users(user_ids: list, task_name: str) -> list:
-    """The users a Selenium fan-out may dispatch for — suggest-only accounts dropped (issue #2367).
+    """The users a Selenium fan-out may dispatch for — suggest-only and proxy-less accounts dropped.
 
-    The dispatcher half of the suggest-mode guard: each lane task checks `skip_browser_lane` again
-    when it runs, so this only stops a task being queued that would skip anyway. Each dropped user
-    is logged at DEBUG by `skip_browser_lane`.
+    The dispatcher half of the suggest-mode (issue #2367) and own-proxy guards: each lane task
+    checks `skip_browser_lane` again when it runs, so this only stops a task being queued that would
+    skip anyway. Each dropped user is logged by `skip_browser_lane` (INFO once a day, then DEBUG).
     """
     return [uid for uid in user_ids if not skip_browser_lane(uid, task_name)]
 
 
 def _orphan_is_suggest_only(user_id: int, task_name: str, what: str) -> bool:
-    """True when an orphaned row belongs to a suggest-only account and must not be re-queued (#2367).
+    """True when an orphaned row's account may not open a browser, so it must not be re-queued.
 
-    Its send task skips without changing the row, so a re-queue would leave it orphaned and the
-    reaper would warn about it every beat, for working behaviour. The row's status is left alone.
-    `resolve_engagement_mode` fails closed, so an unreadable mode skips too.
+    That is a suggest-only account (#2367), or one with no usable proxy of its own (per-user proxy
+    plan). Its send task skips without changing the row, so a re-queue would leave it orphaned and
+    the reaper would warn about it every beat, for working behaviour. The row's status is left
+    alone, so it sends once the account can. Both reads fail closed, so an unreadable mode or proxy
+    skips too.
     """
-    if resolve_engagement_mode(user_id) is not EngagementMode.SUGGEST:
+    if resolve_engagement_mode(user_id) is EngagementMode.SUGGEST:
+        log_debug(f"Orphaned {what} not re-queued — suggest-only account", user_id=user_id,
+                  task_name=task_name)
+        return True
+    state = proxy_readiness(user_id)
+    if state == PROXY_READY:
         return False
-    log_debug(f"Orphaned {what} not re-queued — suggest-only account", user_id=user_id,
-              task_name=task_name)
+    log_debug(f"Orphaned {what} not re-queued — no usable proxy for this account ({state})",
+              user_id=user_id, task_name=task_name)
     return True
 
 
@@ -2924,35 +2932,22 @@ def _env_rate(name: str) -> float:
         return 0.0
 
 
-def _monthly_cost_accruals(user_rows: list, proxy_rate: float, region_rate: float,
-                           infra_monthly: float) -> list:
+def _monthly_cost_accruals(user_rows: list, proxy_rate: float, infra_monthly: float) -> list:
     """Per-user proxy + infra accruals for one month (issue #490, plan §A.2).
 
-    A user with their own `users.proxy_url` is on the paid per-user path and carries the full
-    PROXY_COST_PER_USER_MONTH; users sharing a regional proxy split REGION_PROXY_COST across
-    everyone routed through that same proxy. Infra is total fixed / active users.
+    Routing is per-user only (per-user proxy plan, PR 3): a user with their own `users.proxy_url`
+    carries the full PROXY_COST_PER_USER_MONTH, and a user without one has no browser session and so
+    no proxy cost. The shared regional proxies (and their `REGION_PROXY_COST` split) are retired.
+    Infra is total fixed / active users.
     """
     from cqc_lem.utilities.db import CostCategory
-    from cqc_lem.utilities.proxy import resolve_proxy
 
     accruals = []
-    shared: dict = {}
     for row in user_rows:
-        # An unreadable proxy is still the user's own paid proxy, never a share of a regional one.
-        if row.get("proxy_url") or row.get("proxy_unreadable"):
-            if proxy_rate:
-                accruals.append({"user_id": row["user_id"], "category": CostCategory.PROXY,
-                                 "usd": proxy_rate, "provider": "per_user_proxy", "qty": 1})
-            continue
-        resolved = resolve_proxy(None, row.get("country"))
-        if resolved:
-            shared.setdefault(resolved, []).append(row["user_id"])
-
-    if region_rate:
-        for user_ids in shared.values():
-            share = region_rate / len(user_ids)
-            accruals.extend({"user_id": uid, "category": CostCategory.PROXY, "usd": share,
-                             "provider": "region_proxy", "qty": 1} for uid in user_ids)
+        # An unreadable proxy is still the user's own paid proxy.
+        if proxy_rate and (row.get("proxy_url") or row.get("proxy_unreadable")):
+            accruals.append({"user_id": row["user_id"], "category": CostCategory.PROXY,
+                             "usd": proxy_rate, "provider": "per_user_proxy", "qty": 1})
 
     if infra_monthly and user_rows:
         share = infra_monthly / len(user_rows)
@@ -2980,7 +2975,6 @@ def auto_accrue_monthly_costs(self):
     accruals = _monthly_cost_accruals(
         get_users_proxy_config(user_ids),
         _env_rate("PROXY_COST_PER_USER_MONTH"),
-        _env_rate("REGION_PROXY_COST"),
         _env_rate("INFRA_FIXED_MONTHLY"),
     )
     written = accrue_monthly_fixed_costs(period, accruals)

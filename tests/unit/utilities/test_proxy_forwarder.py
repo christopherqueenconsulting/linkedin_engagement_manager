@@ -179,24 +179,21 @@ class TestParseUpstream:
 
 
 class TestLoadRoutesFromDb:
-    def test_resolves_each_user_and_skips_unforwardable(self, monkeypatch):
-        monkeypatch.delenv("REGION_PROXIES", raising=False)
+    def test_routes_each_users_own_proxy_and_skips_unforwardable(self, monkeypatch):
+        """Per-user only (proxy plan PR 3): no saved proxy is no route, never the shared one."""
+        monkeypatch.setenv("REGION_PROXIES", '{"DEFAULT":"http://r:3128"}')
         monkeypatch.setenv("PROXY_URL", "http://g:3128")
         rows = [{"user_id": 1, "proxy_url": f"http://alice:{_SECRET_A}@a:1", "country": "US"},
                 {"user_id": 2, "proxy_url": None, "country": None},
                 {"user_id": 3, "proxy_url": "socks5://s:1", "country": None}]
         with patch("cqc_lem.utilities.db.get_all_users_proxy_config", return_value=rows):
             routes = pf.load_routes_from_db()
-        assert sorted(routes) == [1, 2]
+        assert sorted(routes) == [1]
         assert routes[1].host == "a" and routes[1].authorization == _basic("alice", _SECRET_A)
-        assert routes[2].host == "g"
 
-    def test_a_proxy_that_will_not_decrypt_gets_no_route(self, monkeypatch):
-        # Without the flag check the row's None proxy_url would resolve to the shared PROXY_URL.
-        monkeypatch.delenv("REGION_PROXIES", raising=False)
-        monkeypatch.setenv("PROXY_URL", "http://g:3128")
+    def test_a_proxy_that_will_not_decrypt_gets_no_route(self):
         rows = [{"user_id": 1, "proxy_url": None, "country": "US", "proxy_unreadable": True},
-                {"user_id": 2, "proxy_url": None, "country": None, "proxy_unreadable": False}]
+                {"user_id": 2, "proxy_url": "http://b:2", "country": None, "proxy_unreadable": False}]
         with patch("cqc_lem.utilities.db.get_all_users_proxy_config", return_value=rows):
             routes = pf.load_routes_from_db()
         assert sorted(routes) == [2]
