@@ -16,6 +16,16 @@ class TestNeverReturned:
                  "reply_inbound_token": "t"}
         assert redact.finalize(value) == {"a": {"keep": 1}, "rows": [{}]}
 
+    def test_proxy_credentials_never_reach_an_agent(self) -> None:
+        # Per-user proxy plan: the URL embeds the proxy's username and password.
+        value = {"settings": {"proxy_url": "http://u:p@h.example:1", "proxy": "x", "keep": 1}}
+        assert redact.finalize(value) == {"settings": {"keep": 1}}
+
+    def test_proxy_is_a_never_field_for_settings_writes(self) -> None:
+        from cqc_lem.api.mcp import settings_policy
+        assert {"proxy", "proxy_url"} <= settings_policy.NEVER_FIELDS
+        assert settings_policy.classify("proxy_url") == settings_policy.KIND_NEVER
+
 
 class TestFencing:
     def test_withheld_without_include_text(self) -> None:

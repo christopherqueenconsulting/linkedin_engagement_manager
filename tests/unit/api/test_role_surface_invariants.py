@@ -53,6 +53,9 @@ FORBIDDEN_ROLE_ROUTES: tuple[Forbidden, ...] = (
     # -- credentials: whoever can write these controls which LinkedIn account LEM acts as --------
     Forbidden("/user/linkedin-cookie", _ANY, "writes the LinkedIn li_at session cookie"),
     Forbidden("/user/linkedin-password", _ANY, "writes the stored LinkedIn password"),
+    Forbidden("/user/proxy", _ANY, "reads or writes the user's own egress proxy, whose URL "
+                                   "carries the proxy credentials"),
+    Forbidden("/user/proxy/*", _ANY, "tests the stored proxy: opens connections through it"),
     Forbidden("/user/passkeys/*", _ANY, "enrols, logs in with, or removes a passkey"),
     Forbidden("/user/totp/*", _ANY, "enrols or removes the authenticator-app factor"),
     Forbidden("/user/recovery-codes/*", _ANY, "generates or spends account recovery codes"),

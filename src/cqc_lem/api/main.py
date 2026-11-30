@@ -2150,13 +2150,20 @@ def health_check_deep():
 
 @router.get("/app-info")
 def get_app_info() -> ResponseModel[dict[str, Any]]:
-    """Public: the SPA footer reads the running release version + whether to display it."""
+    """Public: the SPA footer reads the running release version + whether to display it.
+
+    Also the proxy provider the Settings card links to, read per request so changing
+    `PROXY_SIGNUP_URL` / `PROXY_PROVIDER_NAME` needs a restart, never an SPA rebuild.
+    """
     from cqc_lem.utilities.env_constants import SHOW_VERSION_FOOTER, get_app_version
+    from cqc_lem.utilities.proxy_settings import proxy_provider_name, proxy_signup_url
     return ResponseModel(status_code=200, detail={
         "version": get_app_version(),
         "show_version": SHOW_VERSION_FOOTER,
         # The SPA's "Demo data" badge (#2372) renders only when this is true.
         "demo_mode": is_demo_mode(),
+        "proxy_signup_url": proxy_signup_url(),
+        "proxy_provider_name": proxy_provider_name(),
     })
 
 

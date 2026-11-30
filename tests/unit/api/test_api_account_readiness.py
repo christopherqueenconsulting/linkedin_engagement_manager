@@ -10,8 +10,11 @@ _M = "cqc_lem.api.main"
 _USER = "cqc_lem.api.routers.user"
 
 
-def _patches(*, oauth, session, password, sub_status, lat, display_name="Jordan Alvarez", browser=True):
+def _patches(*, oauth, session, password, sub_status, lat, display_name="Jordan Alvarez", browser=True,
+             proxy_state="set"):
+    from cqc_lem.utilities.db import ProxyRead
     return [
+        patch(f"{_USER}.read_user_proxy", return_value=ProxyRead(state=proxy_state)),
         patch(f"{_USER}.browser_automation_allowed", return_value=browser),
         patch(f"{_M}.get_session_user_id", return_value=42),
         patch(f"{_USER}.get_user_linkedin_display_name", return_value=display_name),
@@ -120,7 +123,7 @@ class TestAccountReadinessAuth:
                     lat=None, display_name=None, browser=False)
         d = resp.json()["detail"]
         assert d["ready"] is True
-        for key in ("linkedin_session", "linkedin_display_name"):
+        for key in ("linkedin_session", "linkedin_display_name", "proxy"):
             item = next(i for i in d["items"] if i["key"] == key)
             assert item["required"] is False and "does not run" in item["hint"]
 
@@ -128,3 +131,37 @@ class TestAccountReadinessAuth:
         with patch(f"{_M}.get_session_user_id", return_value=None):
             resp = api_client.get("/api/user/account-readiness?session_token=bad")
         assert resp.status_code == 401
+
+
+class TestProxyReadinessItem:
+    """Per-user proxy plan, PR 1: the account's own proxy is a required browser-automation item."""
+
+    @pytest.mark.parametrize("state", ["missing", "unreadable"])
+    def test_required_and_not_ok_without_a_readable_proxy(self, api_client, state):
+        resp = _run(api_client, oauth=True, session=True, password=False, sub_status="active",
+                    lat=1.0, proxy_state=state)
+        d = resp.json()["detail"]
+        item = next(i for i in d["items"] if i["key"] == "proxy")
+        assert item["required"] is True and item["ok"] is False
+        assert d["ready"] is False
+
+    def test_set_proxy_clears_the_item(self, api_client):
+        resp = _run(api_client, oauth=True, session=True, password=False, sub_status="active",
+                    lat=1.0, proxy_state="set")
+        item = next(i for i in resp.json()["detail"]["items"] if i["key"] == "proxy")
+        assert item["ok"] is True
+
+    def test_hint_names_no_host_or_credential(self, api_client):
+        from cqc_lem.utilities.db import ProxyRead
+        secret = ProxyRead(state="set", url="http://alice:s3cret@proxy.example.net:8080")
+        ctxs = _patches(oauth=True, session=True, password=False, sub_status="active", lat=1.0)
+        ctxs.append(patch(f"{_USER}.read_user_proxy", return_value=secret))
+        for c in ctxs:
+            c.start()
+        try:
+            body = api_client.get("/api/user/account-readiness?session_token=tok").text
+        finally:
+            for c in ctxs:
+                c.stop()
+        for leaked in ("alice", "s3cret", "proxy.example.net", "8080"):
+            assert leaked not in body

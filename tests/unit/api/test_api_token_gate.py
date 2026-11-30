@@ -293,12 +293,16 @@ class TestSessionCookieAttributes:
 class TestAppInfo:
     def test_returns_version_and_toggle(self, main_mod, api_client, monkeypatch):
         monkeypatch.delenv("DEMO_MODE", raising=False)
+        monkeypatch.delenv("PROXY_SIGNUP_URL", raising=False)
+        monkeypatch.delenv("PROXY_PROVIDER_NAME", raising=False)
         with patch("cqc_lem.utilities.env_constants.get_app_version", return_value="1.2.3"), \
              patch("cqc_lem.utilities.env_constants.SHOW_VERSION_FOOTER", True):
             resp = api_client.get("/api/app-info")
         assert resp.status_code == 200
         assert resp.json()["detail"] == {"version": "1.2.3", "show_version": True,
-                                          "demo_mode": False}
+                                          "demo_mode": False,
+                                          "proxy_signup_url": "https://bestproxy.com/",
+                                          "proxy_provider_name": "BestProxy"}
 
     def test_reports_demo_mode_read_at_call_time(self, main_mod, api_client, monkeypatch):
         # #2372: the SPA's "Demo data" badge keys off this; the env is read per request.
@@ -306,6 +310,14 @@ class TestAppInfo:
         assert api_client.get("/api/app-info").json()["detail"]["demo_mode"] is True
         monkeypatch.setenv("DEMO_MODE", "no")
         assert api_client.get("/api/app-info").json()["detail"]["demo_mode"] is False
+
+    def test_proxy_provider_is_read_from_env_per_request(self, main_mod, api_client, monkeypatch):
+        # Per-user proxy plan: the provider changes with a restart, never an SPA rebuild.
+        monkeypatch.setenv("PROXY_SIGNUP_URL", "https://proxies.example/signup")
+        monkeypatch.setenv("PROXY_PROVIDER_NAME", "ExampleProxy")
+        detail = api_client.get("/api/app-info").json()["detail"]
+        assert detail["proxy_signup_url"] == "https://proxies.example/signup"
+        assert detail["proxy_provider_name"] == "ExampleProxy"
 
     def test_reachable_when_gate_enabled(self, main_mod, api_client):
         # The footer loads pre-login, so /api/app-info must clear the bearer gate.

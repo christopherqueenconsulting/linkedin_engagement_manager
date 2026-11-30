@@ -133,6 +133,8 @@ from cqc_lem.utilities.db import (
     MCP_SESSION_SCOPES,
     POSTS_PER_WEEK_MAX,
     POSTS_PER_WEEK_MIN,
+    PROXY_STATE_MISSING,
+    PROXY_STATE_SET,
     ROSTER_FOLLOWS_PER_DAY_DEFAULT,
     ROSTER_FOLLOWS_PER_DAY_MAX,
     ROSTER_FOLLOWS_PER_DAY_MIN,
@@ -224,7 +226,9 @@ from cqc_lem.utilities.db import (
     list_user_sessions,
     max_catchup_touches_allowed,
     normalize_posting_days,
+    read_user_proxy,
     record_auth_event,
+    record_proxy_check,
     revoke_other_sessions,
     revoke_session,
     set_groups_enabled,
@@ -242,12 +246,14 @@ from cqc_lem.utilities.db import (
     update_user_linkedin_password,
     update_user_location,
     update_user_preferences,
+    update_user_proxy,
     update_user_timezone,
     upsert_dm_templates,
     upsert_engagement_targets,
     upsert_story_bank_entries,
     verify_pin_for_email,
 )
+from cqc_lem.utilities.egress_probe import EGRESS_OK
 from cqc_lem.utilities.email import generate_pin, hash_pin, send_pin_email
 from cqc_lem.utilities.engagement_mode import (
     CREDENTIAL_WRITE_REFUSAL_CODE,
@@ -285,6 +291,13 @@ from cqc_lem.utilities.post_video import (
     save_post_video_file,
 )
 from cqc_lem.utilities.profile_refresh import claim_profile_refresh, refresh_claimed_seconds
+from cqc_lem.utilities.proxy_settings import (
+    ProxyInputError,
+    assemble_proxy_url,
+    claim_proxy_test,
+    describe_proxy_url,
+    run_proxy_test,
+)
 from cqc_lem.utilities.quality_gates import (
     AUTHENTICITY_SCORE_MIN_BOUNDS,
     SIMILARITY_MAX_PCT_BOUNDS,
@@ -1392,6 +1405,21 @@ class LinkedInCookieRequest(BaseModel):
     drop_password: Optional[bool] = False
 
 
+class ProxySettingsRequest(BaseModel):
+    """Body of `PUT /user/proxy`: the fields a proxy provider hands out, never a pasted URL.
+
+    Providers give `host:port:user:pass`; assembling the URL here means a user never has to
+    percent-encode a password by hand.
+    """
+
+    session_token: SessionTokenField = None
+    protocol: Literal["http", "https", "socks5"] = "http"
+    host: str = Field(max_length=253)
+    port: int
+    username: Optional[str] = Field(default=None, max_length=128)
+    password: Optional[str] = Field(default=None, max_length=128, repr=False)
+
+
 class LinkedInCompanyPageRequest(BaseModel):
     """Body of `PUT /user/company-page`.
 
@@ -1962,13 +1990,23 @@ def _step_up_error(user_id: int) -> HTTPException:
     })
 
 
-def _refuse_credential_write_for_suggest_mode(user_id: int, action: str) -> None:
+_CREDENTIAL_REFUSAL_MESSAGE = ("This account connects to LinkedIn through LinkedIn sign-in only. "
+                               "LEM does not store a LinkedIn password or session cookie for it.")
+
+
+def _refuse_credential_write_for_suggest_mode(user_id: int, action: str,
+                                              message: str = _CREDENTIAL_REFUSAL_MESSAGE) -> None:
     """Refuse to store a LinkedIn password or session cookie for a suggest-only account (#2368).
 
     A suggest-only account (trial accounts included, whatever their stored mode) connects through
     LinkedIn sign-in (OAuth) only, and an unreadable mode refuses too — `credential_collection_allowed`
     is fail-closed. Runs BEFORE step-up, so a refused account is never asked for a passkey ceremony
     whose result would then be thrown away. The refusal is the ruling working, so it logs INFO.
+
+    Args:
+        user_id: The account asking to store the credential.
+        action: The write, for the log line.
+        message: What the refusal tells the user; the default names the LinkedIn credentials.
 
     Raises:
         HTTPException: 403 with `code` set to `CREDENTIAL_WRITE_REFUSAL_CODE`.
@@ -1979,8 +2017,7 @@ def _refuse_credential_write_for_suggest_mode(user_id: int, action: str) -> None
              user_id=user_id, task_name=action)
     raise HTTPException(status_code=403, detail={
         "code": CREDENTIAL_WRITE_REFUSAL_CODE,
-        "message": ("This account connects to LinkedIn through LinkedIn sign-in only. "
-                    "LEM does not store a LinkedIn password or session cookie for it."),
+        "message": message,
     })
 
 
@@ -4807,6 +4844,114 @@ def store_linkedin_cookie_endpoint(request: LinkedInCookieRequest,
     )
 
 
+_PROXY_REFUSAL_MESSAGE = ("This account runs no LinkedIn browser automation, so LEM does not store "
+                          "a proxy for it.")
+
+
+def _proxy_detail(user_id: int) -> dict[str, Any]:
+    """The caller's proxy as `GET /user/proxy` reports it: never the username or password."""
+    read = read_user_proxy(user_id)
+    parts = (describe_proxy_url(read.url) if read.state == PROXY_STATE_SET
+             else {"protocol": None, "host": None, "port": None})
+    return {
+        "state": read.state,
+        "configured": read.state == PROXY_STATE_SET,
+        **parts,
+        "verified_at": read.verified_at.isoformat() if read.verified_at else None,
+        "last_check": read.last_check,
+    }
+
+
+@router.get("/proxy")
+def get_proxy_endpoint(session_token: Optional[str] = None) -> ResponseModel[dict[str, Any]]:
+    """The caller's own egress proxy: whether one is set, its protocol/host/port, and its last test.
+
+    `state` is three-valued (`set` / `missing` / `unreadable`): a saved proxy that cannot be read
+    back says so instead of reading as "not set". The username and password are never returned.
+    """
+    user_id = _main.get_session_user_id(session_token)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    return ResponseModel(status_code=200, detail=_proxy_detail(user_id))
+
+
+@router.put("/proxy")
+def put_proxy_endpoint(request: ProxySettingsRequest,
+                       http_request: Request = None) -> ResponseModel[dict[str, Any]]:
+    """Save the caller's static residential proxy, sealed at rest.
+
+    The `POST /user/linkedin-cookie` order: session, then the suggest-only refusal (nothing is
+    stored for an account that runs no browser), then step-up, then 422 validation. The response is
+    the same shape as `GET /user/proxy`, so nothing secret is echoed back.
+    """
+    user_id = _main.get_session_user_id(request.session_token)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    _refuse_credential_write_for_suggest_mode(user_id, "store_proxy", message=_PROXY_REFUSAL_MESSAGE)
+    _require_step_up(user_id, request.session_token, "store_proxy", http_request=http_request)
+    try:
+        url = assemble_proxy_url(request.protocol, request.host, request.port, request.username,
+                                 request.password)
+    except ProxyInputError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    if not update_user_proxy(user_id, url):
+        raise HTTPException(status_code=500, detail="Could not save proxy")
+    log_info("Proxy saved", user_id=user_id, task_name="store_proxy")
+    return ResponseModel(status_code=200, detail=_proxy_detail(user_id))
+
+
+@router.delete("/proxy")
+def delete_proxy_endpoint(request: SessionOnlyRequest,
+                          http_request: Request = None) -> ResponseModel[str]:
+    """Remove the caller's proxy. Step-up gated: removing it changes where LinkedIn sees them from.
+
+    No suggest-only refusal: any account may clear a proxy it holds.
+    """
+    user_id = _main.get_session_user_id(request.session_token)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    _require_step_up(user_id, request.session_token, "delete_proxy", http_request=http_request)
+    if not update_user_proxy(user_id, None):
+        raise HTTPException(status_code=500, detail="Could not remove proxy")
+    log_info("Proxy removed", user_id=user_id, task_name="delete_proxy")
+    return ResponseModel(status_code=200, detail="Proxy removed")
+
+
+@router.post("/proxy/test")
+def test_proxy_endpoint(request: SessionOnlyRequest) -> ResponseModel[dict[str, Any]]:
+    """Test the caller's SAVED proxy: reachable, credentials accepted, and where its exit IP is.
+
+    Rate-limited per user (`claim_proxy_test`, fails open). The exit location is compared with the
+    Login Location; a far exit is reported as `near_home: false`, a warning, never a block. The
+    outcome is stored as `last_check`, and a pass stamps `verified_at`.
+    """
+    user_id = _main.get_session_user_id(request.session_token)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    read = read_user_proxy(user_id)
+    if read.state == PROXY_STATE_MISSING:
+        raise HTTPException(status_code=409, detail="Save a proxy before testing it.")
+    if read.state != PROXY_STATE_SET:
+        raise HTTPException(status_code=503, detail="Could not read your saved proxy.")
+    retry_after = claim_proxy_test(user_id)
+    if retry_after is not None:
+        raise HTTPException(status_code=429, detail={
+            "code": "proxy_test_rate_limited",
+            "message": "Too many proxy tests. Try again later.",
+            "retry_after_seconds": retry_after,
+        })
+    geo = get_user_geo(user_id) or {}
+    home = ((geo["latitude"], geo["longitude"])
+            if geo.get("latitude") is not None and geo.get("longitude") is not None else None)
+    try:
+        result = run_proxy_test(read.url, home)
+    except ProxyInputError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    record_proxy_check(user_id, result["state"], verified=result["state"] == EGRESS_OK)
+    log_info("Proxy tested", user_id=user_id, task_name="test_proxy")
+    return ResponseModel(status_code=200, detail=result)
+
+
 @router.get("/account-readiness")
 def account_readiness_endpoint(session_token: str) -> ResponseModel[dict[str, Any]]:
     """Report whether the account has everything the automation needs (LinkedIn OAuth for
@@ -4853,6 +4998,9 @@ def account_readiness_endpoint(session_token: str) -> ResponseModel[dict[str, An
     # user to finish setup for automation their account does not run.
     browser_needed = browser_automation_allowed(user_id)
     browser_only_hint = "Only used by browser automation, which this account does not run."
+    # The user's own static residential proxy (per-user proxy plan). Presence only: an unreadable
+    # proxy is not ready, and the hint never names the host or a credential.
+    has_proxy = read_user_proxy(user_id).state == PROXY_STATE_SET
 
     items = [
         {"key": "email", "label": "Verified email", "ok": True, "required": True,
@@ -4867,6 +5015,10 @@ def account_readiness_endpoint(session_token: str) -> ResponseModel[dict[str, An
          "ok": has_display_name, "required": browser_needed,
          "hint": ("Enter your name exactly as it appears on your LinkedIn profile — LEM needs it to "
                   "tell your own messages apart from replies."
+                  if browser_needed else browser_only_hint)},
+        {"key": "proxy", "label": "Your own proxy (LinkedIn automation)", "ok": has_proxy,
+         "required": browser_needed,
+         "hint": ("Add a static residential proxy near your Login Location in Settings."
                   if browser_needed else browser_only_hint)},
         {"key": "subscription", "label": "Active plan", "ok": sub_active, "required": True,
          "hint": "Start a plan or trial under Subscription."},
