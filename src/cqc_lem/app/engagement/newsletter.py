@@ -27,6 +27,7 @@ import random
 import re
 import time
 
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 
 from cqc_lem.app.my_celery import app as shared_task
@@ -490,8 +491,14 @@ def track_newsletter_subscribers(self, user_id: int):
                   user_id=user_id, task_name="track_newsletter_subscribers")
         return lane_result(TaskOutcome.NO_OP, f"Skipped newsletter tracking — rate limited: {e}")
     except Exception as e:
-        log_error("Error getting profile for newsletter tracking", exc=e, user_id=user_id,
-                  task_name="track_newsletter_subscribers")
+        if isinstance(e, TimeoutException) and "Finding Username Field" in str(e):
+            # DEBUG: `login_to_linkedin` already warned with the page it saw; an ERROR here filed a
+            # second `$exception` for the same event, and the next beat retries (#2899).
+            log_debug("Newsletter tracking skipped — LinkedIn login did not complete", exc=e,
+                      user_id=user_id, task_name="track_newsletter_subscribers")
+        else:
+            log_error("Error getting profile for newsletter tracking", exc=e, user_id=user_id,
+                      task_name="track_newsletter_subscribers")
         return f"Failed to start newsletter tracking: {e}"
     try:
         count = _read_newsletter_subscriber_count(driver, wait, newsletter_url)
