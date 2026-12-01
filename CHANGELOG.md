@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.229.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.0...v0.229.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **errors:** comment outcome sweep login-form timeout is not an ERROR (closes [#2898](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2898)) ([#2901](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2901)) ([db3d5af](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/db3d5af212e8abddb75012c860db59b3bead3703))
+* **newsletter:** downgrade login-form timeout in subscriber tracking to DEBUG (closes [#2899](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2899)) ([#2900](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2900)) ([429b3ef](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/429b3efdd3f44304932d6d36752253bdfda71086))
+
 ## [0.229.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.228.0...v0.229.0) (2026-11-30)
 
 
