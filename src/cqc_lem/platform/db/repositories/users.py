@@ -1954,6 +1954,10 @@ def update_user_location(user_id: int, latitude: float, longitude: float,
 PROXY_STATE_SET = "set"
 PROXY_STATE_MISSING = "missing"
 PROXY_STATE_UNREADABLE = "unreadable"
+#: The proxy's exit was last located within `PROXY_NEAR_HOME_KM` of the user's Login Location.
+PROXY_GEO_NEAR = "near"
+#: The proxy's exit was last located farther than that: the account's browser lanes are paused.
+PROXY_GEO_FAR = "far"
 
 
 class ProxyUnreadable(RuntimeError):
@@ -1974,12 +1978,21 @@ class ProxyRead:
         url: The decrypted `scheme://[user:pass@]host:port`, only when `state` is `set`.
         verified_at: When the proxy last passed a test, or None.
         last_check: The outcome of the last test (an `egress_probe` state), or None.
+        geo_state: `near` / `far` from the last check that located the exit, or None when none has
+            (no Login Location, the exit could not be read, or the proxy was just saved).
+        exit_city: The city that check located the exit in, or None.
+        exit_km: How far that exit was from the Login Location, in whole kilometres, or None.
+        geo_checked_at: When that check ran, or None.
     """
 
     state: str
     url: Optional[str] = None
     verified_at: Optional[datetime] = None
     last_check: Optional[str] = None
+    geo_state: Optional[str] = None
+    exit_city: Optional[str] = None
+    exit_km: Optional[int] = None
+    geo_checked_at: Optional[datetime] = None
 
 
 def _unseal_proxy_url(value: Optional[str], user_id: int) -> Optional[str]:
@@ -2012,7 +2025,8 @@ def read_user_proxy(user_id: int) -> ProxyRead:
     try:
         with db_cursor(dictionary=True) as cursor:
             cursor.execute(
-                "SELECT proxy_url, proxy_verified_at, proxy_last_check FROM users WHERE id = %s",
+                "SELECT proxy_url, proxy_verified_at, proxy_last_check, proxy_geo_state, "
+                "proxy_exit_city, proxy_exit_km, proxy_geo_checked_at FROM users WHERE id = %s",
                 (user_id,))
             row = cursor.fetchone()
     except mysql.connector.Error as err:
@@ -2024,7 +2038,9 @@ def read_user_proxy(user_id: int) -> ProxyRead:
     if not url:
         return ProxyRead(state=PROXY_STATE_UNREADABLE)
     return ProxyRead(state=PROXY_STATE_SET, url=url, verified_at=row.get("proxy_verified_at"),
-                     last_check=row.get("proxy_last_check"))
+                     last_check=row.get("proxy_last_check"), geo_state=row.get("proxy_geo_state"),
+                     exit_city=row.get("proxy_exit_city"), exit_km=row.get("proxy_exit_km"),
+                     geo_checked_at=row.get("proxy_geo_checked_at"))
 
 
 def get_user_proxy(user_id: int) -> Optional[str]:
@@ -2062,13 +2078,15 @@ def get_user_proxy(user_id: int) -> Optional[str]:
 def update_user_proxy(user_id: int, proxy_url: Optional[str]) -> bool:
     """Set (or clear, when proxy_url is None/empty) the user's egress proxy URL, sealed at rest.
 
-    A new value has never been tested, so the stored verification and last check are reset with it.
+    A new value has never been tested, so the stored verification, last check and exit location
+    are reset with it: a new proxy is never paused for where the old one exited.
     """
     try:
         with db_cursor(commit=True) as cursor:
             cursor.execute(
                 "UPDATE users SET proxy_url = %s, proxy_verified_at = NULL, "
-                "proxy_last_check = NULL WHERE id = %s",
+                "proxy_last_check = NULL, proxy_geo_state = NULL, proxy_exit_city = NULL, "
+                "proxy_exit_km = NULL, proxy_geo_checked_at = NULL WHERE id = %s",
                 (encrypt_secret(proxy_url, user_id, SECRET_FIELD_PROXY_URL) or None, user_id),
             )
             return cursor.rowcount >= 0
@@ -2101,6 +2119,35 @@ def record_proxy_check(user_id: int, outcome: str, verified: bool) -> bool:
     except mysql.connector.Error as err:
         log_error("Could not record proxy check", exc=err, user_id=user_id)
         return False
+
+
+def record_proxy_geo(user_id: int, geo_state: str, exit_city: Optional[str],
+                     exit_km: Optional[int]) -> bool:
+    """Store where the user's proxy exited, judged against their Login Location.
+
+    Only a check that LOCATED the exit writes here; an unknown exit leaves the last answer standing,
+    so a failed lookup neither pauses nor resumes an account.
+
+    Args:
+        user_id: The account.
+        geo_state: `PROXY_GEO_NEAR` or `PROXY_GEO_FAR`.
+        exit_city: The city the exit was located in, or None.
+        exit_km: The distance from the Login Location, in whole kilometres, or None.
+
+    Returns:
+        True when the row was written.
+    """
+    try:
+        with db_cursor(commit=True) as cursor:
+            cursor.execute(
+                "UPDATE users SET proxy_geo_state = %s, proxy_exit_city = %s, proxy_exit_km = %s, "
+                "proxy_geo_checked_at = UTC_TIMESTAMP() WHERE id = %s",
+                (geo_state[:16], exit_city[:100] if exit_city else None, exit_km, user_id))
+            return cursor.rowcount >= 0
+    except mysql.connector.Error as err:
+        log_error("Could not record proxy location", exc=err, user_id=user_id)
+        return False
+
 def get_user_timezone(user_id: int) -> str:
     """Return the IANA timezone string for the user. Defaults to America/New_York to match the
     users.timezone column default and the UI default (not UTC, which would misrender local times).

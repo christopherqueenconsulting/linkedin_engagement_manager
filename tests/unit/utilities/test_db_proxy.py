@@ -121,6 +121,14 @@ class TestReadUserProxy:
         assert (read.state, read.url, read.verified_at, read.last_check) == ("set", URL, when, "ok")
         assert cursor.execute.call_args[0][1] == (7,)
 
+    def test_set_carries_the_last_located_exit(self, keyed, fake_cursor):
+        when = datetime(2026, 12, 1, 8, 40, 0)
+        read, _ = self._read(fake_cursor, fetch_one={
+            "proxy_url": encrypt_secret(URL, 7, FIELD), "proxy_geo_state": "far",
+            "proxy_exit_city": "Boston", "proxy_exit_km": 1783, "proxy_geo_checked_at": when})
+        assert (read.geo_state, read.exit_city, read.exit_km, read.geo_checked_at) == (
+            "far", "Boston", 1783, when)
+
     @pytest.mark.parametrize("row", [None, {"proxy_url": None}, {"proxy_url": ""}])
     def test_missing(self, fake_cursor, row):
         read, _ = self._read(fake_cursor, fetch_one=row)
@@ -146,7 +154,11 @@ class TestUpdateUserProxy:
             from cqc_lem.utilities.db import update_user_proxy
             assert update_user_proxy(7, "socks5://host:1080") is True
         conn.commit.assert_called_once()
-        assert cursor.execute.call_args[0][1] == ("socks5://host:1080", 7)
+        sql, params = cursor.execute.call_args[0]
+        assert params == ("socks5://host:1080", 7)
+        # A new proxy is never paused for where the old one exited.
+        for column in ("proxy_geo_state", "proxy_exit_city", "proxy_exit_km", "proxy_geo_checked_at"):
+            assert f"{column} = NULL" in sql
 
     def test_empty_string_clears_to_none(self, fake_cursor):
         conn, cursor = fake_cursor(rowcount=1)
@@ -200,6 +212,33 @@ class TestRecordProxyCheck:
         with patch(_CONN, return_value=conn):
             from cqc_lem.utilities.db import record_proxy_check
             assert record_proxy_check(7, "ok", verified=True) is False
+
+
+class TestRecordProxyGeo:
+    def test_stores_state_city_and_km_and_stamps_the_time(self, fake_cursor):
+        conn, cursor = fake_cursor(rowcount=1)
+        with patch(_CONN, return_value=conn):
+            from cqc_lem.utilities.db import record_proxy_geo
+            assert record_proxy_geo(7, "far", "Boston", 1783) is True
+        conn.commit.assert_called_once()
+        sql, params = cursor.execute.call_args[0]
+        assert "proxy_geo_checked_at = UTC_TIMESTAMP()" in sql
+        assert params == ("far", "Boston", 1783, 7)
+
+    def test_a_long_city_is_cut_to_the_column_and_an_empty_one_is_null(self, fake_cursor):
+        conn, cursor = fake_cursor(rowcount=1)
+        with patch(_CONN, return_value=conn):
+            from cqc_lem.utilities.db import record_proxy_geo
+            record_proxy_geo(7, "near", "x" * 300, None)
+            assert len(cursor.execute.call_args[0][1][1]) == 100
+            record_proxy_geo(7, "near", "", None)
+            assert cursor.execute.call_args[0][1][1] is None
+
+    def test_db_error_returns_false(self, fake_cursor):
+        conn, _ = fake_cursor(execute_error=mysql.connector.Error("boom"))
+        with patch(_CONN, return_value=conn):
+            from cqc_lem.utilities.db import record_proxy_geo
+            assert record_proxy_geo(7, "far", "Boston", 1783) is False
 
 
 class TestProxyConfigReadersDecrypt:

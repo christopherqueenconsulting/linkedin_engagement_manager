@@ -17,13 +17,14 @@ either, so only the user's own proxy counts.
 ## The gate (`utilities/proxy.py`)
 
 `proxy_readiness(user_id)` is the ONE answer to "may this account have a browser session?" as far
-as egress goes. It reads `users.proxy_url` through `read_user_proxy` and is three-valued:
+as egress goes. It reads `users.proxy_url` through `read_user_proxy`:
 
 | State | Meaning | Browser session |
 |---|---|---|
-| `ready` | a proxy is saved and decrypts | allowed |
+| `ready` | a proxy is saved, decrypts, and was not last located far from home | allowed |
 | `missing` | nothing saved (or no such account) | refused |
 | `unreadable` | a database fault, or a saved proxy that will not decrypt | refused |
+| `away` | the proxy works, but the last check located its exit far from the Login Location | refused |
 
 Two layers use it, the same shape as the suggest-only gate in `utilities/engagement_mode.py`:
 
@@ -57,16 +58,17 @@ Profile refresh checks the proxy BEFORE it claims the user's one daily refresh, 
   `SECRET_FIELD_PROXY_URL = "users.proxy_url"` (AES-256-GCM, `docs/secrets-at-rest.md`; the field
   name is AAD and is never renamed). The nightly backfill seals a legacy plaintext value in place.
   `proxy_verified_at` and `proxy_last_check` record the last test.
-- `GET /user/proxy` reports `{configured, host, port, protocol, verified_at, last_check}` and
-  never the username or password. `PUT /user/proxy` takes `{protocol, host, port, username,
+- `GET /user/proxy` reports `{configured, host, port, protocol, verified_at, last_check,
+  geo_state, exit_city, exit_km, geo_checked_at}` and never the username or password. `PUT /user/proxy` takes `{protocol, host, port, username,
   password}` (fields, because providers hand out `host:port:user:pass`) and assembles the URL.
   `DELETE /user/proxy` removes it. All writes are step-up gated, and `PUT` is refused for a
   suggest-only account. A `socks5` proxy is accepted only without credentials: Chrome cannot
   authenticate to SOCKS and the forwarder carries HTTP(S) only.
 - `POST /user/proxy/test` runs `egress_probe.probe_proxy` (reachable, credentials accepted), then
   one request through the proxy to `PROXY_GEO_LOOKUP_URL` to read the exit IP's city, and compares
-  it to the user's Login Location. A far or unknown exit is a **warning** shown to the user, never
-  a block. Rate-limited per user (`claim_proxy_test`).
+  it to the user's Login Location. The answer is stored by `record_proxy_location`, the same writer
+  as the daily watchdog below: a far exit pauses the account (`away`), a near one resumes it, and an
+  unknown one changes nothing. Rate-limited per user (`claim_proxy_test`).
 - The provider the SPA links to is env-configurable and read per request: `PROXY_SIGNUP_URL`
   (default `https://bestproxy.com/`) and `PROXY_PROVIDER_NAME` (default `BestProxy`), served on
   `GET /app-info`, so a change needs a restart, never an SPA rebuild.
@@ -88,6 +90,30 @@ suggest-only account is never emailed, because the API refuses to store a proxy 
 links the provider (`PROXY_SIGNUP_URL` / `PROXY_PROVIDER_NAME`) and Settings, Setup section. It never
 carries a host, port or credential: the notifier does not read the stored URL. An `unreadable` proxy
 gets "save it again" wording instead of "buy one".
+
+### The daily location watchdog
+
+Owner ruling, 2026-12-01: a provider re-homed a user's "static" Orlando IP to Boston without notice,
+and no vendor promises in writing not to. So a far exit is no longer only a warning.
+
+`auto_check_proxy_location` (beat `check-proxy-location`, daily 08:40 UTC, before the engagement day)
+runs the "Test connection" check (`proxy_settings.run_proxy_test`: no browser, no sign-in) for every
+active account with a readable proxy and a Login Location, and stores the answer in
+`users.proxy_geo_state` / `proxy_exit_city` / `proxy_exit_km` / `proxy_geo_checked_at`:
+
+- **far** (farther than `PROXY_NEAR_HOME_KM`, default 150 km): `proxy_readiness` answers `away`, so
+  every browser lane skips the account. A newly far exit must read far on a second lookup in the same
+  run first, so one bad geolocation answer pauses no one. The owner gets ONE email
+  (`notify_proxy_away`) naming the exit city and distance; the stored state is the claim, so there is
+  no throttle. The weekly "add a proxy" nudge skips `away` accounts.
+- **near**: resumes a paused account (logged, not emailed). The user's own "Test connection" does the
+  same, so testing a replacement proxy resumes automation at once.
+- **unknown** (no Login Location, unreachable proxy, unlocatable exit): writes nothing; the last
+  answer stands.
+
+Saving a new proxy clears all four columns, so a new proxy is never paused for where the old one
+exited. The Settings card, the readiness item and its MCP mirror all say the account is paused and
+where the proxy now exits.
 
 ### Not supported
 

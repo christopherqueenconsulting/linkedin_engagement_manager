@@ -246,6 +246,39 @@ def notify_proxy_required(user_id: int, state: str) -> bool:
     return sent
 
 
+
+def notify_proxy_away(user_id: int, exit_city: Optional[str], exit_km: Optional[int]) -> bool:
+    """Email a user whose browser lanes the proxy location watchdog just paused.
+
+    Sent once per pause: the watchdog calls this only on the check that flipped the account to
+    `far`, and the stored `proxy_geo_state` is the claim, so no throttle is needed. Never sent to a
+    suggest-only account, whose browser lanes are off for another reason.
+
+    Args:
+        user_id: The account.
+        exit_city: The city the proxy now exits in, or None.
+        exit_km: The distance from the Login Location, in whole kilometres, or None.
+
+    Returns:
+        True only if an email was actually sent.
+    """
+    if not credential_collection_allowed(user_id):
+        log_debug("Proxy-away email skipped — suggest-only account", user_id=user_id,
+                  action_type="proxy_location")
+        return False
+    sent = False
+    try:
+        email = get_user_email(user_id)
+        if email:
+            from cqc_lem.utilities.email import send_proxy_away_email
+            sent = send_proxy_away_email(email, exit_city, exit_km)
+        if sent:
+            log_info("Sent proxy-away notice", user_id=user_id, action_type="proxy_location")
+    except Exception as e:
+        log_warning("Could not send proxy-away notice", exc=e, user_id=user_id,
+                    action_type="proxy_location")
+    return sent
+
 MEMBER_ANALYTICS_EMAIL_TIER_KEY ="lem:member_analytics_token_email:{user_id}:{tier}:{expires_on}"
 MEMBER_ANALYTICS_EMAIL_DAILY_KEY = "lem:member_analytics_token_email_daily:{user_id}"
 

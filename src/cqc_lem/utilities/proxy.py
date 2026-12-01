@@ -7,8 +7,12 @@ regional IP does not place the account at its owner's home, and direct egress is
 behind the sustained /feed 429s.
 
 `proxy_readiness` is the ONE answer to "may this account have a browser session?" as far as egress
-goes. It is three-valued and fails CLOSED: `missing` (nothing saved) and `unreadable` (a database
-fault, a saved proxy that will not decrypt, or one with no host or a bad port) both block. Two
+goes. It fails CLOSED: `missing` (nothing saved) and `unreadable` (a database fault, a saved proxy
+that will not decrypt, or one with no host or a bad port) both block, and so does `away`: the last
+check that located the proxy's exit found it farther than `PROXY_NEAR_HOME_KM` from the user's Login
+Location (`record_proxy_location`, run daily by `auto_check_proxy_location` and by every "Test
+connection"). A provider can re-home a "static" IP to another state without notice; `away` keeps
+LinkedIn from seeing the account there until a check reads it near home again. Two
 layers use it, the same shape as the suggest-only gate in `engagement_mode`: every Selenium lane
 asks `skip_browser_lane` first, and `get_docker_driver` calls `require_user_proxy` as the
 backstop, which raises `ProxyRequired` before the session pool is touched.
@@ -23,13 +27,16 @@ from typing import Optional
 from urllib.parse import urlparse
 
 from cqc_lem.utilities.db import (
+    PROXY_GEO_FAR,
+    PROXY_GEO_NEAR,
     PROXY_STATE_MISSING,
     PROXY_STATE_SET,
     PROXY_STATE_UNREADABLE,
     ProxyRead,
     read_user_proxy,
+    record_proxy_geo,
 )
-from cqc_lem.utilities.logger import log_warning
+from cqc_lem.utilities.logger import log_info, log_warning
 
 #: The account's own proxy is saved and decrypts: a browser session may open.
 PROXY_READY = "ready"
@@ -39,6 +46,8 @@ PROXY_MISSING = "missing"
 PROXY_UNREADABLE = "unreadable"
 #: The saved proxy URL has no host, so no route can be built from it. Blocks, like `missing`.
 PROXY_INVALID = "invalid"
+#: The proxy works, but its exit was last located far from the Login Location. Blocks, like `missing`.
+PROXY_AWAY = "away"
 
 #: What a lane task returns when it skipped because the account has no usable proxy.
 PROXY_REQUIRED_SKIP_MESSAGE = "Skipped — no usable proxy for this account"
@@ -101,7 +110,9 @@ def _state_of(read: ProxyRead) -> str:
     if read.state == PROXY_STATE_SET and read.url:
         # A URL that decrypts but cannot be routed is not ready: `apply_proxy` would refuse it at
         # the seam, so the lane check must skip it rather than let the run reach a ProxyRequired.
-        return PROXY_READY if proxy_host_port(read.url)[0] else PROXY_UNREADABLE
+        if not proxy_host_port(read.url)[0]:
+            return PROXY_UNREADABLE
+        return PROXY_AWAY if read.geo_state == PROXY_GEO_FAR else PROXY_READY
     if read.state == PROXY_STATE_MISSING:
         return PROXY_MISSING
     return PROXY_UNREADABLE
@@ -114,9 +125,9 @@ def proxy_readiness(user_id: Optional[int]) -> str:
         user_id: The account. None (no account at all) is `missing`.
 
     Returns:
-        `ready` only when a proxy is saved, decrypts AND has a routable host and port; `missing` when
-        none is saved; `unreadable` for a database fault, a proxy that will not decrypt, or a URL
-        with no host or a bad port.
+        `ready` only when a proxy is saved, decrypts, has a routable host and port AND was not last
+        located far from home; `away` when it was; `missing` when none is saved; `unreadable` for a
+        database fault, a proxy that will not decrypt, or a URL with no host or a bad port.
     """
     if user_id is None:
         return PROXY_MISSING
@@ -141,3 +152,40 @@ def require_user_proxy(user_id: int, session_name: Optional[str] = None) -> str:
     if state != PROXY_READY:
         raise ProxyRequired(user_id, state, session_name)
     return read.url
+
+
+def record_proxy_location(user_id: int, result: dict, previous: Optional[str]) -> Optional[str]:
+    """Store where a proxy test located the exit, and say whether that paused or resumed the account.
+
+    The ONE writer of `users.proxy_geo_state`, shared by the daily watchdog and "Test connection".
+    A test that could not judge distance (`near_home` is None: no Login Location, or the exit could
+    not be located) writes nothing, so an unreadable lookup neither pauses nor resumes anyone.
+
+    Args:
+        user_id: The account.
+        result: `proxy_settings.run_proxy_test` output.
+        previous: The account's stored `geo_state` before this test.
+
+    Returns:
+        `PROXY_GEO_FAR` when this test paused the account (it was not `far` before),
+        `PROXY_GEO_NEAR` when it resumed one that was, else None (no change, or nothing written).
+    """
+    near_home = result.get("near_home")
+    if near_home is None:
+        return None
+    geo_state = PROXY_GEO_NEAR if near_home else PROXY_GEO_FAR
+    distance = result.get("distance_km")
+    exit_km = int(round(distance)) if isinstance(distance, (int, float)) else None
+    if not record_proxy_geo(user_id, geo_state, result.get("exit_city"), exit_km):
+        return None
+    if geo_state == previous:
+        return None
+    if geo_state == PROXY_GEO_FAR:
+        log_info(f"Proxy exits {exit_km} km from the Login Location — pausing LinkedIn browser lanes",
+                 user_id=user_id, action_type="proxy_location")
+        return PROXY_GEO_FAR
+    if previous == PROXY_GEO_FAR:
+        log_info("Proxy exits near the Login Location again — LinkedIn browser lanes resume",
+                 user_id=user_id, action_type="proxy_location")
+        return PROXY_GEO_NEAR
+    return None

@@ -363,6 +363,12 @@ app.conf.update(
             # no two automated emails share a minute. Throttled per-user to 1/week (per-user proxy).
             'schedule': crontab(hour='9', minute='5')
         },
+        'check-proxy-location': {
+            'task': 'cqc_lem.app.run_scheduler.auto_check_proxy_location',
+            # Daily 8:40 UTC — before the 9:00/9:05 emails and before the engagement day, so an
+            # account whose "static" proxy moved away from home is paused before it engages.
+            'schedule': crontab(hour='8', minute='40')
+        },
         'refresh-linkedin-tokens': {
             'task': 'cqc_lem.app.run_scheduler.auto_refresh_linkedin_tokens',
             # Daily 8:30 AM — BEFORE the 9:00 missing-session pass, so a token renewed here never

@@ -3768,8 +3768,10 @@ export interface paths {
          * @description Test the caller's SAVED proxy: reachable, credentials accepted, and where its exit IP is.
          *
          *     Rate-limited per user (`claim_proxy_test`, fails open). The exit location is compared with the
-         *     Login Location; a far exit is reported as `near_home: false`, a warning, never a block. The
-         *     outcome is stored as `last_check`, and a pass stamps `verified_at`.
+         *     Login Location and stored (`record_proxy_location`, the same writer as the daily watchdog): a far
+         *     exit (`near_home: false`) pauses the account's LinkedIn browser lanes, and a near one resumes
+         *     them, so testing a replacement proxy unpauses at once. The outcome is stored as `last_check`, and
+         *     a pass stamps `verified_at`.
          */
         post: operations["test_proxy_endpoint_api_user_proxy_test_post"];
         delete?: never;

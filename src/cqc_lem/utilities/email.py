@@ -457,6 +457,47 @@ def send_proxy_required_email(to_email: str, signup_url: str, provider_name: str
     return _dispatch_email(to_email, subject, html, high_priority=True)
 
 
+
+def send_proxy_away_email(to_email: str, exit_city: Optional[str], exit_km: Optional[int],
+                          settings_url: Optional[str] = None) -> bool:
+    """Tell a user LinkedIn automation is paused because their proxy now exits far from home.
+
+    Sent by the daily proxy location watchdog when a check first finds the exit farther than
+    `PROXY_NEAR_HOME_KM` from the Login Location (a provider re-homed the "static" IP, say). Only
+    the exit city and the distance are interpolated, never a host, port or credential.
+
+    Args:
+        to_email: The account owner's address.
+        exit_city: The city the proxy now exits in, or None when the lookup gave none.
+        exit_km: The distance from the Login Location, in whole kilometres, or None.
+        settings_url: The Settings page; defaults to the account's Setup section.
+
+    Returns:
+        True when the email was handed to a provider.
+    """
+    url = settings_url or f"{_account_url()}?section=setup"
+    safe_url = html_escape(url, quote=True)
+    where = html_escape(exit_city) if exit_city else "a different place"
+    distance = f", about {int(exit_km):,} km from your Login Location" if exit_km is not None else ""
+    subject = "⚠️ LinkedIn automation paused: your proxy moved away from your home area"
+    html = f"""
+    <html><body style="font-family:Arial,Helvetica,sans-serif;color:#222;">
+    <h2>Your proxy no longer exits near your home</h2>
+    <p>Today's check found your proxy's internet address in {where}{distance}. LinkedIn checks that
+    an account's activity comes from where its owner lives, so LinkedIn automation (commenting,
+    replies, messages and invites) is paused until your proxy exits near you again.</p>
+    <ol>
+      <li>Ask your proxy provider for an address in your city or state, or buy a new one there.</li>
+      <li>Open Settings, enter the new details if they changed, and click Test connection.</li>
+    </ol>
+    <p>A passing test near your Login Location resumes automation straight away.</p>
+    <p><a href="{safe_url}" style="background:#0a66c2;color:#fff;padding:10px 16px;border-radius:6px;
+    text-decoration:none;">Open Settings</a></p>
+    <p>Content drafting and posts published through LinkedIn's API keep running in the meantime.</p>
+    </body></html>
+    """
+    return _dispatch_email(to_email, subject, html, high_priority=True)
+
 def send_egress_down_email(to_email: str, hours: float, failures: int,
                            failure_kind: Optional[str] = None, host_class: Optional[str] = None,
                            recovered: bool = False) -> bool:

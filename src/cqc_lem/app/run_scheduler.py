@@ -2381,7 +2381,7 @@ def auto_notify_missing_proxy() -> str:
         A one-line summary for the Celery result.
     """
     from cqc_lem.utilities.notifications import clear_proxy_unreadable_marker, notify_proxy_required
-    from cqc_lem.utilities.proxy import PROXY_UNREADABLE
+    from cqc_lem.utilities.proxy import PROXY_AWAY, PROXY_UNREADABLE
 
     users = get_active_user_ids()
     notified = 0
@@ -2390,7 +2390,8 @@ def auto_notify_missing_proxy() -> str:
             state = proxy_readiness(user_id)
             if state == PROXY_UNREADABLE:
                 state = proxy_readiness(user_id)
-            if state == PROXY_READY:
+            if state in (PROXY_READY, PROXY_AWAY):
+                # `away` has a proxy that works: the location watchdog emailed it when it paused.
                 clear_proxy_unreadable_marker(user_id)
             elif notify_proxy_required(user_id, state):
                 notified += 1
@@ -2400,6 +2401,63 @@ def auto_notify_missing_proxy() -> str:
     log_info(f"Proxy nudge: emailed {notified} of {len(users)} active user(s)",
              task_name="auto_notify_missing_proxy")
     return f"Notified {notified} of {len(users)} active user(s) missing a usable proxy"
+
+
+@shared_task.task
+def auto_check_proxy_location() -> str:
+    """Daily: check where each active user's proxy exits, and pause any that left home.
+
+    A provider can re-home a "static" IP to another state without notice. This runs the same test as
+    "Test connection" (`proxy_settings.run_proxy_test`: reach LinkedIn through the proxy, then one
+    geo lookup through it, never a browser) and stores the answer with `record_proxy_location`. A
+    `far` exit makes `proxy.proxy_readiness` answer `away`, so every browser lane skips the account
+    until a later check, or the user's own test, reads it near home. The user is emailed once, on the
+    check that paused them; a resume is logged only.
+
+    Fails toward the last answer: no Login Location, an unreachable proxy, or an exit the lookup
+    could not locate writes nothing. A newly `far` exit must read `far` on a second lookup in the
+    same run before it pauses anyone, so one bad geolocation answer cannot stop an account.
+
+    Returns:
+        A one-line summary for the Celery result.
+    """
+    from cqc_lem.utilities.db import PROXY_GEO_FAR, PROXY_STATE_SET, get_user_geo, read_user_proxy
+    from cqc_lem.utilities.notifications import notify_proxy_away
+    from cqc_lem.utilities.proxy import record_proxy_location
+    from cqc_lem.utilities.proxy_settings import ProxyInputError, run_proxy_test
+
+    users = get_active_user_ids()
+    checked = paused = resumed = 0
+    for user_id in users:
+        try:
+            read = read_user_proxy(user_id)
+            if read.state != PROXY_STATE_SET:
+                continue  # missing / unreadable: the proxy nudge owns those
+            geo = get_user_geo(user_id) or {}
+            if geo.get("latitude") is None or geo.get("longitude") is None:
+                log_debug("Proxy location not checked — no Login Location", user_id=user_id,
+                          task_name="auto_check_proxy_location")
+                continue
+            home = (geo["latitude"], geo["longitude"])
+            result = run_proxy_test(read.url, home)
+            if result.get("near_home") is False and read.geo_state != PROXY_GEO_FAR:
+                result = run_proxy_test(read.url, home)  # confirm before pausing
+            checked += 1
+            change = record_proxy_location(user_id, result, read.geo_state)
+            if change == PROXY_GEO_FAR:
+                paused += 1
+                notify_proxy_away(user_id, result.get("exit_city"), read_user_proxy(user_id).exit_km)
+            elif change is not None:
+                resumed += 1
+        except ProxyInputError:
+            log_debug("Proxy location not checked — host is not public", user_id=user_id,
+                      task_name="auto_check_proxy_location")
+        except Exception as e:
+            log_warning("Failed to check proxy location", exc=e, user_id=user_id,
+                        task_name="auto_check_proxy_location")
+    log_info(f"Proxy location check: {checked} checked, {paused} paused, {resumed} resumed",
+             task_name="auto_check_proxy_location")
+    return f"Checked {checked} proxy location(s): {paused} paused, {resumed} resumed"
 
 
 @shared_task.task

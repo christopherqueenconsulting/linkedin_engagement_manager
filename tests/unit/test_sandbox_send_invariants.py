@@ -579,6 +579,8 @@ _NO_LINKEDIN_ACTION = {
     "auto_sync_brand_account": "database config for the brand account",
     "auto_notify_missing_linkedin_session": "email to the account owner",
     "auto_notify_missing_proxy": "email to the account owner; reads proxy readiness, opens no browser",
+    "auto_check_proxy_location": "proxy reachability + exit geo lookup, no browser and no sign-in; "
+                                 "pauses browser lanes and emails the account owner",
     "auto_refresh_linkedin_tokens": "OAuth token refresh: credential plumbing, not a content action",
     "auto_watch_member_analytics_tokens": "email to the account owner about an expiring analytics token",
     "auto_onboarding_nudges": "email to the account owner",
