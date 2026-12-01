@@ -154,17 +154,24 @@ def require_user_proxy(user_id: int, session_name: Optional[str] = None) -> str:
     return read.url
 
 
-def record_proxy_location(user_id: int, result: dict, previous: Optional[str]) -> Optional[str]:
+def exit_km_of(result: dict) -> Optional[int]:
+    """The test's distance from the Login Location in whole kilometres, or None when unknown."""
+    distance = result.get("distance_km")
+    return int(round(distance)) if isinstance(distance, (int, float)) else None
+
+
+def record_proxy_location(user_id: int, result: dict, tested: ProxyRead) -> Optional[str]:
     """Store where a proxy test located the exit, and say whether that paused or resumed the account.
 
     The ONE writer of `users.proxy_geo_state`, shared by the daily watchdog and "Test connection".
     A test that could not judge distance (`near_home` is None: no Login Location, or the exit could
-    not be located) writes nothing, so an unreadable lookup neither pauses nor resumes anyone.
+    not be located) writes nothing, so an unreadable lookup neither pauses nor resumes anyone. Nor
+    does a test of a proxy the user replaced while it ran (`record_proxy_geo` checks).
 
     Args:
         user_id: The account.
         result: `proxy_settings.run_proxy_test` output.
-        previous: The account's stored `geo_state` before this test.
+        tested: The `ProxyRead` the test ran against: its stored location is the "before".
 
     Returns:
         `PROXY_GEO_FAR` when this test paused the account (it was not `far` before),
@@ -174,10 +181,10 @@ def record_proxy_location(user_id: int, result: dict, previous: Optional[str]) -
     if near_home is None:
         return None
     geo_state = PROXY_GEO_NEAR if near_home else PROXY_GEO_FAR
-    distance = result.get("distance_km")
-    exit_km = int(round(distance)) if isinstance(distance, (int, float)) else None
-    if not record_proxy_geo(user_id, geo_state, result.get("exit_city"), exit_km):
+    exit_km = exit_km_of(result)
+    if not record_proxy_geo(user_id, geo_state, result.get("exit_city"), exit_km, tested.stored):
         return None
+    previous = tested.geo_state
     if geo_state == previous:
         return None
     if geo_state == PROXY_GEO_FAR:

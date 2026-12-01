@@ -17184,7 +17184,7 @@
     },
     "/api/user/proxy/test": {
       "post": {
-        "description": "Test the caller's SAVED proxy: reachable, credentials accepted, and where its exit IP is.\n\nRate-limited per user (`claim_proxy_test`, fails open). The exit location is compared with the\nLogin Location and stored (`record_proxy_location`, the same writer as the daily watchdog): a far\nexit (`near_home: false`) pauses the account's LinkedIn browser lanes, and a near one resumes\nthem, so testing a replacement proxy unpauses at once. The outcome is stored as `last_check`, and\na pass stamps `verified_at`.",
+        "description": "Test the caller's SAVED proxy: reachable, credentials accepted, and where its exit IP is.\n\nRate-limited per user (`claim_proxy_test`, fails open). The exit location is compared with the\nLogin Location and stored (`record_proxy_location`, the same writer as the daily watchdog): a far\nexit (`near_home: false`) pauses the account's LinkedIn browser lanes, and a near one resumes\nthem, so testing a replacement proxy unpauses at once. The outcome is stored as `last_check`, and\na pass stamps `verified_at`. A newly far exit is confirmed with a second test before it pauses,\nas the watchdog does; an exit the lookup cannot locate changes nothing, so it does not resume a\npaused account either.",
         "operationId": "test_proxy_endpoint_api_user_proxy_test_post",
         "requestBody": {
           "content": {

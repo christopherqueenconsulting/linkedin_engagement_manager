@@ -3771,7 +3771,9 @@ export interface paths {
          *     Login Location and stored (`record_proxy_location`, the same writer as the daily watchdog): a far
          *     exit (`near_home: false`) pauses the account's LinkedIn browser lanes, and a near one resumes
          *     them, so testing a replacement proxy unpauses at once. The outcome is stored as `last_check`, and
-         *     a pass stamps `verified_at`.
+         *     a pass stamps `verified_at`. A newly far exit is confirmed with a second test before it pauses,
+         *     as the watchdog does; an exit the lookup cannot locate changes nothing, so it does not resume a
+         *     paused account either.
          */
         post: operations["test_proxy_endpoint_api_user_proxy_test_post"];
         delete?: never;

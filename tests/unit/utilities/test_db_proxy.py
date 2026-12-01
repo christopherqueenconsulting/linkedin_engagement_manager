@@ -128,6 +128,7 @@ class TestReadUserProxy:
             "proxy_exit_city": "Boston", "proxy_exit_km": 1783, "proxy_geo_checked_at": when})
         assert (read.geo_state, read.exit_city, read.exit_km, read.geo_checked_at) == (
             "far", "Boston", 1783, when)
+        assert read.stored.startswith("lemv1:") and "stored" not in repr(read)
 
     @pytest.mark.parametrize("row", [None, {"proxy_url": None}, {"proxy_url": ""}])
     def test_missing(self, fake_cursor, row):
@@ -215,30 +216,44 @@ class TestRecordProxyCheck:
 
 
 class TestRecordProxyGeo:
-    def test_stores_state_city_and_km_and_stamps_the_time(self, fake_cursor):
-        conn, cursor = fake_cursor(rowcount=1)
+    def _record(self, fake_cursor, stored="sealed-A", tested="sealed-A", **kw):
+        conn, cursor = fake_cursor(fetch_one={"proxy_url": stored} if stored is not None else None,
+                                   rowcount=1, **kw)
         with patch(_CONN, return_value=conn):
             from cqc_lem.utilities.db import record_proxy_geo
-            assert record_proxy_geo(7, "far", "Boston", 1783) is True
+            written = record_proxy_geo(7, "far", "Boston", 1783, tested)
+        return written, conn, cursor
+
+    def test_stores_state_city_and_km_under_a_row_lock(self, fake_cursor):
+        written, conn, cursor = self._record(fake_cursor)
+        assert written is True
         conn.commit.assert_called_once()
-        sql, params = cursor.execute.call_args[0]
-        assert "proxy_geo_checked_at = UTC_TIMESTAMP()" in sql
-        assert params == ("far", "Boston", 1783, 7)
+        lock, update = cursor.execute.call_args_list
+        assert "FOR UPDATE" in lock[0][0] and lock[0][1] == (7,)
+        assert "proxy_geo_checked_at = UTC_TIMESTAMP()" in update[0][0]
+        assert update[0][1] == ("far", "Boston", 1783, 7)
+
+    @pytest.mark.parametrize("stored, tested", [("sealed-B", "sealed-A"), (None, "sealed-A"),
+                                                ("sealed-A", None)])
+    def test_a_proxy_changed_during_the_check_is_never_stamped(self, fake_cursor, stored, tested):
+        written, _, cursor = self._record(fake_cursor, stored=stored, tested=tested)
+        assert written is False
+        assert cursor.execute.call_count == 1  # the lock read only, no UPDATE
 
     def test_a_long_city_is_cut_to_the_column_and_an_empty_one_is_null(self, fake_cursor):
-        conn, cursor = fake_cursor(rowcount=1)
+        conn, cursor = fake_cursor(fetch_one={"proxy_url": "s"}, rowcount=1)
         with patch(_CONN, return_value=conn):
             from cqc_lem.utilities.db import record_proxy_geo
-            record_proxy_geo(7, "near", "x" * 300, None)
+            record_proxy_geo(7, "near", "x" * 300, None, "s")
             assert len(cursor.execute.call_args[0][1][1]) == 100
-            record_proxy_geo(7, "near", "", None)
+            record_proxy_geo(7, "near", "", None, "s")
             assert cursor.execute.call_args[0][1][1] is None
 
     def test_db_error_returns_false(self, fake_cursor):
         conn, _ = fake_cursor(execute_error=mysql.connector.Error("boom"))
         with patch(_CONN, return_value=conn):
             from cqc_lem.utilities.db import record_proxy_geo
-            assert record_proxy_geo(7, "far", "Boston", 1783) is False
+            assert record_proxy_geo(7, "far", "Boston", 1783, "s") is False
 
 
 class TestProxyConfigReadersDecrypt:

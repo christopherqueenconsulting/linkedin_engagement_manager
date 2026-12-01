@@ -172,7 +172,7 @@ class TestProxyReadinessItem:
         try:
             body = api_client.get("/api/user/account-readiness?session_token=tok").text
         finally:
-            for c in ctxs:
+            for c in reversed(ctxs):  # two patches of read_user_proxy: unwind newest first
                 c.stop()
         for leaked in ("alice", "s3cret", "proxy.example.net", "8080"):
             assert leaked not in body

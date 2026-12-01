@@ -2412,7 +2412,7 @@ def auto_check_proxy_location() -> str:
     geo lookup through it, never a browser) and stores the answer with `record_proxy_location`. A
     `far` exit makes `proxy.proxy_readiness` answer `away`, so every browser lane skips the account
     until a later check, or the user's own test, reads it near home. The user is emailed once, on the
-    check that paused them; a resume is logged only.
+    check that paused them (re-sent on a later run if that send failed); a resume is logged only.
 
     Fails toward the last answer: no Login Location, an unreachable proxy, or an exit the lookup
     could not locate writes nothing. A newly `far` exit must read `far` on a second lookup in the
@@ -2423,7 +2423,7 @@ def auto_check_proxy_location() -> str:
     """
     from cqc_lem.utilities.db import PROXY_GEO_FAR, PROXY_STATE_SET, get_user_geo, read_user_proxy
     from cqc_lem.utilities.notifications import notify_proxy_away
-    from cqc_lem.utilities.proxy import record_proxy_location
+    from cqc_lem.utilities.proxy import exit_km_of, record_proxy_location
     from cqc_lem.utilities.proxy_settings import ProxyInputError, run_proxy_test
 
     users = get_active_user_ids()
@@ -2443,12 +2443,15 @@ def auto_check_proxy_location() -> str:
             if result.get("near_home") is False and read.geo_state != PROXY_GEO_FAR:
                 result = run_proxy_test(read.url, home)  # confirm before pausing
             checked += 1
-            change = record_proxy_location(user_id, result, read.geo_state)
+            change = record_proxy_location(user_id, result, read)
             if change == PROXY_GEO_FAR:
                 paused += 1
-                notify_proxy_away(user_id, result.get("exit_city"), read_user_proxy(user_id).exit_km)
+                notify_proxy_away(user_id, result.get("exit_city"), exit_km_of(result))
             elif change is not None:
                 resumed += 1
+            elif result.get("near_home") is False:
+                # Still paused: re-send only if the email that announced the pause failed.
+                notify_proxy_away(user_id, result.get("exit_city"), exit_km_of(result), retry=True)
         except ProxyInputError:
             log_debug("Proxy location not checked — host is not public", user_id=user_id,
                       task_name="auto_check_proxy_location")

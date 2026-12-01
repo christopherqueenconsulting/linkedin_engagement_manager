@@ -23,6 +23,7 @@ _FAR = {"state": "ok", "exit_city": "Boston", "exit_country": "US", "distance_km
         "near_home": False}
 _UNKNOWN = {"state": "ok", "exit_city": None, "exit_country": None, "distance_km": None,
             "near_home": None}
+_SEALED = "lemv1:sealed-proxy"
 
 
 class TestReadinessAway:
@@ -43,19 +44,20 @@ class TestReadinessAway:
 
 class TestRecordProxyLocation:
     def _record(self, result, previous, written=True):
+        tested = ProxyRead(state=PROXY_STATE_SET, url=_URL, geo_state=previous, stored=_SEALED)
         with patch("cqc_lem.utilities.proxy.record_proxy_geo", return_value=written) as write:
-            change = proxy.record_proxy_location(7, result, previous)
+            change = proxy.record_proxy_location(7, result, tested)
         return change, write
 
-    def test_a_far_exit_pauses_and_stores_city_and_whole_km(self):
+    def test_a_far_exit_pauses_and_stores_city_and_whole_km_for_the_tested_proxy(self):
         change, write = self._record(_FAR, PROXY_GEO_NEAR)
         assert change == PROXY_GEO_FAR
-        write.assert_called_once_with(7, PROXY_GEO_FAR, "Boston", 1783)
+        write.assert_called_once_with(7, PROXY_GEO_FAR, "Boston", 1783, _SEALED)
 
     def test_a_near_exit_resumes_a_paused_account(self):
         change, write = self._record(_NEAR, PROXY_GEO_FAR)
         assert change == PROXY_GEO_NEAR
-        write.assert_called_once_with(7, PROXY_GEO_NEAR, "Orlando", 8)
+        write.assert_called_once_with(7, PROXY_GEO_NEAR, "Orlando", 8, _SEALED)
 
     @pytest.mark.parametrize("result, previous", [(_FAR, PROXY_GEO_FAR), (_NEAR, PROXY_GEO_NEAR),
                                                   (_NEAR, None)])
@@ -69,13 +71,18 @@ class TestRecordProxyLocation:
         assert change is None
         write.assert_not_called()
 
-    def test_a_failed_write_pauses_no_one(self):
+    def test_a_failed_or_refused_write_pauses_no_one(self):
+        # record_proxy_geo refuses when the proxy was replaced during the test.
         change, _ = self._record(_FAR, None, written=False)
         assert change is None
 
+    def test_exit_km_of_rounds_and_reads_unknown_as_none(self):
+        assert proxy.exit_km_of(_FAR) == 1783
+        assert proxy.exit_km_of(_UNKNOWN) is None
+
 
 def _set(geo_state=None):
-    return ProxyRead(state=PROXY_STATE_SET, url=_URL, geo_state=geo_state)
+    return ProxyRead(state=PROXY_STATE_SET, url=_URL, geo_state=geo_state, stored=_SEALED)
 
 
 class TestDailyWatchdog:
@@ -95,23 +102,23 @@ class TestDailyWatchdog:
         return summary, test
 
     def test_a_moved_proxy_is_confirmed_then_paused_and_emailed_once(self, env):
-        after = ProxyRead(state=PROXY_STATE_SET, url=_URL, geo_state=PROXY_GEO_FAR, exit_km=1783)
-        summary, test = self._run([_set(PROXY_GEO_NEAR), after], [_FAR, _FAR])
+        summary, test = self._run([_set(PROXY_GEO_NEAR)], [_FAR, _FAR])
         assert test.call_args_list == [call(_URL, (28.54, -81.38))] * 2
-        env["write"].assert_called_once_with(7, PROXY_GEO_FAR, "Boston", 1783)
+        env["write"].assert_called_once_with(7, PROXY_GEO_FAR, "Boston", 1783, _SEALED)
+        # The distance comes from the test itself, never a re-read of the row.
         env["email"].assert_called_once_with(7, "Boston", 1783)
         assert "1 paused" in summary
 
     def test_one_far_reading_the_confirmation_contradicts_pauses_no_one(self, env):
         summary, _ = self._run([_set(PROXY_GEO_NEAR)], [_FAR, _NEAR])
-        env["write"].assert_called_once_with(7, PROXY_GEO_NEAR, "Orlando", 8)
+        env["write"].assert_called_once_with(7, PROXY_GEO_NEAR, "Orlando", 8, _SEALED)
         env["email"].assert_not_called()
         assert "0 paused" in summary
 
-    def test_an_already_paused_account_is_not_emailed_again(self, env):
+    def test_an_already_paused_account_only_retries_a_failed_email(self, env):
         _, test = self._run([_set(PROXY_GEO_FAR)], [_FAR])
         assert test.call_count == 1  # no confirmation needed: nothing changes
-        env["email"].assert_not_called()
+        env["email"].assert_called_once_with(7, "Boston", 1783, retry=True)
 
     def test_a_paused_account_back_near_home_resumes_without_an_email(self, env):
         summary, _ = self._run([_set(PROXY_GEO_FAR)], [_NEAR])
@@ -191,14 +198,54 @@ class TestProxyAwayEmail:
         assert "a different place." in " ".join(send.call_args.args[2].split())
 
 
+class _FakeRedis:
+    def __init__(self, keys=()):
+        self.keys = set(keys)
+
+    def exists(self, key):
+        return key in self.keys
+
+    def set(self, key, value, ex=None):
+        self.keys.add(key)
+
+    def delete(self, key):
+        self.keys.discard(key)
+
+
+_MARKER = "lem:proxy_away_unsent:7"
+_REDIS = "cqc_lem.utilities.linkedin.rate_limit.shared_redis_client"
+
+
 class TestNotifyProxyAway:
-    def test_emails_the_owner(self):
+    def _notify(self, redis, sent=True, retry=False):
         from cqc_lem.utilities import notifications
-        with patch.object(notifications, "credential_collection_allowed", return_value=True), \
+        with patch(_REDIS, return_value=redis), \
+             patch.object(notifications, "credential_collection_allowed", return_value=True), \
              patch.object(notifications, "get_user_email", return_value="a@example.com"), \
-             patch("cqc_lem.utilities.email.send_proxy_away_email", return_value=True) as send:
-            assert notifications.notify_proxy_away(7, "Boston", 1783) is True
+             patch("cqc_lem.utilities.email.send_proxy_away_email", return_value=sent) as send:
+            result = notifications.notify_proxy_away(7, "Boston", 1783, retry=retry)
+        return result, send
+
+    def test_emails_the_owner(self):
+        result, send = self._notify(_FakeRedis())
+        assert result is True
         send.assert_called_once_with("a@example.com", "Boston", 1783)
+
+    def test_a_failed_send_leaves_a_marker_that_a_retry_clears(self):
+        redis = _FakeRedis()
+        assert self._notify(redis, sent=False)[0] is False
+        assert _MARKER in redis.keys
+        assert self._notify(redis, retry=True)[0] is True
+        assert _MARKER not in redis.keys
+
+    def test_a_retry_without_a_marker_sends_nothing(self):
+        result, send = self._notify(_FakeRedis(), retry=True)
+        assert result is False
+        send.assert_not_called()
+
+    def test_a_retry_without_redis_sends_nothing_but_a_first_send_still_goes(self):
+        assert self._notify(None, retry=True)[1].call_count == 0
+        assert self._notify(None)[0] is True
 
     def test_a_suggest_only_account_is_never_emailed(self):
         from cqc_lem.utilities import notifications

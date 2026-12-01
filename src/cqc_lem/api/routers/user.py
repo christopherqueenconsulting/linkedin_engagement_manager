@@ -133,6 +133,7 @@ from cqc_lem.utilities.db import (
     MCP_SESSION_SCOPES,
     POSTS_PER_WEEK_MAX,
     POSTS_PER_WEEK_MIN,
+    PROXY_GEO_FAR,
     PROXY_STATE_MISSING,
     PROXY_STATE_SET,
     ROSTER_FOLLOWS_PER_DAY_DEFAULT,
@@ -4945,7 +4946,9 @@ def test_proxy_endpoint(request: SessionOnlyRequest) -> ResponseModel[dict[str, 
     Login Location and stored (`record_proxy_location`, the same writer as the daily watchdog): a far
     exit (`near_home: false`) pauses the account's LinkedIn browser lanes, and a near one resumes
     them, so testing a replacement proxy unpauses at once. The outcome is stored as `last_check`, and
-    a pass stamps `verified_at`.
+    a pass stamps `verified_at`. A newly far exit is confirmed with a second test before it pauses,
+    as the watchdog does; an exit the lookup cannot locate changes nothing, so it does not resume a
+    paused account either.
     """
     user_id = _main.get_session_user_id(request.session_token)
     if not user_id:
@@ -4967,10 +4970,13 @@ def test_proxy_endpoint(request: SessionOnlyRequest) -> ResponseModel[dict[str, 
             if geo.get("latitude") is not None and geo.get("longitude") is not None else None)
     try:
         result = run_proxy_test(read.url, home)
+        if result.get("near_home") is False and read.geo_state != PROXY_GEO_FAR:
+            result = run_proxy_test(read.url, home)  # the watchdog's rule: confirm before pausing
     except ProxyInputError as e:
         raise HTTPException(status_code=422, detail=str(e))
     record_proxy_check(user_id, result["state"], verified=result["state"] == EGRESS_OK)
-    record_proxy_location(user_id, result, read.geo_state)
+    # Not emailed: the user is looking at the result, and the card says the account is paused.
+    record_proxy_location(user_id, result, read)
     log_info("Proxy tested", user_id=user_id, task_name="test_proxy")
     return ResponseModel(status_code=200, detail=result)
 

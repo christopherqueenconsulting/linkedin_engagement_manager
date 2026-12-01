@@ -490,7 +490,8 @@ def send_proxy_away_email(to_email: str, exit_city: Optional[str], exit_km: Opti
       <li>Ask your proxy provider for an address in your city or state, or buy a new one there.</li>
       <li>Open Settings, enter the new details if they changed, and click Test connection.</li>
     </ol>
-    <p>A passing test near your Login Location resumes automation straight away.</p>
+    <p>Automation resumes as soon as a test locates your proxy near your Login Location. Saving new
+    proxy details also lifts the pause, and the next daily check confirms where the new one exits.</p>
     <p><a href="{safe_url}" style="background:#0a66c2;color:#fff;padding:10px 16px;border-radius:6px;
     text-decoration:none;">Open Settings</a></p>
     <p>Content drafting and posts published through LinkedIn's API keep running in the meantime.</p>

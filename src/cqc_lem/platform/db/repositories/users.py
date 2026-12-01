@@ -8,7 +8,7 @@ re-exports every name below, so existing importers and patch targets keep resolv
 import json
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from datetime import (
     datetime,
     timedelta,
@@ -1983,6 +1983,8 @@ class ProxyRead:
         exit_city: The city that check located the exit in, or None.
         exit_km: How far that exit was from the Login Location, in whole kilometres, or None.
         geo_checked_at: When that check ran, or None.
+        stored: The raw `users.proxy_url` value the URL was read from (the sealed envelope), so a
+            writer can refuse to stamp a result onto a proxy saved since. Never logged or returned.
     """
 
     state: str
@@ -1993,6 +1995,7 @@ class ProxyRead:
     exit_city: Optional[str] = None
     exit_km: Optional[int] = None
     geo_checked_at: Optional[datetime] = None
+    stored: Optional[str] = dataclass_field(default=None, repr=False)
 
 
 def _unseal_proxy_url(value: Optional[str], user_id: int) -> Optional[str]:
@@ -2040,7 +2043,7 @@ def read_user_proxy(user_id: int) -> ProxyRead:
     return ProxyRead(state=PROXY_STATE_SET, url=url, verified_at=row.get("proxy_verified_at"),
                      last_check=row.get("proxy_last_check"), geo_state=row.get("proxy_geo_state"),
                      exit_city=row.get("proxy_exit_city"), exit_km=row.get("proxy_exit_km"),
-                     geo_checked_at=row.get("proxy_geo_checked_at"))
+                     geo_checked_at=row.get("proxy_geo_checked_at"), stored=row["proxy_url"])
 
 
 def get_user_proxy(user_id: int) -> Optional[str]:
@@ -2122,28 +2125,37 @@ def record_proxy_check(user_id: int, outcome: str, verified: bool) -> bool:
 
 
 def record_proxy_geo(user_id: int, geo_state: str, exit_city: Optional[str],
-                     exit_km: Optional[int]) -> bool:
+                     exit_km: Optional[int], tested: Optional[str]) -> bool:
     """Store where the user's proxy exited, judged against their Login Location.
 
     Only a check that LOCATED the exit writes here; an unknown exit leaves the last answer standing,
-    so a failed lookup neither pauses nor resumes an account.
+    so a failed lookup neither pauses nor resumes an account. A check takes seconds, so the row is
+    locked and the write refused when `users.proxy_url` is no longer the value that was tested: a
+    proxy saved meanwhile is never paused, or resumed, for where the old one exited.
 
     Args:
         user_id: The account.
         geo_state: `PROXY_GEO_NEAR` or `PROXY_GEO_FAR`.
         exit_city: The city the exit was located in, or None.
         exit_km: The distance from the Login Location, in whole kilometres, or None.
+        tested: `ProxyRead.stored` of the proxy that was tested.
 
     Returns:
-        True when the row was written.
+        True when the row was written; False for a database error or a proxy changed since.
     """
     try:
-        with db_cursor(commit=True) as cursor:
+        with db_cursor(commit=True, dictionary=True) as cursor:
+            cursor.execute("SELECT proxy_url FROM users WHERE id = %s FOR UPDATE", (user_id,))
+            row = cursor.fetchone()
+            if not row or not tested or row.get("proxy_url") != tested:
+                log_debug("Proxy location not stored — the proxy changed during the check",
+                          user_id=user_id)
+                return False
             cursor.execute(
                 "UPDATE users SET proxy_geo_state = %s, proxy_exit_city = %s, proxy_exit_km = %s, "
                 "proxy_geo_checked_at = UTC_TIMESTAMP() WHERE id = %s",
                 (geo_state[:16], exit_city[:100] if exit_city else None, exit_km, user_id))
-            return cursor.rowcount >= 0
+            return True
     except mysql.connector.Error as err:
         log_error("Could not record proxy location", exc=err, user_id=user_id)
         return False

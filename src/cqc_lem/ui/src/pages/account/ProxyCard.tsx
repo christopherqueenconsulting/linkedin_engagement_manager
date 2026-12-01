@@ -338,7 +338,8 @@ export default function ProxyCard() {
         >
           LinkedIn automation is paused: your proxy now exits {awayText(proxy)}. Get an address in
           your city or state from your provider, save it here if the details changed, then click
-          Test connection. A passing test near home resumes automation.
+          Test connection. Automation resumes once a test locates your proxy near home; if the
+          test cannot read the location, the pause stays.
         </div>
       )}
 
