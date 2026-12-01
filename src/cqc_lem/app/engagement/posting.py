@@ -2592,8 +2592,13 @@ def _run_comment_outcomes_sweep(user_id: int) -> str:
     except Exception as e:
         # A tab that crashed on the first login navigation was already warned about by
         # `get_current_profile`; this wrapper only notes it, as the follow-up sweep does (#2393).
-        if not note_tab_crash(e, task_name="sweep_comment_outcomes", crash_logged_upstream=True,
-                              user_id=user_id):
+        if isinstance(e, TimeoutException) and "Finding Username Field" in str(e):
+            # `login_to_linkedin` already warned where the login form never rendered; an ERROR here
+            # files a second ungrouped `$exception`, and the next beat retries (#2898).
+            log_debug("Comment outcome sweep skipped — LinkedIn login did not complete",
+                      user_id=user_id, task_name="sweep_comment_outcomes")
+        elif not note_tab_crash(e, task_name="sweep_comment_outcomes", crash_logged_upstream=True,
+                                user_id=user_id):
             log_error("Error starting comment outcome sweep", exc=e, user_id=user_id,
                       task_name="sweep_comment_outcomes")
         release_run_lock(lock_name, lock_token)
