@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.229.2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.1...v0.229.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **errors:** warn, not error, when the DM Send button is not found (closes [#2850](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2850)) ([#2854](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2854)) ([65a526b](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/65a526b7949beac298ac75e0626d01ce516e7f00))
+
 ## [0.229.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.0...v0.229.1) (2026-12-01)
 
 
