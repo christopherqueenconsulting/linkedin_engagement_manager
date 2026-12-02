@@ -229,3 +229,28 @@ class TestUnexpectedFailureStillErrors:
         mock_error.assert_called_once()
         assert "Error while engaging with profile viewers" in result
         mock_quit.assert_called_once()
+
+
+class TestSessionStartTimeout:
+    """#2906: the login-form timeout was already warned by the session layer — no second ERROR."""
+
+    def _start(self, message):
+        from selenium.common import TimeoutException
+
+        from cqc_lem.app.engagement.outreach import automate_profile_viewer_engagement
+
+        with patch(f"{_OUT}.skip_browser_lane", return_value=None), \
+             patch(f"{_OUT}.get_current_profile", side_effect=TimeoutException(message)), \
+             patch(f"{_OUT}.log_error") as err, patch(f"{_OUT}.log_debug") as dbg:
+            result = automate_profile_viewer_engagement.run(user_id=1)
+        return result, err, dbg
+
+    def test_login_form_timeout_logs_debug_not_error(self):
+        result, err, dbg = self._start("Message: Finding Username Field")
+        err.assert_not_called()
+        dbg.assert_called()
+        assert "Failed to start profile viewer engagement" in result
+
+    def test_other_timeout_still_logs_error(self):
+        _, err, _ = self._start("something else")
+        err.assert_called_once()
