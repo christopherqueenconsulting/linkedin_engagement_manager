@@ -406,6 +406,13 @@ class AuthAuditEvent(StrEnum):
     MCP_KILL_TOGGLED = "mcp_kill_toggled"
     # Fleet-wide "revoke all" (`revoke_sessions_by_scope`): one row per affected user.
     MCP_SESSIONS_REVOKED = "mcp_sessions_revoked"
+    # The MCP OAuth authorization server (#2692). `details` never holds a token, code, state, handle
+    # or full URI: ids, the redirect HOST, the scope and the reason only.
+    MCP_OAUTH_GRANTED = "mcp_oauth_granted"
+    MCP_OAUTH_DENIED = "mcp_oauth_denied"
+    MCP_OAUTH_REVOKED = "mcp_oauth_revoked"
+    MCP_OAUTH_REFRESH_REUSED = "mcp_oauth_refresh_reused"
+    MCP_OAUTH_CODE_REUSED = "mcp_oauth_code_reused"
     SESSIONS_REVOKED_ALL = "sessions_revoked_all"
     EMAIL_CHANGE_REQUESTED = "email_change_requested"
     EMAIL_CHANGED = "email_changed"
