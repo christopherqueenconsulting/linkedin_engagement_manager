@@ -734,6 +734,19 @@ be fully closed. Mitigations: no "verified" claim, the destination host in punyc
 approve if you started this yourself" copy, outreach off by default, step-up, a per-grant email, one
 click revoke in the Agents tab, and a fixed grant expiry. Revisit with CIMD (owner decision D4).
 
+**Registration limits.** Registration is limited per address only (30 an hour). There is no
+fleet-wide registration bucket: any global refusal lets a few addresses lock every connector out
+for its window. `OAUTH_CLIENT_CAP` (5000 clients) bounds storage by evicting the oldest
+never-granted client over an hour old. Residual risk: a flood large enough to fill the cap within
+one hour (about 170 addresses) refuses registrations until rows age past an hour. Each refusal logs
+ERROR, which is the alert. Connector platforms register from shared egress addresses, so the
+per-address cap is not lowered further.
+
+**Lock order.** Every OAuth write takes locks in the order users, authorization request, grants,
+sessions. Approve takes the users row exclusively. Code exchange and refresh first take it SHARED,
+because their `sessions` INSERT foreign-key check needs it while they hold the grant lock. Revoke
+paths never lock the users row.
+
 **Rollout.** Provision `mcp-oauth` at 0 %, then the owner adds overrides by hand for `system` (the
 anonymous paths read the flag for `system`) plus the internal and sandbox accounts. Never run
 `scripts/posthog_flags.py --apply` while overrides exist.

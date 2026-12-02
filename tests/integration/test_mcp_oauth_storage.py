@@ -220,6 +220,41 @@ class TestConcurrencyAndIsolation:
             t.join(30)
         assert sorted(outcomes) == ["code_reused", "issued"]
 
+    def test_approve_racing_a_refresh_for_the_same_user_neither_deadlocks(self, ctx):
+        """Approve locks users then grants; refresh's sessions INSERT needs the users row (FK)."""
+        client_id, _approved, issued = TestEagerRevocation()._live(ctx)
+        other = _client(ctx)
+        handle = f"handle-race-{datetime.now().timestamp()}"
+        db.create_authorization_request(hash_session_token(handle), hash_session_token("txn"),
+                                        other, _REDIRECT + "?race", "st", s256(_VERIFIER),
+                                        "http://testserver/api/mcp", "mcp")
+        results: dict = {}
+        barrier = threading.Barrier(2)
+
+        def _refresh():
+            barrier.wait()
+            try:
+                results["refresh"] = db.rotate_refresh_token(
+                    hash_session_token(issued.refresh_token), client_id, None, "x").outcome
+            except db.OAuthStoreUnavailable:
+                results["refresh"] = "unavailable"
+
+        def _approve_other():
+            barrier.wait()
+            try:
+                results["approve"] = db.approve_authorization_request(
+                    hash_session_token(handle), ctx["user_id"], "mcp", 30,
+                    hash_session_token("race-code"), {"destination": "ChatGPT"}) is not None
+            except db.OAuthStoreUnavailable:
+                results["approve"] = "unavailable"
+
+        threads = [threading.Thread(target=_refresh), threading.Thread(target=_approve_other)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        assert results == {"refresh": "issued", "approve": True}, "no 1213 rollback on either side"
+
     def test_pat_readers_never_see_oauth_rows(self, ctx):
         client_id = _client(ctx)
         _approved, code = _approve(ctx, client_id)

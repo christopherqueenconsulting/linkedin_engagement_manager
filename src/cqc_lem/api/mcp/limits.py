@@ -506,8 +506,7 @@ def consume_oauth_bucket(bucket: str, subject: Optional[str], cap: int,
     The subject (an address or a client id) is stored only as a digest. Fails CLOSED.
 
     Args:
-        bucket: The bucket's name (`register_ip`, `register_day`, `authorize_ip`, `token_client`,
-            `token_ip`).
+        bucket: The bucket's name (`register_ip`, `authorize_ip`, `token_client`, `token_ip`).
         subject: Who the bucket counts; None counts globally.
         cap: Units allowed per window; 0 refuses everything.
         window_seconds: The window.

@@ -59,7 +59,8 @@ def _exchange(fake_cursor: Any, fetch_one: list, verifier: str = V, redirect: st
               client: str = C, fetch_all: Any = None) -> tuple:
     from cqc_lem.utilities.db import exchange_authorization_code
 
-    conn, cursor = fake_cursor(fetch_one_side_effect=fetch_one,
+    # The unlocked owner read, then the shared users-row lock, come before the request lock.
+    conn, cursor = fake_cursor(fetch_one_side_effect=[{"user_id": 42}, {"id": 42}, *fetch_one],
                                fetch_all_side_effect=fetch_all, lastrowid=700)
     with _conn(conn):
         out = exchange_authorization_code(hash_session_token("code"), client, redirect,
@@ -74,7 +75,13 @@ class TestCodeExchange:
         assert out.access_token.startswith("lem_mcp_at_") and out.refresh_token.startswith("lem_mcp_rt_")
         assert out.expires_in == 3600 and out.scope == "mcp" and out.user_id == 42
         sql = _sql(cursor)
-        assert "FOR UPDATE" in sql[0]
+        assert "FOR UPDATE" not in sql[0], "the owner read takes no lock"
+        user_lock = next(i for i, s in enumerate(sql) if s.startswith("SELECT id FROM users"))
+        request_lock = next(i for i, s in enumerate(sql)
+                            if "FROM oauth_authorization_requests" in s and "FOR UPDATE" in s)
+        grant_lock = next(i for i, s in enumerate(sql) if "FROM oauth_grants g" in s)
+        assert "FOR SHARE" in sql[user_lock]
+        assert user_lock < request_lock < grant_lock, "users -> request -> grant, as approve"
         writes = _writes(cursor)
         assert writes[0].startswith("UPDATE oauth_authorization_requests SET status")
         session_insert = next(c for c in cursor.execute.call_args_list
@@ -135,6 +142,14 @@ class TestCodeExchange:
         expires_at = insert.args[1][2]
         assert expires_at <= _now() + timedelta(seconds=601)
 
+    def test_an_unknown_code_takes_no_lock(self, fake_cursor: Any) -> None:
+        from cqc_lem.utilities.db import exchange_authorization_code
+
+        conn, cursor = fake_cursor(fetch_one_side_effect=[None])
+        with _conn(conn):
+            out = exchange_authorization_code(hash_session_token("code"), C, "r", "c", "l")
+        assert out.outcome == "invalid_grant" and len(_sql(cursor)) == 1
+
     def test_a_store_fault_raises(self, fake_cursor: Any) -> None:
         from cqc_lem.utilities.db import OAuthStoreUnavailable, exchange_authorization_code
 
@@ -147,6 +162,9 @@ def _rotate(fake_cursor: Any, fetch_one: list, fetch_all: Any = None, client: st
             scope: Any = None) -> tuple:
     from cqc_lem.utilities.db import rotate_refresh_token
 
+    if fetch_one and fetch_one[0] is not None:
+        # The unlocked token read carries the grant's owner; the shared users-row lock follows.
+        fetch_one = [{**fetch_one[0], "user_id": 42}, {"id": 42}, *fetch_one[1:]]
     conn, cursor = fake_cursor(fetch_one_side_effect=fetch_one, fetch_all_side_effect=fetch_all,
                                lastrowid=701)
     with _conn(conn):
@@ -170,6 +188,9 @@ class TestRefresh:
         token_lock = next(i for i, s in enumerate(sql) if "FROM oauth_refresh_tokens" in s
                           and "FOR UPDATE" in s)
         assert grant_lock < token_lock, "grant row locked before the token row"
+        user_lock = next(i for i, s in enumerate(sql) if s.startswith("SELECT id FROM users"))
+        assert "FOR SHARE" in sql[user_lock] and user_lock < grant_lock, (
+            "users row before the grant, the order approve takes them in")
         assert any(s.startswith("UPDATE oauth_refresh_tokens SET used_at") for s in sql)
         assert any(s.startswith("DELETE FROM sessions WHERE oauth_grant_id") for s in sql)
         assert not any("last_login" in s for s in sql)
@@ -318,9 +339,12 @@ class TestEagerRevocation:
     def test_sign_out_everywhere_revokes_grants_before_sessions(self, fake_cursor: Any) -> None:
         from cqc_lem.utilities.db import revoke_other_sessions
 
-        conn, cursor = fake_cursor(fetch_all=[{"id": 9, "user_id": 42, "client_id": C}], rowcount=2)
+        conn, cursor = fake_cursor(fetch_all_side_effect=[[{"id": 9, "user_id": 42, "client_id": C}],
+                                                          [{"oauth_grant_id": 9, "n": 1}]],
+                                   rowcount=2)
         with _conn(conn):
-            revoke_other_sessions(42, keep_token="keep")
+            # The grant's live access row is counted: the later UPDATE no longer sees it.
+            assert revoke_other_sessions(42, keep_token="keep") == 3
         sql = _sql(cursor)
         lock = next(i for i, s in enumerate(sql) if "FROM oauth_grants" in s and "FOR UPDATE" in s)
         grant_sessions = next(i for i, s in enumerate(sql)
@@ -338,7 +362,8 @@ class TestEagerRevocation:
         from cqc_lem.utilities.db import MCP_SESSION_SCOPES, revoke_sessions_by_scope
 
         # No live session at all (the connector is idle), one live grant.
-        conn, cursor = fake_cursor(fetch_all_side_effect=[[], [{"id": 9, "user_id": 7, "client_id": C}]])
+        conn, cursor = fake_cursor(fetch_all_side_effect=[[{"id": 9, "user_id": 7, "client_id": C}],
+                                                          [], []])
         with _conn(conn):
             assert revoke_sessions_by_scope(MCP_SESSION_SCOPES, reason="incident") == 0
         calls = cursor.execute.call_args_list
@@ -349,6 +374,64 @@ class TestEagerRevocation:
         audits = {c.args[1][2] for c in calls if c.args[0].startswith("INSERT INTO auth_audit_log")}
         assert audits == {"mcp_oauth_revoked", "mcp_sessions_revoked"}
         conn.commit.assert_called_once()
+
+    def test_revoke_all_counts_access_rows_revoked_through_their_grant(self, fake_cursor: Any) -> None:
+        from cqc_lem.utilities.db import MCP_SESSION_SCOPES, revoke_sessions_by_scope
+
+        # User 7: one live OAuth access row (revoked through its grant) and two PATs.
+        conn, cursor = fake_cursor(fetch_all_side_effect=[[{"id": 9, "user_id": 7, "client_id": C}],
+                                                          [{"oauth_grant_id": 9, "n": 1}],
+                                                          [{"user_id": 7, "n": 2}]],
+                                   rowcount=2)
+        with _conn(conn):
+            assert revoke_sessions_by_scope(MCP_SESSION_SCOPES, reason="incident") == 3
+        audit = next(c for c in cursor.execute.call_args_list
+                     if c.args[0].startswith("INSERT INTO auth_audit_log")
+                     and c.args[1][2] == "mcp_sessions_revoked")
+        assert '"revoked": 3' in audit.args[1][7], "the audit row and the total agree"
+
+    def test_an_exposed_live_access_token_is_reported_when_the_grant_update_took_its_row(
+            self, fake_cursor: Any) -> None:
+        """The exposure still reads as revoked when the grant's UPDATE already took the row.
+
+        On real MySQL the grant's sessions UPDATE revokes this row, so a per-row UPDATE after it
+        changes 0 rows; the caller must still audit, email and warn.
+        """
+        from cqc_lem.utilities.db import revoke_session_by_token
+
+        conn, cursor = fake_cursor(
+            fetch_one_side_effect=[{"id": 4, "user_id": 7, "scope": "mcp", "label": "ChatGPT",
+                                    "oauth_grant_id": 9}, {"id": 4}],
+            fetch_all_side_effect=[[{"id": 9}], [{"id": 9, "user_id": 7, "client_id": C}]],
+            rowcount=0)
+        with _conn(conn):
+            found = revoke_session_by_token("lem_mcp_at_x")
+        assert found == {"user_id": 7, "session_id": 4, "scope": "mcp", "label": "ChatGPT"}
+        sql = _sql(cursor)
+        row_lock = next(i for i, s in enumerate(sql) if s.startswith("SELECT id FROM sessions"))
+        grant_revoke = next(i for i, s in enumerate(sql)
+                            if s.startswith("UPDATE oauth_grants SET revoked_at"))
+        assert row_lock < grant_revoke, "the row's liveness is read before the grant takes it"
+
+    def test_an_already_revoked_access_row_is_not_reported(self, fake_cursor: Any) -> None:
+        from cqc_lem.utilities.db import revoke_session_by_token
+
+        conn, _ = fake_cursor(
+            fetch_one_side_effect=[{"id": 4, "user_id": 7, "scope": "mcp", "label": "ChatGPT",
+                                    "oauth_grant_id": 9}, None],
+            fetch_all_side_effect=[[], []], rowcount=0)
+        with _conn(conn):
+            assert revoke_session_by_token("lem_mcp_at_x") is None
+
+    def test_revoking_one_live_oauth_row_is_true_when_the_grant_took_it(self, fake_cursor: Any) -> None:
+        from cqc_lem.utilities.db import revoke_session
+
+        conn, _ = fake_cursor(fetch_one_side_effect=[{"oauth_grant_id": 9}, {"id": 4}],
+                              fetch_all_side_effect=[[{"id": 9}],
+                                                     [{"id": 9, "user_id": 7, "client_id": C}]],
+                              rowcount=0)
+        with _conn(conn):
+            assert revoke_session(7, 4) is True
 
     def test_an_exposed_oauth_access_token_revokes_its_grant(self, fake_cursor: Any) -> None:
         from cqc_lem.utilities.db import revoke_session_by_token

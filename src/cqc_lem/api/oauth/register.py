@@ -42,9 +42,13 @@ from cqc_lem.utilities.logger import log_debug, log_error, log_info
 from cqc_lem.utilities.observability import track_mcp_oauth
 
 REGISTER_BODY_MAX = 8 * 1024
+# Per address only. There is deliberately NO global registration bucket: any fleet-wide refusal is a
+# lever a handful of addresses can pull to shut every connector out for the window. Storage is
+# bounded by `OAUTH_CLIENT_CAP`, which evicts never-granted clients older than an hour, so a flood
+# can only refuse registrations by filling the cap inside one hour (`docs/mcp-server.md` "OAuth").
+# Not lowered further: a connector platform registers from shared egress addresses.
 REGISTER_PER_IP_PER_HOUR = 30
-REGISTER_PER_DAY = 500
-_HOUR, _DAY = 3600, 86400
+_HOUR = 3600
 _ALLOWED_GRANTS = {"authorization_code", "refresh_token"}
 
 
@@ -88,10 +92,8 @@ async def oauth_register(request: Request) -> JSONResponse:
         return oauth_error(503, "temporarily_unavailable", "Registration is unavailable.")
     ip = client_ip(request)
     try:
-        allowed = (await run_in_threadpool(consume_oauth_bucket, "register_ip", ip,
-                                           REGISTER_PER_IP_PER_HOUR, _HOUR)
-                   and await run_in_threadpool(consume_oauth_bucket, "register_day", None,
-                                               REGISTER_PER_DAY, _DAY))
+        allowed = await run_in_threadpool(consume_oauth_bucket, "register_ip", ip,
+                                          REGISTER_PER_IP_PER_HOUR, _HOUR)
     except LimitsUnavailable:
         return oauth_error(503, "temporarily_unavailable", "Registration is unavailable.")
     if not allowed:

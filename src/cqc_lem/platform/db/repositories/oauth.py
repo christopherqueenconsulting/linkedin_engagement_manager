@@ -15,6 +15,8 @@ Rules every function here keeps:
 * A grant is live iff `revoked_at IS NULL AND expires_at > now` and its client is enabled. Every
   revocation goes through `auth._revoke_grants`, which revokes the grant's refresh tokens and session
   rows in the same transaction, grant row locked first.
+* One lock order: users, authorization request, grants, sessions. Approve locks the users row
+  exclusively; code exchange and refresh lock it SHARED first (`_share_lock_user`).
 * A reader whose empty answer would be read as a fact raises `OAuthStoreUnavailable` instead.
 """
 
@@ -442,6 +444,21 @@ def _grant_live(grant: dict, now: datetime) -> bool:
             and not grant.get("client_disabled"))
 
 
+def _share_lock_user(cursor: MySQLCursorAbstract, user_id: Optional[int]) -> None:
+    """Take the user's row lock SHARED, before any grant lock. Caller's txn.
+
+    The ONE lock order for OAuth writes is users -> authorization request -> grants -> sessions.
+    Approve takes the users row EXCLUSIVE first and then locks every live grant of that user; a
+    token issue holds its grant lock while it INSERTs into `sessions`, whose foreign-key check needs
+    a shared lock on the same users row. Without this lock taken first, the two wait on each other
+    and InnoDB rolls one back (1213, a 503). Shared, so refreshes for one user never wait on each
+    other here.
+    """
+    if user_id is not None:
+        cursor.execute("SELECT id FROM users WHERE id = %s FOR SHARE", (int(user_id),))
+        cursor.fetchone()
+
+
 def _lock_grant(cursor: MySQLCursorAbstract, grant_id: int) -> Optional[dict]:
     """Lock and read one grant row with its client's disabled flag."""
     cursor.execute(
@@ -508,6 +525,14 @@ def exchange_authorization_code(code_hash: str, client_id: str, redirect_uri: st
     now = datetime.now(timezone.utc)
     try:
         with db_cursor(dictionary=True, commit=True) as cursor:
+            # The approving user, read WITHOUT a lock (it never changes once set), so the users row
+            # is locked before the request and the grant: `_share_lock_user`.
+            cursor.execute("SELECT user_id FROM oauth_authorization_requests WHERE code_hash = %s",
+                           (code_hash,))
+            owner = cursor.fetchone()
+            if not owner:
+                return TokenOutcome("invalid_grant")
+            _share_lock_user(cursor, owner.get("user_id"))
             cursor.execute(
                 "SELECT id, client_id, redirect_uri, code_challenge, status, grant_id, "
                 "code_expires_at FROM oauth_authorization_requests WHERE code_hash = %s FOR UPDATE",
@@ -573,11 +598,17 @@ def rotate_refresh_token(token_hash: str, client_id: str, requested_scope: Optio
     now = datetime.now(timezone.utc)
     try:
         with db_cursor(dictionary=True, commit=True) as cursor:
-            cursor.execute("SELECT grant_id FROM oauth_refresh_tokens WHERE token_hash = %s",
-                           (token_hash,))
+            # The grant's owner, read WITHOUT a lock (it never changes), so the users row is locked
+            # before the grant: `_share_lock_user`.
+            cursor.execute(
+                "SELECT t.grant_id, g.user_id FROM oauth_refresh_tokens t "
+                "JOIN oauth_grants g ON g.id = t.grant_id WHERE t.token_hash = %s",
+                (token_hash,),
+            )
             found = cursor.fetchone()
             if not found:
                 return TokenOutcome("invalid_grant")
+            _share_lock_user(cursor, found.get("user_id"))
             grant = _lock_grant(cursor, int(found["grant_id"]))
             cursor.execute(
                 "SELECT id, grant_id, expires_at, used_at, revoked_at FROM oauth_refresh_tokens "

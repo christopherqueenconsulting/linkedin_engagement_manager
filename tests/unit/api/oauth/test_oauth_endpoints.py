@@ -190,6 +190,22 @@ class TestRegister:
                  for _ in range(31)]
         assert codes[:30] == [201] * 30 and codes[30] == 429
 
+    def test_no_fleet_wide_bucket_can_refuse_registration(self, api_client: Any,
+                                                          store: MagicMock) -> None:
+        """A global daily cap would let a few addresses shut every connector out for the day."""
+        from cqc_lem.api.mcp.limits import consume_oauth_bucket
+
+        buckets: list = []
+
+        def _spy(bucket: str, subject: Any, cap: int, window: int) -> bool:
+            buckets.append((bucket, subject))
+            return consume_oauth_bucket(bucket, subject, cap, window)
+
+        with patch(f"{_R}.consume_oauth_bucket", side_effect=_spy):
+            assert _register(api_client, {"redirect_uris": [CHATGPT_REDIRECT]}).status_code == 201
+        assert [b for b, _ in buckets] == ["register_ip"]
+        assert all(subject is not None for _, subject in buckets), "every bucket is per address"
+
     def test_killed_registration_is_503(self, api_client: Any, store: MagicMock,
                                         monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("MCP_SERVER_KILL", "1")

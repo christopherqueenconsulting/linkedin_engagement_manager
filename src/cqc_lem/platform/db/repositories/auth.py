@@ -362,7 +362,8 @@ _GRANT_AUDIT_IDS = 20
 
 
 def _revoke_grants(cursor: MySQLCursorAbstract, where_sql: str, params: tuple, reason: str,
-                   now: datetime, audit: bool = True) -> list[dict]:
+                   now: datetime, audit: bool = True,
+                   count_live_sessions: bool = False) -> list[dict]:
     """Revoke every live OAuth grant matching `where_sql`, with its refresh tokens and sessions.
 
     Runs on the caller's DICTIONARY cursor, inside the caller's transaction. The grant rows are
@@ -377,9 +378,13 @@ def _revoke_grants(cursor: MySQLCursorAbstract, where_sql: str, params: tuple, r
         reason: Stored as `revoked_reason` (at most 32 characters).
         now: The UTC time to stamp.
         audit: Write the per-user audit rows.
+        count_live_sessions: Also count, per grant, the UNEXPIRED session rows this call revokes,
+            for a caller that reports a revoked-sessions total. It is a locking read taken after
+            the grant locks, so the lock order holds and it counts the rows the UPDATE changes.
 
     Returns:
-        `[{id, user_id, client_id}]` for each grant revoked by this call.
+        `[{id, user_id, client_id}]` for each grant revoked by this call, each with
+        `live_sessions` (an int) added when `count_live_sessions` is set.
     """
     cursor.execute(
         f"SELECT id, user_id, client_id FROM oauth_grants WHERE ({where_sql}) "
@@ -401,6 +406,15 @@ def _revoke_grants(cursor: MySQLCursorAbstract, where_sql: str, params: tuple, r
         "AND revoked_at IS NULL",
         (now, *ids),
     )
+    if count_live_sessions:
+        cursor.execute(
+            f"SELECT oauth_grant_id, COUNT(*) AS n FROM sessions WHERE oauth_grant_id IN ({marks}) "
+            "AND revoked_at IS NULL AND expires_at > %s GROUP BY oauth_grant_id FOR UPDATE",
+            (*ids, now),
+        )
+        live = {int(r["oauth_grant_id"]): int(r["n"]) for r in (cursor.fetchall() or [])}
+        for row in rows:
+            row["live_sessions"] = live.get(int(row["id"]), 0)
     cursor.execute(
         f"UPDATE sessions SET revoked_at = %s WHERE oauth_grant_id IN ({marks}) "
         "AND revoked_at IS NULL",
@@ -444,6 +458,39 @@ def _revoke_grant_for_refresh_hash(cursor: MySQLCursorAbstract, token_hash: str,
             "label": "Connected app"}
 
 
+def _revoke_oauth_access_row(cursor: MySQLCursorAbstract, session_id: int, grant_where: str,
+                             grant_params: tuple, reason: str, now: datetime) -> bool:
+    """Revoke an OAuth access row's whole grant, then the row itself; say whether the ROW was live.
+
+    `_revoke_grants` revokes every session of the grant, this row included, so a per-row UPDATE
+    after it matches nothing and cannot tell "revoked now" from "already revoked". The grant row is
+    therefore locked first (the order every revoke keeps), and the access row is read under a lock
+    BEFORE the grant is revoked: that read is the answer. Runs on the caller's DICTIONARY cursor,
+    inside the caller's transaction.
+
+    Args:
+        cursor: A dictionary cursor in the caller's transaction.
+        session_id: The access row's `sessions.id`.
+        grant_where: A condition on `oauth_grants` selecting the row's grant, with `%s` placeholders.
+        grant_params: The values for `grant_where`.
+        reason: The grant's `revoked_reason`.
+        now: The UTC time to stamp.
+
+    Returns:
+        True when the access row was unrevoked as this transaction found it; it is revoked now.
+    """
+    cursor.execute(f"SELECT id FROM oauth_grants WHERE {grant_where} FOR UPDATE", grant_params)
+    cursor.fetchall()
+    cursor.execute("SELECT id FROM sessions WHERE id = %s AND revoked_at IS NULL FOR UPDATE",
+                   (session_id,))
+    live = cursor.fetchone() is not None
+    _revoke_grants(cursor, grant_where, grant_params, reason, now)
+    # Changes the row only when its grant was no longer live, so `_revoke_grants` skipped it.
+    cursor.execute("UPDATE sessions SET revoked_at = %s WHERE id = %s AND revoked_at IS NULL",
+                   (now, session_id))
+    return live
+
+
 def revoke_session(user_id: int, session_id: int) -> bool:
     """Revoke ONE session. Scoped by user_id on purpose — a session id from another account must
     never be revocable by guessing the number.
@@ -460,8 +507,8 @@ def revoke_session(user_id: int, session_id: int) -> bool:
             )
             row = cursor.fetchone()
             if row and row.get("oauth_grant_id"):
-                _revoke_grants(cursor, "id = %s AND user_id = %s",
-                               (row["oauth_grant_id"], user_id), "user", now)
+                return _revoke_oauth_access_row(cursor, session_id, "id = %s AND user_id = %s",
+                                                (row["oauth_grant_id"], user_id), "user", now)
             cursor.execute(
                 "UPDATE sessions SET revoked_at = %s WHERE id = %s AND user_id = %s "
                 "AND revoked_at IS NULL",
@@ -484,7 +531,9 @@ def revoke_other_sessions(user_id: int, keep_token: Optional[str] = None) -> int
             now = datetime.now(timezone.utc)
             # Grants FIRST (#2692, eager revocation): a refresh racing this holds the grant row
             # lock, so this waits for it and the sessions UPDATE below then sees its new row.
-            _revoke_grants(cursor, "user_id = %s", (user_id,), "session_revoked", now)
+            grants = _revoke_grants(cursor, "user_id = %s", (user_id,), "session_revoked", now,
+                                    count_live_sessions=True)
+            oauth_revoked = sum(int(g.get("live_sessions") or 0) for g in grants)
             if keep_hash:
                 cursor.execute(
                     "UPDATE sessions SET revoked_at = %s WHERE user_id = %s AND revoked_at IS NULL "
@@ -496,7 +545,8 @@ def revoke_other_sessions(user_id: int, keep_token: Optional[str] = None) -> int
                     "UPDATE sessions SET revoked_at = %s WHERE user_id = %s AND revoked_at IS NULL",
                     (now, user_id),
                 )
-            return cursor.rowcount or 0
+            # The grants' live access rows were revoked above, so this UPDATE no longer sees them.
+            return (cursor.rowcount or 0) + oauth_revoked
     except mysql.connector.Error as err:
         log_error("Could not revoke sessions", exc=err, user_id=user_id)
         return 0
@@ -1437,12 +1487,15 @@ def revoke_session_by_token(token: str) -> Optional[dict]:
             if not row:
                 return _revoke_grant_for_refresh_hash(cursor, token_hash, "exposed", now)
             if row.get("oauth_grant_id"):
-                _revoke_grants(cursor, "id = %s", (row["oauth_grant_id"],), "exposed", now)
-            cursor.execute(
-                "UPDATE sessions SET revoked_at = %s WHERE id = %s AND revoked_at IS NULL",
-                (now, row["id"]),
-            )
-            if not cursor.rowcount:
+                revoked = _revoke_oauth_access_row(cursor, row["id"], "id = %s",
+                                                   (row["oauth_grant_id"],), "exposed", now)
+            else:
+                cursor.execute(
+                    "UPDATE sessions SET revoked_at = %s WHERE id = %s AND revoked_at IS NULL",
+                    (now, row["id"]),
+                )
+                revoked = bool(cursor.rowcount)
+            if not revoked:
                 return None
             return {"user_id": row["user_id"], "session_id": row["id"],
                     "scope": row.get("scope") or SESSION_SCOPE_FULL, "label": row.get("label")}
@@ -1462,7 +1515,8 @@ def revoke_sessions_by_scope(scopes: "frozenset[str] | tuple[str, ...]", reason:
 
     Every OAuth grant in `scopes` is revoked too (#2692), first, whether or not its access token is
     still live: an idle connector holds only an expired access row, and must not refresh its way
-    past a "revoke all". Each user's audit row counts the grants it revoked.
+    past a "revoke all". Each user's audit row counts the grants it revoked, and its `revoked`
+    count, like the returned total, includes the live access rows revoked through those grants.
 
     Args:
         scopes: The session scopes to revoke.
@@ -1476,29 +1530,37 @@ def revoke_sessions_by_scope(scopes: "frozenset[str] | tuple[str, ...]", reason:
     now = datetime.now(timezone.utc)
     try:
         with db_cursor(dictionary=True, commit=True) as cursor:
+            # Grants FIRST (the lock order every revoke keeps), counting their live access rows:
+            # the sessions count below runs after them and no longer sees those rows.
+            grants = _revoke_grants(cursor, f"scope IN ({placeholders})", values, "revoke_all",
+                                    now, count_live_sessions=True)
+            grants_per_user: dict[int, int] = {}
+            sessions_per_user: dict[int, int] = {}
+            for grant in grants:
+                uid = grant["user_id"]
+                grants_per_user[uid] = grants_per_user.get(uid, 0) + 1
+                sessions_per_user[uid] = (sessions_per_user.get(uid, 0)
+                                          + int(grant.get("live_sessions") or 0))
+            # A locking read, so it counts exactly the rows the UPDATE below changes.
             cursor.execute(
                 "SELECT user_id, COUNT(*) AS n FROM sessions "
                 f"WHERE scope IN ({placeholders}) AND revoked_at IS NULL AND expires_at > %s "
-                "GROUP BY user_id",
+                "GROUP BY user_id FOR UPDATE",
                 (*values, now),
             )
             per_user = cursor.fetchall() or []
-            grants = _revoke_grants(cursor, f"scope IN ({placeholders})", values, "revoke_all",
-                                    now)
-            grants_per_user: dict[int, int] = {}
-            for grant in grants:
-                grants_per_user[grant["user_id"]] = grants_per_user.get(grant["user_id"], 0) + 1
             if not per_user and not grants:
                 return 0
-            total = 0
             if per_user:
                 cursor.execute(
                     f"UPDATE sessions SET revoked_at = %s WHERE scope IN ({placeholders}) "
                     "AND revoked_at IS NULL AND expires_at > %s",
                     (now, *values, now),
                 )
-                total = cursor.rowcount or 0
-            sessions_per_user = {row["user_id"]: int(row["n"]) for row in per_user}
+            for row in per_user:
+                uid = row["user_id"]
+                sessions_per_user[uid] = sessions_per_user.get(uid, 0) + int(row["n"])
+            total = sum(sessions_per_user.values())
             for uid in sorted(set(sessions_per_user) | set(grants_per_user)):
                 details = {"reason": (reason or "")[:64], "revoked": sessions_per_user.get(uid, 0),
                            "scopes": list(values)}
