@@ -32,8 +32,10 @@ slow test is the kind of wrong nobody reads. `_no_live_llm_calls` (issue #1188) 
 fixture's docstring.
 """
 
+import inspect
 import os
 import re
+import sys
 from collections.abc import Iterator
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit, urlunsplit
@@ -287,6 +289,80 @@ def _worker_isolated_state() -> Iterator[None]:
         db_connection.reset_connection_pool()
         patcher.undo()
         _drop_database(config, target)
+
+
+# The resolvers that decide WHO a request acts as. A stand-in for one left behind changes the
+# account every later test on the worker reads and writes, without failing anything (#2823).
+_SESSION_RESOLVERS = ("get_session_user_id", "require_session_user_id")
+_REAL_RESOLVERS: dict[str, Any] = {}
+
+
+def _is_real_resolver(main: Any, name: str, value: Any) -> bool:
+    """Tells whether `value` is the resolver `cqc_lem.api.main` itself defines as `name`.
+
+    A plain `Mock`, a `patch(..., new=<function>)` stand-in and a `patch(..., autospec=True)` copy
+    all fail it: the first is not a function, the second is defined somewhere else, and the third
+    is a function that carries its mock on `.mock`.
+    """
+    return (inspect.isfunction(value) and not hasattr(value, "mock")
+            and value.__module__ == main.__name__ and value.__qualname__ == name)
+
+
+def _remember_real_resolvers(main: Any) -> None:
+    """Records each resolver on `cqc_lem.api.main` the first time it is seen unpatched."""
+    for name in _SESSION_RESOLVERS:
+        current = getattr(main, name, None)
+        if name not in _REAL_RESOLVERS and _is_real_resolver(main, name, current):
+            _REAL_RESOLVERS[name] = current
+
+
+def _leaked_resolvers(main: Any) -> list[str]:
+    """Names the resolvers on `cqc_lem.api.main` that are not the real function right now.
+
+    Once the real function has been seen, the check is identity, so any replacement counts. Before
+    that, it falls back to `_is_real_resolver`.
+    """
+    leaked = []
+    for name in _SESSION_RESOLVERS:
+        current = getattr(main, name, None)
+        real = _REAL_RESOLVERS.get(name)
+        if (current is not real) if real is not None else not _is_real_resolver(main, name, current):
+            leaked.append(name)
+    return leaked
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_session_resolver() -> Iterator[None]:
+    """Fails the test that leaves a session resolver on `cqc_lem.api.main` replaced (issue #2823).
+
+    `patch` restores whatever was installed when it was ENTERED, so patching the same attribute
+    from several threads at once can restore the patches out of order and leave a mock behind.
+    That is how `test_early_adopter_trial` left `get_session_user_id` returning a fixed user id: the
+    test passed, and every later file on that xdist worker that used a REAL session (the MCP write
+    and read tests) acted as user 1-8 instead, reading `[]` and writing to the wrong account.
+
+    Any replacement counts, not only a `Mock`: once the real function has been seen, it is compared
+    by identity, so an `autospec` copy or a `new=` function is caught too. The failure lands on the
+    test that leaked, not on whichever file runs next, and the real function is put back so the
+    leak cannot spread (once it has been seen). `api.main` is never imported here: a test that
+    never loaded it cannot have patched it.
+    """
+    main = sys.modules.get("cqc_lem.api.main")
+    if main is not None:
+        _remember_real_resolvers(main)
+    yield
+    main = sys.modules.get("cqc_lem.api.main")
+    if main is None:
+        return
+    leaked = _leaked_resolvers(main)
+    for name in leaked:
+        if name in _REAL_RESOLVERS:
+            setattr(main, name, _REAL_RESOLVERS[name])
+    _remember_real_resolvers(main)
+    if leaked:
+        pytest.fail(f"This test left cqc_lem.api.main.{', '.join(leaked)} replaced after it "
+                    f"finished. Every later test on this worker would resolve its session to the "
+                    f"stand-in's user (#2823). Patch it once, on one thread, for the whole test.")
 
 
 @pytest.fixture(autouse=True)

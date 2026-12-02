@@ -95,13 +95,6 @@ def _audit(user_id: int, event: str) -> list[dict]:
                  (user_id, event), fetch=True)
 
 
-# Quarantined (non-strict xfail), same intermittent MySQL fault as #2732 in test_mcp_read_tools:
-# under `-n 4 --dist loadfile` a just-committed row reads back `[]`, or the second approve answers
-# `upstream_error` instead of `edit_requires_pending`. Root cause is open in #2823; until then it
-# must not fail unrelated PRs. It still runs, and an XPASS is reported.
-_FLAKY = pytest.mark.xfail(reason="intermittent MCP write-path DB fault, #2823", strict=False)
-
-
 class _ErrorCapture(logging.Handler):
     """Collects every ERROR+ record (with its traceback) the app logs while a test runs."""
 
@@ -139,7 +132,6 @@ def _db_identity() -> dict:
     return rows[0] if rows else {}
 
 
-@_FLAKY
 async def test_lem_queue_dm_writes_a_pending_mcp_row_with_its_audit_row(
         users: Any, app_errors: _ErrorCapture) -> None:
     user_id = users["standard"]
@@ -175,7 +167,6 @@ async def test_lem_queue_dm_writes_a_pending_mcp_row_with_its_audit_row(
     assert _audit(user_id, "mcp_approval") == []
 
 
-@_FLAKY
 async def test_a_sandbox_account_approves_through_lem_approve_item(
         users: Any, app_errors: _ErrorCapture) -> None:
     user_id = users["sandbox"]
