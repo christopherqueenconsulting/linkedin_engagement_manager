@@ -2370,6 +2370,17 @@ def automate_profile_viewer_engagement(self, user_id: int, loop_for_duration: in
         log_warning("Profile viewer engagement skipped — LinkedIn rate-limited or cooling down",
                     exc=e, user_id=user_id, task_name="automate_profile_viewer_engagement")
         return f"Skipped — rate limited: {e}"
+    except TimeoutException as e:
+        if "Finding Username Field" not in str(e):
+            log_error("Failed to get profile for profile viewer engagement", exc=e,
+                      user_id=user_id, task_name="automate_profile_viewer_engagement")
+        else:
+            # The login form never rendered; `login_to_linkedin` already warned with the page
+            # snippet (#1908). A second ERROR re-files the same event (#2885, #2906). The next
+            # run retries.
+            log_debug("Profile viewer engagement skipped — LinkedIn login did not complete",
+                      exc=e, user_id=user_id, task_name="automate_profile_viewer_engagement")
+        return f"Failed to start profile viewer engagement: {e}"
     except Exception as e:
         log_error(
             "Failed to get profile for profile viewer engagement",
