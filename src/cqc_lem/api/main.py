@@ -12,6 +12,7 @@ comment above `_API_ACCESS_TOKEN_SET`. Authorisation happens in the handler, whi
 """
 
 import hashlib
+import importlib
 import io
 import json
 import math
@@ -5184,17 +5185,9 @@ app.include_router(_user_router.router)
 # Each handler module is named, not just the package: when a test imports `cqc_lem.api.oauth` first,
 # this runs while that package is still initialising, and only these imports guarantee every handler
 # is on the router before it is included.
-from cqc_lem.api.oauth import (  # noqa: E402, F401
-    authorize as _oauth_authorize,
-    consent as _oauth_consent,
-    register as _oauth_register,
-    revoke as _oauth_revoke,
-    token as _oauth_token,
-)
+for _oauth_handler_module in ("authorize", "consent", "register", "revoke", "token"):
+    importlib.import_module(f"cqc_lem.api.oauth.{_oauth_handler_module}")
 from cqc_lem.api.oauth.common import router as _oauth_router  # noqa: E402
-
-# Named so the import above is visibly used: each module registers its handlers on import.
-_OAUTH_HANDLER_MODULES = (_oauth_authorize, _oauth_consent, _oauth_register, _oauth_revoke, _oauth_token)
 
 app.include_router(_oauth_router)
 

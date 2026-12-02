@@ -18,7 +18,6 @@ from ..mcp.conftest import FakeRedis
 
 BASE_URL = "http://testserver"
 CHATGPT_REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect"
-CLAUDE_REDIRECT = "https://claude.ai/api/mcp/auth_callback"
 CLIENT_ID = "lem_mcpc_" + "c" * 32
 HANDLE = "h" * 43
 TXN = "t" * 43

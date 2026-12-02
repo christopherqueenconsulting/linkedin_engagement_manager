@@ -7,8 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from cqc_lem.utilities.db import OAuthStoreUnavailable
-
-from .conftest import CHATGPT_REDIRECT, CLIENT_ID, UID
+from tests.unit.api.oauth.conftest import CHATGPT_REDIRECT, CLIENT_ID, UID
 
 pytestmark = pytest.mark.unit
 

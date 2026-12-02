@@ -535,6 +535,7 @@ _DELEGATES = {
 # billing and email jobs, and dispatchers that only enqueue the gated tasks above. Each says why.
 # A task that calls a gate is NOT listed here (the test fails if one is: exactly one classification).
 _NO_LINKEDIN_ACTION = {
+    "auto_oauth_housekeeping": "deletes spent MCP OAuth rows from the DB (#2692); no LinkedIn action",
     "test_task": "AWS smoke-test task: returns a string",
     "test_get_my_profile": "read-only profile fetch through get_driver_wait_pair(user_id), whose "
                            "get_docker_driver backstop refuses a sandbox account",

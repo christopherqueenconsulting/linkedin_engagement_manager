@@ -13,8 +13,7 @@ import pytest
 
 from cqc_lem.utilities.crypto import hash_session_token
 from cqc_lem.utilities.db import ApprovedGrant, OAuthGrantCapReached
-
-from .conftest import BASE_URL, CHATGPT_REDIRECT, CLIENT_ID, HANDLE, TXN, UID, request_row
+from tests.unit.api.oauth.conftest import BASE_URL, CHATGPT_REDIRECT, CLIENT_ID, HANDLE, TXN, UID, request_row
 
 pytestmark = pytest.mark.unit
 

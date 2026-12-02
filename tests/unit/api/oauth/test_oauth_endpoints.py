@@ -14,8 +14,7 @@ import pytest
 
 from cqc_lem.utilities.crypto import hash_session_token
 from cqc_lem.utilities.db import OAuthClientCapReached, OAuthStoreUnavailable, TokenOutcome
-
-from .conftest import BASE_URL, CHATGPT_REDIRECT, CLIENT_ID, VERIFIER, client_row
+from tests.unit.api.oauth.conftest import BASE_URL, CHATGPT_REDIRECT, CLIENT_ID, VERIFIER, client_row
 
 pytestmark = pytest.mark.unit
 
