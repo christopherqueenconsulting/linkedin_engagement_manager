@@ -157,7 +157,9 @@ body. Redis unreadable is `mcp_unavailable` (fails closed).
 
 **What the user sees.** Rows whose text the agent wrote are marked: DMs and connection requests
 it queued carry `source='mcp'`, outreach targets it added `created_via='mcp'`, catch-up touches
-whose draft it rewrote `edited_via='mcp'` (migration `V20261124083939`). The review pages badge
+whose draft it rewrote `edited_via='mcp'` (migration `V20261124083939`). Since #2691
+`created_via` also names the other creators of a target or curated source (`ui`, `agent`,
+`pipeline`; NULL is unknown), and only `'mcp'` is badged. The review pages badge
 them "Agent-created", and the Daily review never bulk-approves one ("Approve all with no
 flags" and "Approve selected" leave it out, and `POST /review/bulk` refuses it with
 `agent_created_approve_individually` in any multi-item approve). `GET /user/mcp-token/activity`

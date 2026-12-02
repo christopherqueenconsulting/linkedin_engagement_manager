@@ -83,6 +83,8 @@ def _summary(row: dict) -> dict:
         "licence": row.get("licence"), "status": row.get("status"),
         "block_reason": row.get("block_reason"), "post_id": row.get("post_id"),
         "link_only": bool(row.get("link_only")),
+        # Who created the source (#2691): 'ui', 'agent', 'mcp' or 'pipeline'; None = unknown.
+        "created_via": row.get("created_via"),
         "reshareable": bool(row.get("canonical_id")),
         "credit": credit_line(row, treatment or ""),
     }
@@ -119,7 +121,7 @@ def create_curated_source(request: CuratedSourceRequest) -> ResponseModel[dict[s
     item = manual_candidate(url, author=request.author, title=request.title,
                             excerpt=request.excerpt, publisher=request.publisher,
                             licence=request.licence)
-    row_id, status = record_candidate(user_id, item)
+    row_id, status = record_candidate(user_id, item, created_via=_main._created_via())
     if not row_id:
         raise HTTPException(status_code=409, detail="That URL is already a curated source")
     row = get_curated_source(row_id, user_id=user_id) or {}

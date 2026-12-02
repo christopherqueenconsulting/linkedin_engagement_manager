@@ -85,6 +85,45 @@ class TestCreateTarget:
         assert resp.status_code == 500
 
 
+class TestCreatedVia:
+    """#2691: the create route records who made the target, read off the resolved session scope."""
+
+    @pytest.mark.parametrize("scope,expected", [("full", "ui"), ("agent", "agent"),
+                                                ("operator", "agent"), ("mcp_outreach", "mcp"),
+                                                (None, None)])
+    def test_the_route_records_the_callers_provenance(self, scope, expected):
+        from cqc_lem.api import main
+        from cqc_lem.api.routers.outreach import (
+            OutreachTargetRequest,
+            create_outreach_target_endpoint,
+        )
+
+        token = main._request_session_scope.set(scope)
+        try:
+            with patch(f"{_M}.get_session_user_id", return_value=_U), \
+                 patch(f"{_R}.get_outreach_target_by_url", return_value=None), \
+                 patch(f"{_R}.get_outreach_target_by_profile", return_value=None), \
+                 patch(f"{_R}.insert_outreach_target", return_value=11) as ins:
+                create_outreach_target_endpoint(OutreachTargetRequest(
+                    session_token=_S, target_profile_url="https://www.linkedin.com/in/jane"))
+        finally:
+            main._request_session_scope.reset(token)
+        assert ins.call_args.kwargs["created_via"] == expected
+
+    @pytest.mark.parametrize("scope,expected", [
+        ("full", "ui"), ("recovery", "ui"), ("agent", "agent"), ("operator", "agent"),
+        ("mcp", "mcp"), ("mcp_outreach", "mcp"), ("observer", None), ("extension", None),
+        (None, None)])
+    def test_created_via_maps_every_scope_and_never_guesses(self, scope, expected):
+        from cqc_lem.api import main
+
+        token = main._request_session_scope.set(scope)
+        try:
+            assert main._created_via() == expected
+        finally:
+            main._request_session_scope.reset(token)
+
+
 class TestListTargets:
     def test_lists(self, api_client):
         with patch(f"{_M}.get_session_user_id", return_value=_U), \

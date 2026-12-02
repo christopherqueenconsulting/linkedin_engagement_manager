@@ -86,9 +86,17 @@ class TestRecordCandidate:
             assert cc.record_candidate(1, {"url": "https://a.b", "title": "Tools"}) == (7, "new")
             assert cc.record_candidate(1, {"url": "https://a.b/2",
                                            "title": "Senator on AI"}) == (7, "blocked")
-        assert insert.call_args_list[0].kwargs == {"status": "new", "block_reason": None}
+        assert insert.call_args_list[0].kwargs == {"status": "new", "block_reason": None,
+                                                   "created_via": "pipeline"}
         assert insert.call_args_list[1].kwargs["status"] == "blocked"
         assert insert.call_args_list[1].kwargs["block_reason"].startswith("political:")
+
+    def test_a_collector_records_pipeline_and_a_caller_may_name_its_own(self):
+        with patch(f"{_M}.insert_curated_source", return_value=7) as insert:
+            cc.record_candidate(1, {"url": "https://a.b"})
+            cc.record_candidate(1, {"url": "https://a.b/2"}, created_via="ui")
+            cc.record_candidate(1, {"url": "https://a.b/3"}, created_via=None)
+        assert [c.kwargs["created_via"] for c in insert.call_args_list] == ["pipeline", "ui", None]
 
     @pytest.mark.parametrize("item,reason", [
         ({"url": "https://a.b", "paywalled": True}, "paywall"),

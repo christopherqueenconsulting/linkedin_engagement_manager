@@ -244,6 +244,7 @@ class TestOutreachFunnelSourcing:
         assert kwargs["draft_text"] == "A grounded comment."
         assert kwargs["target_name"] == "Guru Gary"  # badge text stripped
         assert kwargs["status"] == OutreachStatus.APPROVED  # auto_approve mode
+        assert kwargs["created_via"] == "pipeline"  # LEM's own scan (#2691)
         assert "Filed 1" in out
 
     def test_flag_on_files_only_rubric_fits_and_holds_the_unscraped(self):

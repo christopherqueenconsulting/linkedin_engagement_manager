@@ -36,7 +36,7 @@ from cqc_lem.utilities.curated_sources import (
     screen_candidate,
     split_post_urns,
 )
-from cqc_lem.utilities.db import insert_curated_source
+from cqc_lem.utilities.db import CreatedVia, insert_curated_source
 from cqc_lem.utilities.logger import log_debug, log_warning
 
 FETCH_TIMEOUT = (5, 20)
@@ -62,16 +62,27 @@ def curated_enabled(user_id: Optional[int]) -> bool:
         return False
 
 
-def record_candidate(user_id: int, item: dict) -> tuple[Optional[int], str]:
+def record_candidate(user_id: int, item: dict,
+                     created_via: Optional[str] = CreatedVia.PIPELINE) -> tuple[Optional[int], str]:
     """Screen ``item`` and store it. Returns ``(row_id, status)``; ``row_id`` is None for a dup.
 
     The block gate runs HERE, at collect time, so a blocked candidate never reaches the drafter's
     list — and the drafter runs it again, because the rules can change in between.
+
+    Args:
+        user_id: The owner of the source.
+        item: The candidate dict a collector built.
+        created_via: Who created the row (#2691). Every collector here is LEM itself, hence the
+            ``pipeline`` default; the API route passes the caller's own provenance.
+
+    Returns:
+        ``(row_id, status)``; ``row_id`` is None for a duplicate or a failed write.
     """
     verdict = screen_candidate(item)
     status = STATUS_NEW if verdict.ok else STATUS_BLOCKED
     row_id = insert_curated_source(user_id, item, status=status,
-                                   block_reason=None if verdict.ok else verdict.reason)
+                                   block_reason=None if verdict.ok else verdict.reason,
+                                   created_via=created_via)
     if not verdict.ok:
         log_debug("Curated candidate blocked at collect time", user_id=user_id,
                   reason=verdict.reason, action_type="curated_source")
