@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.230.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.3...v0.230.0) (2026-12-02)
+
+
+### Features
+
+* **mcp:** created_via on outreach targets and curated sources (P7, closes [#2691](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2691)) ([#2912](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2912)) ([fe5716a](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/fe5716ab519e2a74ee216bfb647858cd7bb40a59))
+* **mcp:** lem_get_review_queue on [#2653](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2653)'s route (closes [#2690](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2690)) ([#2911](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2911)) ([471831d](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/471831d79b5a9eff0c1a41cd6d64e2e8d80e1194))
+
+
+### Bug Fixes
+
+* **mcp:** smoke probes a cap raise, never a lowering ([#2845](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2845)) ([34e72a8](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/34e72a8e765cab1ee1f0f24fcde8ba74ceccf5bb))
+* **tests:** MCP write/read flake was a session-resolver mock leaked by the early-adopter test (closes [#2823](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2823)) ([#2913](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2913)) ([442bafc](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/442bafce058e5b879a13f47c711b395b7d9cb431))
+
+
+### Documentation
+
+* **mcp:** T3 Code install guide avoids the stale Claude config write-back ([#2910](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2910)) ([71f5658](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/71f56584d8b3fa9f052e4095f317e82ba0b3d3a6))
+
 ## [0.229.3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.2...v0.229.3) (2026-12-02)
 
 
