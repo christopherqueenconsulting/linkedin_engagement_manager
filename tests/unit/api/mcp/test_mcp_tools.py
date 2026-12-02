@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from cqc_lem.api.mcp import tools as registry
 from cqc_lem.api.mcp.redact import TEXT_CAP, THIRD_PARTY_NOTE
+from cqc_lem.utilities.review_queue import LANE_IDS
 
 from ._admitted import admitted, call, rpc, structured
 
@@ -397,7 +398,49 @@ class TestReviewQueue:
         text = got["result"]["messages"][0]["content"]["text"]
         named = set(re.findall(r"\blem_[a-z_]+\b", text))
         assert named == {"lem_get_review_queue"} and named <= set(registry.TOOLS_BY_NAME)
-        assert "never say you did" in text and "third_party" in text
+        assert "never say an item is approved" in text and "third_party" in text
+        # Edit tools exist on both MCP scopes, so the prompt must not deny them (it said it once).
+        assert "stays pending" in text and "cannot approve, edit" not in text
+
+    @pytest.mark.parametrize("lane", LANE_IDS)
+    @pytest.mark.parametrize("include_text", [False, True])
+    def test_only_the_users_own_lanes_pass_text_through(
+            self, api_client: Any, outreach: MagicMock, lane: str, include_text: bool) -> None:
+        """Own text exactly for posts and newsletters; every other lane is fenced or withheld."""
+        queue = [_review_item(lane, 9, "summary " + _CANARY, "draft " + _CANARY)]
+        with patch(f"{_R}.get_review_queue", return_value=queue):
+            body = structured(call(api_client, "lem_get_review_queue",
+                                   {"include_text": include_text}))
+        (item,) = body["items"]
+        if lane in {"posts", "newsletter_editions"}:
+            assert item["summary"] == "summary " + _CANARY
+            assert item["draft_text"] == "draft " + _CANARY
+            assert "third_party" not in item
+            return
+        assert "summary" not in item and "draft_text" not in item
+        if include_text:
+            assert item["third_party"]["note"] == THIRD_PARTY_NOTE
+            assert item["third_party"]["summary"] == "summary " + _CANARY
+            assert item["third_party"]["draft_text"] == "draft " + _CANARY
+        else:
+            assert "third_party" not in item and _CANARY not in json.dumps(body)
+
+    @pytest.mark.parametrize("lane", LANE_IDS)
+    def test_an_item_carries_only_the_allowlisted_keys(self, api_client: Any,
+                                                       outreach: MagicMock, lane: str) -> None:
+        """`/review/queue` is not field-cut by `_observer_rows`, so the tool pins the item keys."""
+        row = {**_review_item(lane, 9, "s", "d"),
+               "recipient_profile_url": "https://www.linkedin.com/in/" + _CANARY,
+               "post_snippet": "a stranger's post " + _CANARY}
+        with patch(f"{_R}.get_review_queue", return_value=[row]):
+            body = structured(call(api_client, "lem_get_review_queue", {"include_text": True}))
+        (item,) = body["items"]
+        text_keys = ({"summary", "draft_text"} if lane in {"posts", "newsletter_editions"}
+                     else {"third_party"})
+        assert set(item) == {"lane", "id", "age_hours", "hold_reason", "risk_flags", "confidence",
+                             "allowed_actions", "edit_href", "agent_created",
+                             "review_url"} | text_keys
+        assert _CANARY not in json.dumps({k: v for k, v in item.items() if k != "third_party"})
 
     def test_a_failed_summary_still_returns_the_items(self, api_client: Any,
                                                       outreach: MagicMock) -> None:

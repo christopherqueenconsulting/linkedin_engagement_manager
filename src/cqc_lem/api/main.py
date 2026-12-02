@@ -772,7 +772,8 @@ _MCP_READ_PATHS = frozenset({
 # `/user/engagement-targets` (named people to engage) and `/user/engagement-suggestions` (drafts
 # written from strangers' posts) are here too: both are other people's data, not the user's own.
 # `/review/queue` is the Daily review's items (#2690): recipients' names and drafts to them, so it is
-# here and not on `mcp`, and `lem_get_review_queue` fences each item's text.
+# here and not on `mcp`. Unlike the lists above, its rows are NOT cut by `_observer_rows`:
+# `lem_get_review_queue` keeps an allowlist of item keys and fences each third-party item's text.
 _MCP_OUTREACH_EXTRA_READ_PATHS = frozenset({
     "/dms", "/connection_requests", "/leads", "/lead_signals", "/catchup/touches",
     "/outreach/targets", "/user/engagement-targets", "/user/engagement-suggestions",

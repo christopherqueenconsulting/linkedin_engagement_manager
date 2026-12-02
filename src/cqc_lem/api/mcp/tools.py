@@ -655,16 +655,23 @@ _REVIEW_QUEUE_CALL = (GET, "/review/queue")
 # draft written to or from one, so both fields are fenced.
 _OWN_TEXT_REVIEW_LANES = frozenset({"posts", "newsletter_editions"})
 _REVIEW_TEXT_FIELDS = ("summary", "draft_text")
+# The item keys returned besides the text fields: an ALLOWLIST, because `/review/queue` rows are not
+# cut by `_observer_rows`. A key a lane adds later (a recipient URL, a stranger's post) is dropped
+# here until someone decides whether it is the user's own data or belongs behind the fence.
+_REVIEW_ITEM_KEYS = frozenset({"lane", "id", "age_hours", "hold_reason", "risk_flags", "confidence",
+                               "allowed_actions", "edit_href", "agent_created"})
 
 
 def _shape_review_item(item: Any, review_url: str, include_text: bool) -> Any:
-    """One review item with its `review_url`, and its third-party text fenced."""
+    """One review item cut to the known keys, with its `review_url` and third-party text fenced."""
     if not isinstance(item, dict):
         return item
-    item = {**item, "review_url": review_url}
-    if item.get("lane") in _OWN_TEXT_REVIEW_LANES:
-        return item
-    return fence_row(item, _REVIEW_TEXT_FIELDS, include_text)
+    shaped = {k: v for k, v in item.items()
+              if k in _REVIEW_ITEM_KEYS or k in _REVIEW_TEXT_FIELDS}
+    shaped["review_url"] = review_url
+    if shaped.get("lane") in _OWN_TEXT_REVIEW_LANES:
+        return shaped
+    return fence_row(shaped, _REVIEW_TEXT_FIELDS, include_text)
 
 
 async def _review_queue(lb: Loopback, args: ReviewQueueArgs) -> dict[str, Any]:

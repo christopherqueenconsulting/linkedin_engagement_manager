@@ -69,7 +69,7 @@ that needs a new path is therefore a reviewed edit to the scope table as well.
 | `lem_get_weekly_report` | yes | yes | `/user/weekly-report` | a 404 (flag off) is `{enabled: false}` |
 | `lem_get_activity` | yes | yes | `/activity` | open-world; `message` fenced; `feedpost://` keys never returned; for `mcp`, `post_url` is kept only on post actions (post, comment, reply, group comment): a DM, invite, follow-up or follow logs its recipient's profile there |
 | `lem_list_outreach` | no | yes | `/dms`, `/connection_requests`, `/leads`, `/lead_signals`, `/catchup/touches`, `/outreach/targets` | open-world; names and profile URLs (the opted-in PII), free text fenced |
-| `lem_get_review_queue` | counts | counts + items | `/review/summary`; `mcp_outreach` also `/review/queue` (#2653's routes, nothing else) | open-world; `counts` is the route's `{total, stale_48h, oldest_age_hours, by_lane}`; `lane` (one of the route's `LANE_IDS`) narrows the items and fills `lane_count`; items oldest first, at most `limit` (default 50, max 100), `total_items` the full count; each item has `review_url` (the SPA's Daily review, `/content?tab=daily`); `summary` and `draft_text` fenced on every lane but `posts` and `newsletter_editions` (the user's own text) |
+| `lem_get_review_queue` | counts | counts + items | `/review/summary`; `mcp_outreach` also `/review/queue` (#2653's routes, nothing else) | open-world; `counts` is the route's `{total, stale_48h, oldest_age_hours, by_lane}`; `lane` (one of the route's `LANE_IDS`) narrows the items and fills `lane_count`; items oldest first, at most `limit` (default 50, max 100), `total_items` the full count; each item has `review_url` (the SPA's Daily review, `/content?tab=daily`); `summary` and `draft_text` fenced on every lane but `posts` and `newsletter_editions` (the user's own text); every other item key is dropped (an allowlist, since `/review/queue` is not cut by `_observer_rows`) |
 | `lem_get_lead_funnel` | yes | yes | `/leads/funnel` | counts only |
 | `lem_get_engagement_settings` | yes | yes | `/user/engagement-preferences`, `/user/dm-templates` | the inbound-mail address and Gmail confirmation never returned |
 | `lem_list_engagement_targets` | no | yes | `/user/engagement-targets`, `/user/engagement-suggestions` | open-world; the roster is named people and the suggestions are AI drafts from strangers' posts, so both are outreach-only (P2 review); drafts fenced |
@@ -101,7 +101,8 @@ served to an `mcp` token). `align_my_account` (#2802, both scopes) runs the setu
 the diff shown first, and names `lem_request_settings_change` / `lem_add_story_draft` only as
 "if ... is available" until those tools exist (a test asserts every unconditionally named tool is in
 the registry). `triage_review_queue` (#2690, both scopes) calls `lem_get_review_queue`, orders the
-work oldest first with flagged items called out, and never claims it approved anything.
+work oldest first with flagged items called out, and never claims it approved anything. It does
+not deny the edit tools: a draft edited through one stays pending.
 
 ## The write tools (W2)
 
