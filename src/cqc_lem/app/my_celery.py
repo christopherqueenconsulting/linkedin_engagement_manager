@@ -492,6 +492,13 @@ app.conf.update(
             # is reported once, 14 days after publish, and the monthly baseline on the 1st.
             'schedule': crontab(hour='14', minute='30')
         },
+        'oauth-housekeeping': {
+            'task': 'cqc_lem.app.run_scheduler.auto_oauth_housekeeping',
+            # Daily 03:40 UTC (issue #2692): deletes spent OAuth requests, refresh rows, orphan
+            # access rows and long-idle clients. DB only and idempotent; runs whatever the
+            # `mcp-oauth` flag says, so a rollback still gets cleaned up.
+            'schedule': crontab(hour='3', minute='40')
+        },
         'poll-calendly-bookings': {
             'task': 'cqc_lem.app.run_scheduler.auto_poll_calendly_bookings',
             # Hourly (issue #2658): Calendly Free has no webhooks. Does nothing unless

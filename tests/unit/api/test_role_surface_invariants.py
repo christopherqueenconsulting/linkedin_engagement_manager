@@ -74,6 +74,9 @@ FORBIDDEN_ROLE_ROUTES: tuple[Forbidden, ...] = (
     Forbidden("/user/assist-token", _ANY, "mints an assist-scoped session"),
     Forbidden("/user/mcp-token", _ANY, "mints an mcp-scoped session"),
     Forbidden("/user/mcp-token/*", _ANY, "rotates an mcp token: revokes one and mints its successor"),
+    # -- the MCP OAuth authorization server (#2692): consent IS a mint ----------------------------
+    Forbidden("/oauth/consent", _ANY, "approves an OAuth grant: mints mcp access tokens for an app"),
+    Forbidden("/user/mcp-oauth/*", _ANY, "lists and disconnects the account's connected apps"),
     # -- the MCP server's own stop ----------------------------------------------------------------
     Forbidden("/admin/mcp-kill", _ANY, "the MCP kill switch: a seat must never be able to turn off "
                                        "the stop that contains it"),

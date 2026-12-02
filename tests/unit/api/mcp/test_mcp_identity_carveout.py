@@ -10,7 +10,8 @@ public paths and cannot `inspect.getsource` the gate's helpers, so this file pin
 2. The gate admits only the two MCP scopes (the parametrised 401s live in `test_mcp_gate_auth.py`;
    here the rule is read from the code).
 3. The gate imports its resolver through the `cqc_lem.utilities.db` facade.
-4. `/api/mcp` is the only exact public path, and no public prefix covers it.
+4. `/api/mcp` and the four OAuth protocol endpoints (#2692) are the only exact public paths, and no
+   public prefix covers them.
 """
 
 import ast
@@ -76,9 +77,41 @@ def test_the_gate_admits_only_the_mcp_scopes() -> None:
     assert "resolved.get('scope') not in MCP_SESSION_SCOPES" in source
 
 
-def test_mcp_is_the_one_exact_public_path() -> None:
+# The OAuth authorization server's four protocol endpoints (#2692): a NAMED carve-out from "every
+# /api route resolves the caller". Each authenticates its own caller (a public client id, a code, a
+# refresh token) and answers a JSON 404 with `mcp-oauth` off. Consent is a session route, not here.
+_OAUTH_PUBLIC = frozenset({"/api/oauth/authorize", "/api/oauth/token", "/api/oauth/register",
+                           "/api/oauth/revoke"})
+
+
+def test_the_exact_public_paths_are_mcp_and_the_four_oauth_endpoints() -> None:
     from cqc_lem.api import main
 
-    assert main._PUBLIC_API_EXACT == frozenset({"/api/mcp"})
-    assert not any(p.rstrip("/") in ("/api", "/api/mcp") or "/api/mcp".startswith(p)
+    assert main._PUBLIC_API_EXACT == frozenset({"/api/mcp"}) | _OAUTH_PUBLIC
+    assert not any(p.rstrip("/") in ("/api", "/api/mcp", "/api/oauth")
+                   or "/api/mcp".startswith(p) or "/api/oauth/".startswith(p)
                    for p in main._PUBLIC_API_PREFIXES if p.endswith("/"))
+
+
+def test_consent_and_connected_apps_are_not_public() -> None:
+    from cqc_lem.api import main
+
+    for path in ("/api/oauth/consent", "/api/user/mcp-oauth/grants",
+                 "/api/user/mcp-oauth/grants/revoke", "/api/oauth/anything-else"):
+        assert not main._is_public_api_path(path), path
+
+
+def test_the_oauth_package_never_resolves_a_session_or_imports_the_sdk_auth() -> None:
+    """No OAuth module resolves a session directly, nor imports `mcp.server.auth`.
+
+    Consent goes through `get_session_user_id`; the SDK's auth routes add CORS `*`, compare secrets
+    in plaintext and default PKCE looser than ours.
+    """
+    for path in sorted((_API / "oauth").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        imported = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        imported |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        assert not any(m.startswith("mcp.server.auth") for m in imported), path.name
+        names = {n.id if isinstance(n, ast.Name) else n.attr for n in ast.walk(tree)
+                 if isinstance(n, (ast.Name, ast.Attribute))}
+        assert not names & _RESOLVERS, (path.name, names & _RESOLVERS)
