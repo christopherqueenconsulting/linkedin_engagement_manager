@@ -30,6 +30,7 @@ why `track_task` names `state` — the Celery-failure alert's filter — as an a
 Two LEM events through `_emit`: `mcp_tool_call` (one per tool call, on `str(user_id)`; `tool`,
 `outcome`, `client_name` and `scope` are labels, `latency_ms`, `inner_status` and `inner_calls`
 numbers) and `mcp_auth_refused` (one per request the gate turns away, anonymous, `reason` a label).
+The OAuth authorization server (#2692) adds `mcp_oauth`: one per protocol step, `step` (register, authorize, consent, token_code, token_refresh, revoke), `outcome` and `client_kind` (chatgpt, claude, unknown, from the redirect host only) all labels, on the user when known. It never carries a token, code, state, handle or URI.
 Each tool's inner route calls still emit their own `api_call` under the REAL route, so a tool call
 is visible twice, at the MCP level and at the route level, by design.
 

@@ -175,7 +175,7 @@ Every blocking call runs through `run_in_threadpool`: resolve, Redis, flag and a
 7. **Pre-auth failure bucket.** It is keyed on `(client_ip, sha256(token)[:8])`, at 30 failures per minute, so a bad token on a shared egress IP cannot lock out other users.
 8. **Resolve.**
    - A DB fault returns 503 `mcp_unavailable`, never "create a new token". P2 reuses the fault signal behind `get_session_user_id`'s 503. If none can be reached, it adds `resolve_session_checked`, which raises on a DB error, and re-exports it.
-   - Not found, expired or revoked returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` and no `resource_metadata`. The body is "LEM MCP token invalid, expired or revoked. Create a new one in LEM → Agents." This logs at DEBUG.
+   - Not found, expired or revoked returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` and no `resource_metadata` (with the P7 `mcp-oauth` flag ON, #2692, every 401 also carries `resource_metadata="…/.well-known/oauth-protected-resource/api/mcp", scope="mcp"`; OFF it is unchanged). The body is "LEM MCP token invalid, expired or revoked. Create a new one in LEM → Agents." This logs at DEBUG.
    - A scope other than the two mcp scopes returns the same 401 and logs a WARNING.
 9. **Rollout flag.** `flag_enabled("mcp-server-enabled", user_id)` off returns 403 `mcp_disabled`, logged at DEBUG.
 10. **Concurrency.** At most 2 calls in flight per user (a Redis counter with a TTL) and 8 per worker (an in-process semaphore). Over the limit returns 429 with `Retry-After`.
@@ -818,7 +818,7 @@ The owner writes a go/no-go before W2 starts. D2 write dogfood runs for at least
 | O3 | Strong factor + step-up + email on mint/rotate | As planned |
 | O4 | Text drafts AND AI/media spend tools | W2b adds `lem_generate_post` (LLM text), `lem_generate_post_image`, `lem_generate_post_video`. Output always lands PENDING. Spend counts against the existing daily AI cap (`DailyAICapReached` maps to `isError` `daily_ai_cap`), plus an MCP sub-cap per user per day: 10 text, 3 image, 1 video (env `MCP_SPEND_*`, 0 = refuse). Media is generated only for posts this token created. |
 | O5 | Subscriber emails visible to `mcp_outreach` tokens only | `lem_get_newsletter` returns a count for `mcp`; `lem_list_newsletter_subscribers` (paged) for `mcp_outreach` |
-| O6 | OAuth 2.1 AS is a later epic | As planned (P7) |
+| O6 | OAuth 2.1 AS is a later epic | As planned (P7); in progress as #2692, behind `mcp-oauth` |
 | O7 | Hide claude.ai connector; Claude Desktop via mcp-remote | As planned |
 | O8 | Adopt `posthog.mcp`, with input AND output capture disabled, `distinct_id = String(user_id)` | Replaces "not adopted". It is a named, documented exception to the one-`_emit` rule in `utilities/observability.py`, `docs/observability-map.md` and CLAUDE.md Observability. A unit test asserts no arg or result content reaches the capture. The existing `mcp_tool_call` / `mcp_auth_refused` EventSpecs stay. |
 | O9 | Build proposals table + `created_via` columns as P7 follow-up | Committed follow-up after W2 (not in the 48h scope) |

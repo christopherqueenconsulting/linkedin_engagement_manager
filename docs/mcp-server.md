@@ -676,8 +676,81 @@ A local `uvicorn` writes its access log with query strings; production starts wi
 `--no-access-log` (`compose/local/fastapi/start-cloud`) and nginx keeps `/api/mcp?…` out of its log
 (O15), and a query-string token is revoked on the spot either way.
 
+## OAuth: connecting ChatGPT and claude.ai (#2692, epic #2682 P7)
+
+Behind `mcp-oauth` (`MCP_OAUTH_ENABLED`, default OFF). OFF, every path below is the JSON 404 the
+well-known paths always were, the gate's 401 headers are byte-identical, and an OAuth access token
+is refused at the gate like any invalid bearer. Owner ruling O6 was (a) "a later P7 epic"; this is
+that epic. Code: `api/oauth/`, storage `platform/db/repositories/oauth.py`, migration
+`V20261202185526__add_mcp_oauth_tables.sql`.
+
+**The flow.** A connector (ChatGPT, claude.ai) gets a 401 from `POST /api/mcp` naming
+`/.well-known/oauth-protected-resource/api/mcp`, reads the RFC 8414 document at
+`/.well-known/oauth-authorization-server`, registers itself (`POST /api/oauth/register`, public
+client, no secret: a requested `client_secret_*` method is replaced with `none`), and sends the
+user's browser to `GET /api/oauth/authorize` with PKCE S256. That stores a pending request, sets a
+`lem_oauth_txn` cookie in THIS browser, and redirects to the SPA consent page
+`/oauth/consent?request=<handle>`. The user approves there (a mint under O3: strong factor, step-up,
+the PAT mint bucket, an email), and the browser returns to the connector with a 60-second
+single-use code and `iss`. The connector exchanges it at `POST /api/oauth/token` for an hour-long
+access token (an ordinary `sessions` row, scope `mcp` or `mcp_outreach`, prefix `lem_mcp_at_`) and a
+refresh token (`lem_mcp_rt_`).
+
+| Item | Lifetime |
+|---|---|
+| Pending request + txn cookie | 10 minutes |
+| Authorization code | 60 seconds, single use, stored hashed |
+| Access token | `min(1h, grant remaining)`, never slides |
+| Refresh token | single use, rotated every refresh, dies with the grant |
+| Grant | 7, 30 or 90 days chosen at consent (default 30); renewal is a new consent |
+
+**Invariants.**
+- **Eager revocation.** Every path that revokes `sessions` rows revokes the affected grants in the
+  same transaction, grant rows locked FIRST: sign out everywhere and email change (all the user's
+  grants), `mcp_revoke_all.py` (every grant in the MCP scopes, idle ones included), a token exposed
+  in a URL, and a Security-card revoke. A grant is live iff unrevoked, unexpired and its client is
+  enabled; the current-session check at refresh is only a backstop.
+- **Any refresh reuse revokes the family.** Inside 30 seconds of the previous rotation it is INFO
+  with no email (a lost response); otherwise WARNING plus an owner email. Code reuse revokes too.
+- **A failed check never consumes a code**: the row is locked, validated, and only then consumed.
+- **`iss` on every authorization response**; one issuer, `PUBLIC_BASE_URL`, which must be an ORIGIN
+  (no path), else 503. No URL is ever built from the Host header.
+- **Public clients only.** A non-empty secret anywhere is `invalid_client`; HTTP Basic with an
+  EMPTY secret is accepted. Credentials in a query string are refused (and a refresh token there
+  revokes its grant). Revocation (`POST /api/oauth/revoke`) is never blocked by the kill switch or
+  Redis, and needs no `client_id` (revocation by possession).
+- **Advertised scopes are `["mcp"]`** in both documents; `mcp_outreach` is accepted when requested
+  but GRANTED only when the user ticks it at consent (O11).
+- **Consent needs a `full` human session** and the txn cookie from the browser that started the
+  flow. The destination shown comes from the redirect alone (`KNOWN_DESTINATIONS`), never the
+  client-chosen name, and never says "verified".
+- **One connection per destination by default**: approving supersedes a live grant for the same
+  `client_id` OR the same exact `redirect_uri`. At 10 live grants approval is 409 with the list.
+
+**Residual risk: forwarded-authorize phishing.** Anyone can start a connector flow in their OWN
+ChatGPT or Claude account and send the `/authorize` link to a victim; the victim's browser then holds
+the txn cookie, and approving connects the attacker's connector to the victim's LEM data. This cannot
+be fully closed. Mitigations: no "verified" claim, the destination host in punycode, the "only
+approve if you started this yourself" copy, outreach off by default, step-up, a per-grant email, one
+click revoke in the Agents tab, and a fixed grant expiry. Revisit with CIMD (owner decision D4).
+
+**Rollout.** Provision `mcp-oauth` at 0 %, then the owner adds overrides by hand for `system` (the
+anonymous paths read the flag for `system`) plus the internal and sandbox accounts. Never run
+`scripts/posthog_flags.py --apply` while overrides exist.
+
+**Kill and rollback.** The kill switch stops register, authorize, consent approval and token, never
+revoke. `scripts/mcp_revoke_all.py` now revokes every OAuth grant as well, so the existing rollback
+procedure below covers connectors. Turning the flag off refuses every OAuth access token at the
+gate while leaving grants listed and revocable. The daily `oauth-housekeeping` beat deletes spent
+requests, old refresh rows, orphaned access rows and clients idle 180 days.
+
+**Not in this release** (#2692 follow-ups): the SPA consent page itself, the Agents tab's connected
+apps card, the claude.ai/ChatGPT install steps, and `scripts/mcp_oauth_smoke.py`. Until the consent
+page ships, an authorize redirect lands on the SPA's generic not-found page, so keep the flag OFF.
+
 ## Flags
 
+`mcp-oauth` (`MCP_OAUTH_ENABLED`, #2692) gates the OAuth authorization server above.
 `mcp-server-enabled` (`MCP_SERVER_ENABLED`) gates the gate, the mint and the Agents tab;
 `mcp-server-writes` (W2) gates the write tools; `mcp-settings-writes` (`MCP_SETTINGS_WRITES_ENABLED`,
 #2800, #2803) gates the three settings tools (update, undo, request a change) on top of it, and
