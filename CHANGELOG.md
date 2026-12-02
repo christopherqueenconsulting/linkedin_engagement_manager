@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.229.3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.2...v0.229.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **errors:** newsletter edition login-form timeout is not an ERROR (closes [#2905](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2905)) ([#2908](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2908)) ([54c7302](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/54c730269a6882ff6d32feb1f5c7e863f1c4e7e0))
+* **errors:** profile viewer login-form timeout logs DEBUG, not ERROR (closes [#2906](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2906)) ([#2907](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2907)) ([5a68754](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/5a6875470018fa58e3d2d7881d4df4d3da7dfb57))
+
 ## [0.229.2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.1...v0.229.2) (2026-12-01)
 
 
