@@ -100,7 +100,8 @@ describe('ConnectedAppsCard', () => {
     expect(live.textContent).toContain('Content & analytics')
     expect(live.textContent).toContain('12 calls in 7 days')
     expect(live.textContent).toContain('Expires')
-    expect(live.className).not.toContain('opacity-60')
+    expect(live.getAttribute('data-state')).toBe('live')
+    expect(live.className).not.toContain('opacity')
     expect(within(live).getByText('ChatGPT').getAttribute('data-ph-mask')).toBe('true')
 
     const revoked = screen.getByTestId('oauth-grant-4')
@@ -108,7 +109,9 @@ describe('ConnectedAppsCard', () => {
     expect(revoked.textContent).toContain('Unnamed app')
     expect(revoked.textContent).toContain('Disconnected')
     expect(revoked.textContent).toContain('Calls this week unknown')
-    expect(revoked.className).toContain('opacity-60')
+    // Dead rows are marked by state and badge, never by opacity (WCAG 1.4.3 contrast).
+    expect(revoked.getAttribute('data-state')).toBe('revoked')
+    expect(revoked.className).not.toContain('opacity')
     expect(within(revoked).queryByRole('button')).toBeNull()
 
     const expired = screen.getByTestId('oauth-grant-5')

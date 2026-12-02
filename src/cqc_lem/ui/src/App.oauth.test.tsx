@@ -23,11 +23,14 @@ vi.mock('./contexts/AuthContext', () => ({
 }))
 vi.mock('./contexts/useAuth', () => ({ useAuth: () => auth }))
 
-const flags = vi.hoisted(() => ({ isLoading: false, on: false }))
+// `on` is the `system` evaluation, the one the authorization server reads; `userOn` is the
+// signed-in user's own value, which the OAuth routes must NOT follow.
+const flags = vi.hoisted(() => ({ isLoading: false, on: false, userOn: false }))
 vi.mock('./hooks/useFeatureFlags', () => ({
   FLAGS: { mcpOauth: 'mcp-oauth', tutorialVideos: 't', brandShowcase: 'b', mcpServer: 'm', weeklyReport: 'w' },
   useFeatureFlag: () => false,
-  useFeatureFlags: () => ({
+  useFeatureFlags: () => ({ isLoading: false, data: { flags: { 'mcp-oauth': flags.userOn } } }),
+  useSystemFeatureFlags: () => ({
     isLoading: flags.isLoading,
     data: flags.isLoading ? undefined : { flags: { 'mcp-oauth': flags.on } },
   }),
@@ -65,6 +68,7 @@ beforeEach(() => {
   auth.openLoginModal.mockReset()
   flags.isLoading = false
   flags.on = false
+  flags.userOn = false
   clearConsentRequest()
 })
 afterEach(() => {
@@ -131,6 +135,25 @@ describe('flag on', () => {
     render(<App />)
     await screen.findByText('Consent page')
     expect(screen.queryByTestId('app-layout')).toBeNull()
+  })
+
+  it('logged in with the flag off for this user only: still the consent page (Deny only there)', async () => {
+    // The authorization server sent this browser here on the `system` value; a blank page would
+    // leave the app waiting for an answer that never comes.
+    auth.user = { email: 'a@example.com' }
+    flags.userOn = false
+    window.history.replaceState({}, '', `/oauth/consent?request=${HANDLE}`)
+    render(<App />)
+    await screen.findByText('Consent page')
+  })
+
+  it('a user value of on does not route /oauth/* while system is off', async () => {
+    flags.on = false
+    flags.userOn = true
+    auth.user = { email: 'a@example.com' }
+    window.history.replaceState({}, '', '/oauth/error?reason=expired')
+    render(<App />)
+    await waitFor(() => expect(screen.queryByText('This request expired')).toBeNull())
   })
 
   it('the error page is reachable logged out', async () => {

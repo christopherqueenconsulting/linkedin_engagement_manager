@@ -761,14 +761,16 @@ gate while leaving grants listed and revocable. The daily `oauth-housekeeping` b
 requests, old refresh rows, orphaned access rows and clients idle 180 days.
 
 **The SPA side (OA3).** `/oauth/consent` (`pages/oauth/OAuthConsentPage.tsx`) and `/oauth/error`
-are routed only while `mcp-oauth` is on, outside the app and marketing layouts; off, they are
-unknown routes like any other. A logged-out visitor gets `OAuthConsentSignIn`, which opens the login
+are routed only while `mcp-oauth` is on for `system` (the identity authorize reads it for when it
+sends a browser there, so a signed-in user whose own value is off still gets the page, with Deny
+only), outside the app and marketing layouts; off, they are unknown routes like any other. A logged-out visitor gets `OAuthConsentSignIn`, which opens the login
 modal in place, so the request survives sign-in. The page reads the handle, strips it from the
 address bar, and shows the redirect host large (punycode) with the full URI, a destination chip from
 the redirect alone (never "verified"), the forwarded-link warning, a name-mismatch warning, the
 supersede warning (D6), outreach unticked by default, and 7/30/90 days (default 30). Approve runs
 through `guard()`, so the server's step-up refusal opens the step-up modal and re-sends; the browser
-follows `redirect_to` only when it starts with the registered redirect plus `?` or `&`. Replay,
+follows `redirect_to` only when it is the registered redirect, byte for byte, continued by a query
+(`append_query` never re-encodes a registered query, RFC 6749 §3.1.2). Replay,
 autocapture and URL queries are suppressed on `/oauth/*` (`docs/session-replay.md`). The Agents
 tab's **Connected apps** card (`useMcpOAuthGrants`) lists grants and disconnects one under step-up;
 it shows while the flag is on or any grant exists. With the flag on, the ChatGPT and claude.ai tabs

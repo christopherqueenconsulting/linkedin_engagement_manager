@@ -30,7 +30,9 @@ const BADGE = 'text-xs font-semibold px-2 py-0.5 rounded-control'
  * Shown while `mcp-oauth` is on, OR whenever a grant exists: a grant made before a rollback must
  * stay visible and revocable with the flag off. With the flag off and nothing connected it renders
  * nothing at all. Revoking is step-up gated server-side, so it runs through the page's `guard()`.
- * A revoked or expired row is greyed and kept, without actions; reconnecting is done from the app.
+ * A revoked or expired row is kept, without actions, and marked by its "Disconnected" or "Expired"
+ * badge and muted text tokens; never by opacity, which would take every piece of text in the row
+ * below WCAG AA contrast. Reconnecting is done from the app.
  */
 export default function ConnectedAppsCard({
   oauthOn,
@@ -93,11 +95,13 @@ export default function ConnectedAppsCard({
               <li
                 key={g.grant_id}
                 data-testid={`oauth-grant-${g.grant_id}`}
+                data-state={live ? 'live' : g.revoked ? 'revoked' : 'expired'}
                 className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 ${
-                  live ? '' : 'opacity-60'}`}
+                  live ? '' : 'bg-page'}`}
               >
                 <div className="min-w-0">
-                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-fg">
+                  <p className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium ${
+                    live ? 'text-fg' : 'text-fg-muted'}`}>
                     <span {...maskProps('min-w-0 break-words')}>{g.client_name?.trim() || 'Unnamed app'}</span>
                     <span className={`${BADGE} ${g.destination_brand
                       ? 'text-accent bg-accent/5' : 'text-warning bg-warning/10'}`}>
@@ -105,12 +109,14 @@ export default function ConnectedAppsCard({
                     </span>
                     <span className={`${BADGE} text-accent bg-accent/5`}>{scopeLabel(g.scope)}</span>
                     {g.revoked ? (
-                      <span className={`${BADGE} text-fg-muted bg-page`}>Disconnected</span>
+                      <span className={`${BADGE} text-fg bg-raised border border-hairline`}>Disconnected</span>
                     ) : !live ? (
-                      <span className={`${BADGE} text-fg-muted bg-page`}>Expired</span>
+                      <span className={`${BADGE} text-fg bg-raised border border-hairline`}>Expired</span>
                     ) : null}
                   </p>
-                  <p {...maskProps('font-mono text-xs text-fg break-all')}>{g.redirect_host}</p>
+                  <p {...maskProps(`font-mono text-xs break-all ${live ? 'text-fg' : 'text-fg-muted'}`)}>
+                    {g.redirect_host}
+                  </p>
                   <p className="text-xs text-fg-muted">
                     {[
                       `Connected ${when(g.created_at)}`,

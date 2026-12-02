@@ -160,6 +160,22 @@ describe('reading the request', () => {
     expect(warning?.textContent).toContain('evil.example')
   })
 
+  it('a claude.com callback still reads "Returns to Claude (claude.ai)", with the real host large', async () => {
+    info = consentInfo({ client_name: 'Claude', destination_brand: 'Claude', redirect_host: 'claude.com',
+      redirect_uri: 'https://claude.com/api/mcp/auth_callback' })
+    harness()
+    await ready()
+    expect(screen.getByTestId('destination-chip').textContent).toBe('Returns to Claude (claude.ai)')
+    expect(screen.getByTestId('redirect-host').textContent).toBe('claude.com')
+  })
+
+  it('says it is loading while the request is in flight', async () => {
+    get.mockImplementation(() => new Promise(() => {}))
+    harness()
+    const status = await screen.findByRole('status')
+    expect(status.textContent).toContain('Loading the connection request')
+  })
+
   it('no handle in the URL goes to the error page without asking the server', async () => {
     harness('/oauth/consent')
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/oauth/error?reason=not_found'))
@@ -331,6 +347,46 @@ describe('approving', () => {
     await screen.findByRole('button', { name: 'Approve and connect chatgpt.com' })
     expect(post).toHaveBeenCalledWith('/user/mcp-oauth/grants/revoke', { session_token: 'cookie', grant_id: 11 })
   })
+
+  it('a disconnect at the limit names the app being disconnected in the step-up', async () => {
+    info = consentInfo({ at_grant_cap: true, live_grants: [
+      { grant_id: 11, client_name: 'Old app', redirect_host: 'old.example', destination_brand: null,
+        created_at: '2026-10-01T00:00:00Z', last_used_at: null },
+    ] })
+    post.mockRejectedValue(stepUpRefusal())
+    harness()
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect old.example' }))
+    const dialog = await screen.findByRole('dialog', { name: "Confirm it's you" })
+    expect(dialog.textContent).toContain('Disconnect old.example')
+    expect(dialog.textContent).not.toContain('Connect chatgpt.com')
+  })
+
+  it('grant limit, then a disconnect: the stale banner goes, the confirmation stays, focus lands on Approve',
+    async () => {
+      post.mockImplementation((path: string) => {
+        if (path === '/oauth/consent') {
+          info = consentInfo({ at_grant_cap: true, live_grants: [
+            { grant_id: 11, client_name: null, redirect_host: 'old.example', destination_brand: null,
+              created_at: null, last_used_at: null },
+          ] })
+          return Promise.reject(refusal(409, 'mcp_oauth_grant_limit'))
+        }
+        if (path === '/user/mcp-oauth/grants/revoke') {
+          info = consentInfo()
+          return Promise.resolve({ data: { detail: { grant_id: 11, revoked: true } } })
+        }
+        return Promise.reject(new Error(`unexpected POST ${path}`))
+      })
+      harness()
+      await ready()
+      fireEvent.click(screen.getByRole('button', { name: 'Approve and connect chatgpt.com' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Disconnect old.example' }))
+      const approve = await screen.findByRole('button', { name: 'Approve and connect chatgpt.com' })
+      await waitFor(() => expect(document.activeElement).toBe(approve))
+      expect(screen.queryByText(/Disconnect one below/)).toBeNull()
+      expect(screen.getByRole('status').textContent).toBe('Disconnected old.example.')
+    })
 
   it('a 409 grant limit on approve re-reads the request to show the list', async () => {
     post.mockImplementation(() => {

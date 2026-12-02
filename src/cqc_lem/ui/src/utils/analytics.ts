@@ -80,8 +80,9 @@ const OAUTH_DROPPED_EVENTS = new Set([
   '$copy_autocapture',
 ])
 
-// The URL-valued properties posthog-js sets itself, on the event or on the person.
-const URL_PROPERTIES = ['$current_url', '$initial_current_url', '$referrer', '$initial_referrer']
+// How deep `before_send` looks into nested property objects. posthog-js nests URLs one or two levels
+// down (`$web_vitals_LCP_event.$current_url`); the bound only stops a pathological payload.
+const MAX_SANITISE_DEPTH = 4
 
 function currentPath(): string {
   try {
@@ -114,21 +115,44 @@ export function stripOAuthQuery(url: unknown): unknown {
   }
 }
 
-function stripUrlProperties(props: Record<string, unknown> | undefined): void {
-  if (!props) return
-  for (const key of URL_PROPERTIES) {
-    if (key in props) props[key] = stripOAuthQuery(props[key])
+/**
+ * Every string in `props`, at any depth up to the bound, through `stripOAuthQuery`. Deliberately
+ * not a list of property names: posthog-js copies the URL a session STARTED on into
+ * `$session_entry_url` on every later event, nests it in web-vitals payloads (`navigationURL`,
+ * `$web_vitals_*_event.$current_url`), and a list would miss the next one it adds.
+ * `stripOAuthQuery` leaves anything that is not an `/oauth/*` or `/api/oauth/*` URL unchanged.
+ */
+function stripUrlProperties(props: Record<string, unknown> | unknown[] | undefined, depth = 0): void {
+  if (!props || typeof props !== 'object' || depth > MAX_SANITISE_DEPTH) return
+  const entries: [string | number, unknown][] = Array.isArray(props)
+    ? props.map((value, index) => [index, value])
+    : Object.entries(props)
+  for (const [key, value] of entries) {
+    // The substring test keeps a large payload cheap: only a string that could be an OAuth URL is parsed.
+    if (typeof value === 'string') {
+      if (!value.includes('oauth/')) continue
+      const clean = stripOAuthQuery(value)
+      if (clean !== value) (props as Record<string | number, unknown>)[key] = clean
+    } else if (value && typeof value === 'object') {
+      stripUrlProperties(value as Record<string, unknown>, depth + 1)
+    }
   }
 }
 
 /**
  * posthog-js `before_send`: on an OAuth page the page-describing events are dropped, and on every
- * event the URL properties lose an OAuth query. Exported for its test.
+ * event every URL-valued property, nested or not, loses an OAuth query. Exported for its test.
  */
 export function oauthPrivacyBeforeSend(event: CaptureResult | null): CaptureResult | null {
   if (!event) return event
   if (onOAuthPage() && OAUTH_DROPPED_EVENTS.has(event.event)) return null
-  stripUrlProperties(event.properties)
+  // A replay batch is the rrweb DOM itself (and never recorded on an OAuth page): only its own
+  // top-level properties are URLs, so the nested walk is skipped there.
+  if (event.event === '$snapshot') {
+    stripUrlProperties(event.properties, MAX_SANITISE_DEPTH)
+  } else {
+    stripUrlProperties(event.properties)
+  }
   stripUrlProperties(event.$set)
   stripUrlProperties(event.$set_once)
   return event

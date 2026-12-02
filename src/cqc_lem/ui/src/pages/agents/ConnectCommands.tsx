@@ -49,7 +49,9 @@ export default function ConnectCommands({
   return (
     <SettingsCard
       title="Connect your agent"
-      subtitle="Pick your client, then run its command in a terminal on the machine the agent runs on."
+      subtitle={viaOAuth
+        ? 'Pick your app, then follow its steps. Nothing to run in a terminal for this one.'
+        : 'Pick your client, then run its command in a terminal on the machine the agent runs on.'}
     >
       <div role="tablist" aria-label="Agent client" className="flex gap-2 overflow-x-auto pb-1">
         {clientsFor(oauth).map((c) => {

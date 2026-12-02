@@ -90,8 +90,15 @@ export function clearConsentRequest(): void {
  * server bug or a tampered response can never turn the page into an open redirect.
  */
 export function isSafeRedirect(target: unknown, redirectUri: string): target is string {
-  if (typeof target !== 'string' || !redirectUri) return false
-  return target.startsWith(`${redirectUri}?`) || target.startsWith(`${redirectUri}&`)
+  if (typeof target !== 'string' || !redirectUri || !target.startsWith(redirectUri)) return false
+  // The server appends to the registered URI byte for byte (`append_query`), so what follows it
+  // must continue ITS query: a `?` when it has none, an `&` after a query, and nothing more when
+  // it already ends in `?` or `&`. Anything else could change the path or the host.
+  const rest = target.slice(redirectUri.length)
+  if (!rest || rest.startsWith('#')) return false
+  if (!redirectUri.includes('?')) return rest.startsWith('?')
+  if (redirectUri.endsWith('?') || redirectUri.endsWith('&')) return !/^[?&]/.test(rest)
+  return rest.startsWith('&')
 }
 
 /** Leaving LEM for the app. An object so a test can replace `assign` without touching jsdom. */

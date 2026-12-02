@@ -91,6 +91,26 @@ describe('isSafeRedirect', () => {
     expect(isSafeRedirect(target, uri)).toBe(false)
   })
 
+  it.each([
+    ['https://x.example/cb?flag', 'https://x.example/cb?flag&code=c1'],
+    ['https://x.example/cb?a=b%20c', 'https://x.example/cb?a=b%20c&code=c1'],
+    ['https://x.example/cb?a=%7E', 'https://x.example/cb?a=%7E&code=c1'],
+    ['https://x.example/cb?', 'https://x.example/cb?code=c1'],
+    ['https://x.example/cb?a=1&', 'https://x.example/cb?a=1&code=c1'],
+  ])('accepts a registered redirect that already has a query: %s', (registered, target) => {
+    expect(isSafeRedirect(target, registered)).toBe(true)
+  })
+
+  it.each([
+    ['https://x.example/cb?flag', 'https://x.example/cb?flag?code=c1'],
+    ['https://x.example/cb?flag', 'https://x.example/cb?flagX=1'],
+    ['https://x.example/cb?', 'https://x.example/cb?'],
+    ['https://x.example/cb?', 'https://x.example/cb?&code=1'],
+    ['https://x.example/cb', 'https://x.example/cb#?code=1'],
+  ])('refuses %s followed by anything but a query continuation (%s)', (registered, target) => {
+    expect(isSafeRedirect(target, registered)).toBe(false)
+  })
+
   it('refuses a non-string or an empty redirect', () => {
     expect(isSafeRedirect(undefined, uri)).toBe(false)
     expect(isSafeRedirect(`${uri}?code=x`, '')).toBe(false)

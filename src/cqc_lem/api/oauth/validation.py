@@ -9,7 +9,7 @@ import hashlib
 import re
 import unicodedata
 from typing import Optional
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from cqc_lem.api.spa_assets import public_base_url
 from cqc_lem.utilities.logger import log_error
@@ -220,9 +220,21 @@ def requested_scopes(raw: Optional[str]) -> tuple[list[str], bool]:
 
 
 def append_query(uri: str, params: dict[str, Optional[str]]) -> str:
-    """`uri` with `params` added to its query, keeping any existing query and URL-encoding all."""
-    parts = urlsplit(uri)
-    existing = parse_qsl(parts.query, keep_blank_values=True)
-    added = [(k, v) for k, v in params.items() if v is not None]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(existing + added),
-                       parts.fragment))
+    """`uri` with `params` URL-encoded onto its query, the registered part kept byte for byte.
+
+    RFC 6749 §3.1.2 says to retain the redirect's own query. Re-encoding it (`?flag` into
+    `?flag=`, `%7E` into `~`) would also break the consent page, which follows `redirect_to` only
+    when it starts with the registered URI exactly. A fragment, which registration refuses, would
+    stay last.
+    """
+    added = urlencode([(k, v) for k, v in params.items() if v is not None])
+    if not added:
+        return uri
+    base, hash_mark, fragment = uri.partition("#")
+    if "?" not in base:
+        separator = "?"
+    elif base.endswith(("?", "&")):
+        separator = ""
+    else:
+        separator = "&"
+    return f"{base}{separator}{added}{hash_mark}{fragment}"

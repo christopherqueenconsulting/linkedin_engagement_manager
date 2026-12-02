@@ -499,6 +499,29 @@ describe('OAuth page privacy', () => {
     expect(a.oauthPrivacyBeforeSend(null)).toBeNull()
   })
 
+  it('before_send strips the session-entry URL and nested web-vitals URLs on every event', async () => {
+    // posthog-js copies the URL the session STARTED on into `$session_entry_url` on every later
+    // event, and nests the page URL inside web-vitals payloads.
+    const a = await loadAnalytics('phc_test')
+    window.history.replaceState({}, '', '/agents')
+    const consentUrl = `https://lem.example/oauth/consent?request=${HANDLE}`
+    const event = a.oauthPrivacyBeforeSend({ uuid: 'u', event: 'mcp_oauth_approved', properties: {
+      $session_entry_url: consentUrl,
+      $session_entry_referrer: `https://chatgpt.com/x?y=1`,
+      $web_vitals_LCP_event: { $current_url: consentUrl, navigationURL: consentUrl },
+      list: [consentUrl, 'plain text'],
+      scope: 'mcp',
+    } })
+    expect(JSON.stringify(event)).not.toContain(HANDLE)
+    expect(event?.properties.$session_entry_url).toBe('https://lem.example/oauth/consent')
+    expect(event?.properties.$session_entry_referrer).toBe('https://chatgpt.com/x?y=1')
+    expect(event?.properties.scope).toBe('mcp')
+    const vitals = a.oauthPrivacyBeforeSend({ uuid: 'u', event: '$web_vitals', properties: {
+      $web_vitals_LCP_event: { $current_url: consentUrl, attribution: { navigationURL: consentUrl } },
+    } })
+    expect(JSON.stringify(vitals)).not.toContain(HANDLE)
+  })
+
   it('the router pageview never carries the handle', async () => {
     window.history.replaceState({}, '', `/oauth/consent?request=${HANDLE}`)
     const a = await loadAnalytics('phc_test')

@@ -56,9 +56,12 @@ request handle and shows which app is being given access. A page load that start
 inits with recording disabled; arriving in-app stops it (`OAuthShell`); an exception there does not
 force one. `before_send` (`oauthPrivacyBeforeSend`) also drops `$autocapture`, `$snapshot`,
 `$rageclick`, `$dead_click` and `$copy_autocapture` on those pages, and strips the query from every
-URL property (`$current_url`, `$referrer`, and their `$initial_*` person copies) that points at
-`/oauth/*` or `/api/oauth/*`, on any page. The consent page also removes the handle from the address
-bar as soon as it has read it.
+string property that is a URL pointing at `/oauth/*` or `/api/oauth/*`, on any page and at any
+nesting depth. That is a walk, not a list of names, because posthog-js puts the URL in more places
+than `$current_url`, `$referrer` and their `$initial_*` person copies: `$session_entry_url` (the URL
+the session STARTED on, copied onto every later event in that session) and the web-vitals payloads
+(`$web_vitals_*_event.$current_url`, `navigationURL`). The consent page also removes the handle from
+the address bar as soon as it has read it.
 
 The error trigger fires on the `$exception` event itself, so it covers BOTH posthog's own unhandled
 error/rejection autocapture and anything the app catches and reports through `captureException()`.

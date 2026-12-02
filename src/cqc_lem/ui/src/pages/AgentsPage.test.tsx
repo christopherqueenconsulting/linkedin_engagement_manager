@@ -757,10 +757,14 @@ describe('AgentsPage with MCP OAuth', () => {
       expect(panel.textContent).not.toContain('<YOUR_TOKEN>')
       expect(within(panel).queryByRole('checkbox', { name: /Show inline token/ })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Create connection' })).toBeNull()
+      // No terminal for an OAuth app, so the card's subtitle must not send the user to one.
+      expect(screen.getByText(/Pick your app, then follow its steps/)).toBeTruthy()
+      expect(screen.queryByText(/run its command in a terminal/)).toBeNull()
     }
     // Back to a token client: the token card returns.
     fireEvent.click(screen.getByRole('tab', { name: 'Claude Code' }))
     expect(screen.getByRole('button', { name: 'Create connection' })).toBeTruthy()
+    expect(screen.getByText(/run its command in a terminal/)).toBeTruthy()
   })
 
   it('flag on: revoking a connected app runs step-up first', async () => {

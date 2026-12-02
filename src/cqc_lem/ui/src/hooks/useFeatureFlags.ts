@@ -66,6 +66,25 @@ export function useFeatureFlags() {
 }
 
 /**
+ * The flags as the server evaluates them for `system`, whoever is signed in: `/flags` with no
+ * session token. For a route whose server side reads a flag for `system` rather than per user, so
+ * the two cannot disagree. The MCP OAuth authorization server is one (issue #2692): it sends EVERY
+ * browser to `/oauth/consent` when `mcp-oauth` is on for `system`, so a signed-in user whose own
+ * value is off must still get the page (which then offers Deny only), and signing in mid-flow must
+ * not re-evaluate the route away. `enabled` false never fetches.
+ */
+export function useSystemFeatureFlags(enabled = true) {
+  return useQuery({
+    queryKey: ['feature-flags', 'system'],
+    queryFn: () => api.get('/flags').then((r) => r.data.detail as FlagBootstrap),
+    enabled,
+    staleTime: 30 * 1000,
+    refetchOnWindowFocus: true,
+    retry: 1,
+  })
+}
+
+/**
  * One flag's value. `fallback` is what to render while the payload is in flight OR when the API is
  * unreachable — so pass the SAFE value (usually the off/hidden one), exactly like the server falls
  * back to its env var.

@@ -14,7 +14,7 @@ import DailyAiLimitNotice from './components/DailyAiLimitNotice'
 import Landing from './pages/Landing'
 import PrivacyPolicy from './pages/PrivacyPolicy'
 import TermsAndConditions from './pages/TermsAndConditions'
-import { FLAGS, useFeatureFlags } from './hooks/useFeatureFlags'
+import { FLAGS, useSystemFeatureFlags } from './hooks/useFeatureFlags'
 import { capturePageview, onOAuthPage } from './utils/analytics'
 import { lazyWithChunkRecovery } from './utils/chunkReload'
 
@@ -83,14 +83,19 @@ function SessionBoot() {
 function AppRoutes() {
   const { user, isLoading, isLoginModalOpen } = useAuth()
   const { pathname } = useLocation()
-  const flags = useFeatureFlags()
+  const onOAuth = onOAuthPage(pathname)
   usePageviews()
   // The OAuth pages exist only while `mcp-oauth` is on; off, `/oauth/*` is an unknown route like any
   // other. They sit OUTSIDE Layout and MarketingLayout: no app or marketing navigation mid-consent.
-  const oauthOn = !!flags.data?.flags[FLAGS.mcpOauth]
+  // Read for `system`, the identity the authorization server reads it for when it sends a browser
+  // here, never per user: a signed-in user whose own value is off still gets the page (the server's
+  // `enabled` then offers Deny only), and signing in mid-flow cannot re-evaluate the route away.
+  // Fetched only on `/oauth/*`, the one place these routes can match.
+  const systemFlags = useSystemFeatureFlags(onOAuth)
+  const oauthOn = !!systemFlags.data?.flags[FLAGS.mcpOauth]
   // A visitor arriving on `/oauth/*` waits for the flags: the logged-out catch-all would otherwise
   // send them home and the request would be lost before the flag could say otherwise.
-  const oauthPending = onOAuthPage(pathname) && flags.isLoading
+  const oauthPending = onOAuth && systemFlags.isLoading
 
   return (
     <>

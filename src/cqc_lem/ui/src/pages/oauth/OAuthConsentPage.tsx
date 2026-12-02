@@ -84,10 +84,31 @@ function shortDate(value: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? 'an earlier date' : d.toLocaleDateString()
 }
 
+// The chip names each known app by ONE host (design §4.2), whichever of its accepted callback hosts
+// the redirect uses: a claude.com callback still reads "Returns to Claude (claude.ai)", which is the
+// exact text the Agents tab and the install guide tell the user to check for. The real host is the
+// large line below the chip, so nothing about where the code goes is hidden.
+const BRAND_HOSTS: Record<string, string> = { ChatGPT: 'chatgpt.com', Claude: 'claude.ai' }
+
 /** "Returns to ChatGPT (chatgpt.com)": from the redirect alone (server-side KNOWN_DESTINATIONS). */
 function destinationLabel(info: Pick<ConsentInfo, 'destination_brand' | 'redirect_host'>): string {
-  if (info.destination_brand) return `Returns to ${info.destination_brand} (${info.redirect_host})`
-  return 'Unknown app'
+  if (!info.destination_brand) return 'Unknown app'
+  return `Returns to ${info.destination_brand} (${BRAND_HOSTS[info.destination_brand] ?? info.redirect_host})`
+}
+
+const GRANT_LIMIT_MESSAGE = 'You are at the limit of connected apps. Disconnect one below, then approve.'
+
+/** The placeholder while the request loads or the page is on its way to the error page. */
+function Loading({ text }: { text: string }) {
+  return (
+    <section className={CARD}>
+      <p role="status" className="flex items-center gap-3 text-base text-fg">
+        <span aria-hidden="true"
+              className="h-4 w-4 rounded-full border-2 border-hairline border-t-accent motion-safe:animate-spin" />
+        {text}
+      </p>
+    </section>
+  )
 }
 
 export default function OAuthConsentPage() {
@@ -117,7 +138,7 @@ export default function OAuthConsentPage() {
     }
   }, [terminal, navigate])
 
-  if (!handle || terminal) return <OAuthShell><div className="h-40" aria-busy="true" /></OAuthShell>
+  if (!handle || terminal) return <OAuthShell><Loading text="Opening the request…" /></OAuthShell>
 
   if (consent.isError) {
     return (
@@ -134,7 +155,7 @@ export default function OAuthConsentPage() {
   }
 
   if (!consent.data) {
-    return <OAuthShell><div className="h-40" aria-busy="true" aria-label="Loading the request" /></OAuthShell>
+    return <OAuthShell><Loading text="Loading the connection request…" /></OAuthShell>
   }
 
   return (
@@ -179,6 +200,12 @@ function ConsentForm({
   const destination = destinationKind(info.destination_brand)
   const shownRecorded = useRef(false)
   const statusRef = useRef<HTMLParagraphElement>(null)
+  const approveRef = useRef<HTMLButtonElement>(null)
+  const revokedRef = useRef<HTMLParagraphElement>(null)
+  // Lives here, not in AtCapList: the list unmounts on the reload that a disconnect triggers, and
+  // the confirmation must outlive it to be announced.
+  const [revokedMsg, setRevokedMsg] = useState<string | null>(null)
+  const focusApprove = useRef(false)
 
   useEffect(() => {
     if (shownRecorded.current) return
@@ -189,6 +216,24 @@ function ConsentForm({
   useEffect(() => {
     if (leaving) statusRef.current?.focus()
   }, [leaving])
+
+  // Out from under the cap after a disconnect: focus goes to the Approve button that just appeared
+  // rather than dropping to the top of the page.
+  useEffect(() => {
+    if (info.at_grant_cap || !focusApprove.current) return
+    focusApprove.current = false
+    approveRef.current?.focus()
+  }, [info.at_grant_cap])
+
+  function onCapRevoked(host: string) {
+    setError((current) => (current === GRANT_LIMIT_MESSAGE ? null : current))
+    setRevokedMsg(`Disconnected ${host}.`)
+    focusApprove.current = true
+    // The Disconnect button that had focus is about to go; hold focus on the confirmation until
+    // the reload decides whether Approve comes back.
+    window.setTimeout(() => revokedRef.current?.focus(), 0)
+    reload()
+  }
 
   function leave(target: string) {
     if (!isSafeRedirect(target, info.redirect_uri)) {
@@ -215,7 +260,7 @@ function ConsentForm({
         return
       }
       if (errorCode(e) === 'mcp_oauth_grant_limit') {
-        setError('You are at the limit of connected apps. Disconnect one below, then approve.')
+        setError(GRANT_LIMIT_MESSAGE)
         reload()
         return
       }
@@ -256,6 +301,8 @@ function ConsentForm({
   }
 
   const canApprove = info.enabled && info.has_strong_factor && !info.at_grant_cap
+  // The limit banner says "disconnect one below"; once the server says there is room, it is stale.
+  const shownError = error === GRANT_LIMIT_MESSAGE && !info.at_grant_cap ? null : error
 
   return (
     <>
@@ -385,7 +432,7 @@ function ConsentForm({
       </section>
 
       {info.at_grant_cap && (
-        <AtCapList grants={info.live_grants ?? []} guard={guard} onRevoked={reload} />
+        <AtCapList grants={info.live_grants ?? []} onRevoked={onCapRevoked} />
       )}
 
       <section className={CARD} aria-label="Your answer">
@@ -408,11 +455,18 @@ function ConsentForm({
           </div>
         ) : null}
 
-        {error && <p className="text-sm text-danger" role="alert">{error}</p>}
+        {revokedMsg && (
+          <p ref={revokedRef} tabIndex={-1} role="status"
+             className="text-sm font-medium text-success focus:outline-none">
+            {revokedMsg}
+          </p>
+        )}
+        {shownError && <p className="text-sm text-danger" role="alert">{shownError}</p>}
 
         <div className="flex flex-col-reverse sm:flex-row gap-3">
           {canApprove && (
-            <button type="button" className={PRIMARY} onClick={onApprove} disabled={busy !== null}>
+            <button ref={approveRef} type="button" className={PRIMARY} onClick={onApprove}
+                    disabled={busy !== null}>
               {busy === 'approve' ? 'Approving…' : `Approve and connect ${host}`}
             </button>
           )}
@@ -428,23 +482,30 @@ function ConsentForm({
   )
 }
 
-/** At the connected-app limit: the live apps, each disconnectable under step-up (design §4.2). */
+/**
+ * At the connected-app limit: the live apps, each disconnectable under step-up (design §4.2).
+ * Its own step-up, so the "Confirm it's you" line names the app being DISCONNECTED, not the one the
+ * page is connecting.
+ */
 function AtCapList({
   grants,
-  guard,
   onRevoked,
 }: {
   grants: ConsentLiveGrant[]
-  guard: ReturnType<typeof useStepUp>['guard']
-  onRevoked: () => void
+  onRevoked: (host: string) => void
 }) {
   const { revoke } = useMcpOAuthGrants({ enabled: false })
   const [busyId, setBusyId] = useState<number | null>(null)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [target, setTarget] = useState<string>('')
+  const { guard, stepUpModal } = useStepUp({
+    reason: `Disconnect ${target || 'this app'}: it will no longer reach your LEM account, so this needs one more check.`,
+  })
 
   async function onRevoke(grant: ConsentLiveGrant) {
     setBusyId(grant.grant_id)
-    setMsg(null)
+    setTarget(grant.redirect_host)
+    setError(null)
     try {
       const done = await guard(async () => {
         await revoke(grant.grant_id)
@@ -452,10 +513,9 @@ function AtCapList({
       })
       if (done === null) return
       recordMcpOauthGrantRevoked('unknown', destinationKind(grant.destination_brand))
-      setMsg({ ok: true, text: `Disconnected ${grant.redirect_host}.` })
-      onRevoked()
+      onRevoked(grant.redirect_host)
     } catch {
-      setMsg({ ok: false, text: 'Could not disconnect that app. Try again.' })
+      setError('Could not disconnect that app. Try again.')
     } finally {
       setBusyId(null)
     }
@@ -463,6 +523,7 @@ function AtCapList({
 
   return (
     <section className={CARD} aria-labelledby="consent-cap-title">
+      {stepUpModal}
       <h2 id="consent-cap-title" className="text-base font-semibold text-fg">You are at the limit of connected apps</h2>
       <p className="text-sm text-fg">Disconnect one to make room for this app.</p>
       <ul className="divide-y divide-hairline border border-hairline rounded-panel">
@@ -488,9 +549,7 @@ function AtCapList({
           </li>
         ))}
       </ul>
-      {msg && (
-        <p role="status" className={`text-sm font-medium ${msg.ok ? 'text-success' : 'text-danger'}`}>{msg.text}</p>
-      )}
+      {error && <p role="alert" className="text-sm font-medium text-danger">{error}</p>}
     </section>
   )
 }
