@@ -97,13 +97,6 @@ def users(monkeypatch: pytest.MonkeyPatch) -> Any:
     assert db.insert_planned_post(a, datetime.now(timezone.utc) + timedelta(days=2), PostType.TEXT,
                                   "awareness")
     post_a = _exec("SELECT id FROM posts WHERE user_id=%s", (a,), fetch=True)[0]["id"]
-    # The tools read through the app's pooled connections, in the threadpool. Earlier tests in this
-    # worker leave pooled connections behind, and one of them was observed (CI, and locally under
-    # `-n 4 --dist loadfile`) to read a snapshot from BEFORE the rows above existed. Start the reads
-    # on a fresh pool, so this test proves the MCP chain and not another file's connection state.
-    from cqc_lem.platform.db.connection import reset_connection_pool
-
-    reset_connection_pool()
     yield {"a": a, "b": b, "post_a": post_a}
     _cleanup()
 
@@ -129,10 +122,6 @@ async def _session(token: str) -> AsyncIterator[ClientSession]:
                 yield session
 
 
-# Quarantined (non-strict xfail): intermittently reads `[]` for a just-committed post under
-# `-n 4 --dist loadfile`, even after the fixture's reset_connection_pool(). Root cause is open in
-# #2732; until then it must not fail unrelated PRs. It still runs, and an XPASS is reported.
-@pytest.mark.xfail(reason="intermittent stale/empty read of a committed row, #2732", strict=False)
 async def test_initialize_list_and_call_with_the_real_client(users: Any) -> None:
     token = _token(users["a"])
     async with _session(token) as session:
