@@ -737,6 +737,15 @@ describe('the hosted install guide matches the snippet builder (#2799)', () => {
     }
   })
 
+  it('T3 Code: adds under the agent config dir, quits fully, then checks the entry survived', () => {
+    const t3 = guide.slice(guide.indexOf('### T3 Code thread'), guide.indexOf('### Generic'))
+    const order = ['CLAUDE_CONFIG_DIR="<your config dir>" claude mcp add', 'launchctl setenv LEM_MCP_TOKEN',
+      'Cmd-Q', 'claude mcp get lem']
+    const at = order.map((needle) => t3.indexOf(needle))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect([...at].sort((x, y) => x - y)).toEqual(at)
+  })
+
   it('holds no token and states the rules', () => {
     expect(guide).not.toMatch(/lem_mcp_/)
     for (const needle of ['request_secret', 'launchctl setenv LEM_MCP_TOKEN', 'lem_whoami', 'revoke']) {

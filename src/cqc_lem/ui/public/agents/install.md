@@ -188,19 +188,37 @@ Claude Desktop:
 
 ### T3 Code thread
 
-T3 Code runs a chosen agent (Claude Code, Codex, and so on) inside a thread. Configure that
-agent's own client using its section above, then:
+T3 Code runs a chosen agent (Claude Code, Codex, and so on) inside a thread. Do these steps in this
+order:
 
 1. Use `request_secret` with `delivery: "file"` to get the token from the user. The value never
    enters the thread. Never print, cat or echo that file. Load it only by shell substitution or
    redirection inside the one command that needs it, and do not copy it anywhere else.
-2. A running agent cannot change its parent app's environment. So for T3 Code the user must set
-   the variable for the app itself, then restart T3 Code:
+2. Add the server. For any agent other than Claude Code, use its section above. For Claude Code,
+   use the config dir in your own `$CLAUDE_CONFIG_DIR` (`echo "$CLAUDE_CONFIG_DIR"`; empty means
+   the default, `~/.claude`) and run the add with that dir set, so the entry lands where T3 Code's
+   threads read it:
+
+   ```
+   CLAUDE_CONFIG_DIR="<your config dir>" claude mcp add --transport http --scope user lem '<LEM_MCP_URL>' --header 'Authorization: Bearer ${LEM_MCP_TOKEN}'
+   ```
+
+   If `$CLAUDE_CONFIG_DIR` is empty, run the Claude Code command above without the prefix.
+3. Set the variable. A running agent cannot change its parent app's environment, so the user sets
+   it for the app itself:
    - macOS: have the user run
      `read -rs LEM_MCP_TOKEN && launchctl setenv LEM_MCP_TOKEN "$LEM_MCP_TOKEN" && unset LEM_MCP_TOKEN`
      themselves. Undo with `launchctl unsetenv LEM_MCP_TOKEN`.
    - Linux or Windows: set it in the environment T3 Code is launched from.
-3. Restart the agent session so it loads the new server.
+4. Have the user quit T3 Code fully (on macOS, Cmd-Q, not just closing the window) and reopen it from
+   the Dock or Spotlight. A Claude Code process that is still running holds an older copy of the
+   config file and can write it back, which deletes the `lem` entry.
+5. Claude Code: before starting a new thread, check the entry is still there: have the user run
+   `claude mcp get lem` in a terminal with the same `CLAUDE_CONFIG_DIR`. Then start the new thread.
+
+If a new thread does not list `lem`, run `claude mcp get lem`. If it says there is no such server,
+another running Claude session overwrote the config: close the other Claude sessions, add the server
+again (step 2), and restart T3 Code (step 4).
 
 ### Generic (any Streamable HTTP client)
 

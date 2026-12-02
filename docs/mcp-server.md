@@ -467,6 +467,16 @@ every GUI app in that login session until you reboot or run `unsetenv`. If the c
 check the LEM Agents tab activity and the `mcp_auth_refused` reason (for example `missing`, no token
 sent) to confirm the cause.
 
+**T3 Code with Claude Code: a stale config write-back (#2797).** A live check (macOS, Claude Code with
+`CLAUDE_CONFIG_DIR` set) found that after `claude mcp add --scope user lem ...` and a T3 Code restart, the
+restarted thread loaded `lem`, but new threads did not: the user-scope entry vanished from
+`<CLAUDE_CONFIG_DIR>/.claude.json` 1-2 s after a new thread started, rewritten by another running Claude
+Code process holding an older in-memory copy of that file. New threads do read user-scope servers from the
+same config dir; the entry was overwritten. So the install guide's T3 Code section orders it: add the server
+with the agent's own `CLAUDE_CONFIG_DIR` set, set the variable, quit T3 Code fully (Cmd-Q) and reopen it,
+then confirm with `claude mcp get lem` before starting a new thread. If `claude mcp get lem` says there is no
+such server, another Claude session overwrote the config: close the other sessions, re-add, restart T3 Code.
+
 ## Story-bank drafts (`lem_add_story_draft`, #2804, epic #2797 ruling 4)
 
 Story-bank entries are FACT (#620): the content engine states them as the author's own experience.
