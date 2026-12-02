@@ -746,6 +746,43 @@ describe('the hosted install guide matches the snippet builder (#2799)', () => {
       expect(guide).toContain(needle)
     }
   })
+
+  // #2692 OA4 (owner ruling D1): the OAuth connector path for ChatGPT AND claude.ai, worded exactly
+  // as the Agents tab words it, and with no token and no bearer-header route for either (O7).
+  describe('the OAuth connector sections', () => {
+    const flat = guide.replace(/\s+/g, ' ')
+    const section = (() => {
+      const start = guide.indexOf('## ChatGPT and claude.ai (OAuth connector)')
+      return guide.slice(start, guide.indexOf('\n## ', start + 1))
+    })()
+
+    it('has a section for each app and the shared consent and disconnect notes', () => {
+      expect(section.length).toBeGreaterThan(0)
+      for (const heading of ['### ChatGPT', '### claude.ai', "### On LEM's consent page", '### Disconnecting']) {
+        expect(section).toContain(`${heading}\n`)
+      }
+    })
+
+    it.each(['chatgpt', 'claude-ai'] as const)('%s: every Agents-tab step appears in the guide', (id) => {
+      const steps = clientInfo(id, true).oauthSteps ?? []
+      expect(steps.length).toBeGreaterThanOrEqual(3)
+      for (const step of steps) expect(flat).toContain(step)
+    })
+
+    it('says what the consent page shows and how to disconnect', () => {
+      for (const needle of ['Connect an app to your LEM account', 'Returns to ChatGPT (chatgpt.com)',
+        'Returns to Claude (claude.ai)', "After you approve, you'll be sent to:", 'Unknown app',
+        'Also allow outreach and leads (PII)', '7, 30 or 90 days, default 30', 'Connected apps',
+        'Disconnect', 'only works once LEM has turned on connecting apps']) {
+        expect(flat).toContain(needle)
+      }
+    })
+
+    it('carries the server URL placeholder and never a token, header or env variable', () => {
+      expect(section).toContain(GUIDE_URL_PLACEHOLDER)
+      expect(section).not.toMatch(/LEM_MCP_TOKEN|Bearer|Authorization|--header|lem_mcp_|<YOUR_TOKEN>/)
+    })
+  })
 })
 
 describe('the label prefill', () => {

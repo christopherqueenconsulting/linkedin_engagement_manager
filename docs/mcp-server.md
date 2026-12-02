@@ -17,7 +17,10 @@ auth path), configures its own client to reference only the name `LEM_MCP_TOKEN`
 through a secure input or a terminal line the user runs, and verifies with `lem_whoami`. The prompt
 (`agentPrompt` in `clientSnippets.ts`) never carries a token. A vitest test checks that every env-variant
 snippet the builder emits appears verbatim in the guide (the `export` line and `code --add-mcp` are
-excluded); prose in the guide is not checked.
+excluded); prose in the guide is not checked. The guide's "ChatGPT and claude.ai (OAuth connector)"
+section (#2692 OA4) is checked the same way: every `oauthSteps` line the Agents tab shows for those
+two clients appears in it, and it holds no token, header or `LEM_MCP_TOKEN`. The claude.ai
+bearer-header connector stays out of the guide (O7, D1).
 
 ## How a call flows
 
@@ -774,8 +777,81 @@ connector stays hidden (O7). Browser events: `mcp_oauth_consent_shown`, `mcp_oau
 `mcp_oauth_denied` and `mcp_oauth_grant_revoked`, string properties only (`destination` is
 `chatgpt`, `claude` or `unknown`, never a host).
 
-**Not in this release** (#2692 follow-up OA4): the `install.md` ChatGPT and claude.ai sections,
-`scripts/mcp_oauth_smoke.py`, and the owner-run client matrix. Keep the flag OFF until they ship.
+**Install guide (OA4).** `/agents/install.md` has a "ChatGPT and claude.ai (OAuth connector)" section:
+the same steps as the Agents tab, what the consent page shows (client name in quotes, the
+destination chip and redirect host, outreach off by default, 7/30/90 days), how to disconnect, and
+that it works only once `mcp-oauth` is on for the account. Both metadata documents point
+`resource_documentation` / `service_documentation` at it.
+
+### OAuth runbook
+
+Every step is owner-run. The flag is a rollout control, never the safety control: the kill switch
+and `scripts/mcp_revoke_all.py` stay that.
+
+**Before turning it on.**
+1. `PUBLIC_BASE_URL` is an origin (no path) and is the base you pass below. A path makes every
+   OAuth path 503 and logs `ERROR` once.
+2. Confirm the flag-off state, from anywhere:
+   ```
+   python scripts/mcp_oauth_smoke.py --base https://<host> --flag-off
+   ```
+   Every OAuth path must be the identical JSON 404 and the MCP 401 must be the bare `Bearer`.
+
+**Turn it on for one account.**
+1. `mcp-oauth` is provisioned at 0 %. In PostHog, add a distinct-id override for `system` (the
+   anonymous metadata, register, authorize, token and revoke paths read the flag for `system`)
+   and one for the account's `user_id`. Consent reads `mcp-oauth` AND `mcp-server-enabled` for the
+   user, so the account needs both. Never run `scripts/posthog_flags.py --apply` while overrides
+   exist.
+2. The account needs a passkey or an authenticator app: approving is a mint (O3, D2).
+3. Flags resolve by local evaluation, so allow the SDK's poll interval before testing.
+
+**Smoke it (by hand, never CI)** — `scripts/mcp_oauth_smoke.py`. It is a public OAuth client with a
+loopback redirect; a human approves on the real consent page with step-up, and nothing touches the
+database.
+```
+# browser on the same machine: the script listens on 127.0.0.1 for the redirect
+python scripts/mcp_oauth_smoke.py --base https://<host>
+# browser elsewhere (e.g. the script on the VPS): paste the address the browser lands on,
+# within 60 s of approving. The input is hidden.
+python scripts/mcp_oauth_smoke.py --base https://<host> --paste
+```
+It checks both metadata documents (issuer equals `--base`, S256 only, auth method `none`, `iss`
+advertised, `["mcp"]`, `no-store`), the 401 challenge, DCR (a requested `client_secret_post` comes
+back `none`; a custom scheme is refused; an unregistered redirect lands on `/oauth/error`, never the
+client). It then prints an authorize URL. Approve it; the consent page shows "Unknown app" and the
+host `127.0.0.1`, which is expected for the smoke client. Then it checks:
+- a wrong PKCE verifier does not consume the code;
+- the exchange, then `initialize`, `tools/list` and `lem_whoami` with the access token;
+- refresh rotation;
+- replaying the old refresh token revokes the family (within 30 s, so INFO and no email).
+
+A second approval then checks that `POST /api/oauth/revoke` cuts the access and refresh tokens and
+that a repeat or unknown revoke is `200 {}`. `--skip-revoke-round` approves once. Each approval is a
+real grant: the account gets a "connected" email and spends one of the hour's
+`MCP_TOKEN_MINTS_PER_HOUR`. The script revokes every grant it makes, and never prints a token, code
+or verifier. Exit 0 passes, 1 means a check failed, 2 means bad usage or no approval arrived.
+
+After the smoke, run the owner client matrix (design §8.4) on the internal account, then sandbox.
+- ChatGPT developer mode: the redirect used, the DCR shape, a refresh after an hour, reconnect
+  after revoke, and supersede on reconnect.
+- claude.ai Pro and Team: `none` at DCR, per-member consent, refresh and revoke.
+- Regression: Claude Code, Codex and Cursor PAT configs still connect.
+If a connector's menus differ from the steps in `clientSnippets.ts` and `install.md`, fix both
+together; the vitest pins them to each other.
+
+**Disconnect one app.** The user disconnects it in LEM → Agents → **Connected apps** (step-up,
+`revoke_mcp_oauth_grant`). It takes effect at once: the grant, its access tokens and its refresh
+tokens are revoked together. The connector can also call `POST /api/oauth/revoke`. "Sign out
+everywhere" and an email change revoke every grant the user has.
+
+**Rollback = flag off.** Remove the `system` override (and the account overrides). With the flag
+off, every OAuth endpoint and metadata path is the JSON 404 again. The gate refuses every OAuth
+access token (`oauth_off`). Grants stay listed in Connected apps and stay revocable, so turning the
+flag back on resumes them. Confirm with `--flag-off`. To also END existing connections, not just
+suspend them, run `scripts/mcp_revoke_all.py` (it revokes every grant, idle ones included), or have
+each user disconnect. To stop new connections while existing ones keep working, use the kill
+switch: it stops register, authorize, consent approval and token, and never revoke.
 
 ## Flags
 
