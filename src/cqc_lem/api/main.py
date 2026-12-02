@@ -12,6 +12,7 @@ comment above `_API_ACCESS_TOKEN_SET`. Authorisation happens in the handler, whi
 """
 
 import hashlib
+import importlib
 import io
 import json
 import math
@@ -48,6 +49,7 @@ from starlette.routing import Route
 from cqc_lem import assets_dir
 from cqc_lem.api.mcp.dispatch import DISPATCH_HEADER, dispatch_header_valid
 from cqc_lem.api.mcp.gate import McpGate
+from cqc_lem.api.oauth import metadata as _oauth_metadata
 from cqc_lem.api.mcp.lifespan import MCP_PATH, mcp_lifespan
 
 # Re-exported, not merely imported: 363 annotations in this file say `ResponseModel`, and every test
@@ -275,25 +277,41 @@ app.router.routes.append(Route(MCP_PATH, McpGate, methods=None, include_in_schem
 
 
 def _well_known_not_found() -> JSONResponse:
-    """No OAuth metadata is published here: the MCP server takes a LEM-minted bearer, not OAuth.
+    """The JSON 404 for every OAuth discovery path that publishes nothing.
 
-    An explicit JSON 404 rather than the SPA shell, so an MCP client probing for OAuth discovery
-    gets a definite "no" instead of HTML. `no-store` is set here because these paths are outside
-    `/api`, where `api_cache_control_middleware` does not reach.
+    With the `mcp-oauth` flag off (#2692) that is every one of them: the MCP server then takes only a
+    LEM-minted bearer. An explicit JSON 404 rather than the SPA shell, so an MCP client probing for
+    OAuth discovery gets a definite "no" instead of HTML. `no-store` is set here because these paths
+    are outside `/api`, where `api_cache_control_middleware` does not reach.
     """
     return JSONResponse(status_code=404, headers={"Cache-Control": NO_STORE_CACHE_CONTROL},
                         content={"status_code": 404, "detail": "Not Found"})
 
 
+# The two forms a client may fetch the RFC 9728 document at: the path-suffixed one the gate's 401
+# challenge names, and the root fallback. Every other suffix keeps the 404.
+_PROTECTED_RESOURCE_SUFFIXES = frozenset({"", MCP_PATH})
+
+
 @app.get("/.well-known/oauth-protected-resource{suffix:path}", include_in_schema=False)
 async def well_known_oauth_protected_resource(suffix: str) -> JSONResponse:
-    """JSON 404 for RFC 9728 protected-resource metadata, including path-suffixed forms."""
-    return _well_known_not_found()
+    """RFC 9728 protected-resource metadata behind `mcp-oauth`; a JSON 404 otherwise."""
+    if suffix not in _PROTECTED_RESOURCE_SUFFIXES:
+        return _well_known_not_found()
+    return await _oauth_metadata.protected_resource_response() or _well_known_not_found()
 
 
 @app.get("/.well-known/oauth-authorization-server{suffix:path}", include_in_schema=False)
 async def well_known_oauth_authorization_server(suffix: str) -> JSONResponse:
-    """JSON 404 for RFC 8414 authorization-server metadata, including path-suffixed forms."""
+    """RFC 8414 metadata at the root only, behind `mcp-oauth`; a JSON 404 otherwise."""
+    if suffix:
+        return _well_known_not_found()
+    return await _oauth_metadata.authorization_server_response() or _well_known_not_found()
+
+
+@app.get("/.well-known/openid-configuration{suffix:path}", include_in_schema=False)
+async def well_known_openid_configuration(suffix: str) -> JSONResponse:
+    """JSON 404: LEM is not an OpenID provider. Without this the SPA shell answered it with a 200."""
     return _well_known_not_found()
 
 
@@ -457,7 +475,12 @@ _PUBLIC_API_PREFIXES = ("/api/auth/", "/api/billing/webhook", "/api/assets",
 # Public by EXACT match only, never a subtree (epic #2682). `/api/mcp` is the MCP gate, which
 # authenticates its own bearer; a prefix entry would also open `/api/mcp/x` and its like, which must
 # stay behind the edge gate. Kept out of `_PUBLIC_API_PREFIXES` for exactly that reason.
-_PUBLIC_API_EXACT = frozenset({MCP_PATH})
+# The four OAuth protocol endpoints (#2692) are public the same way and for the same reason: each is
+# a named carve-out that authenticates its own caller (a public client id, a code, a refresh token)
+# and answers a JSON 404 while `mcp-oauth` is off. Consent is NOT here: it is a session route.
+_OAUTH_PUBLIC_PATHS = frozenset({"/api/oauth/authorize", "/api/oauth/token", "/api/oauth/register",
+                                 "/api/oauth/revoke"})
+_PUBLIC_API_EXACT = frozenset({MCP_PATH, *_OAUTH_PUBLIC_PATHS})
 
 
 def _is_public_api_path(path: str) -> bool:
@@ -5159,6 +5182,7 @@ from cqc_lem.api.routers import (  # noqa: E402
     avatar as _avatar_router,
     billing as _billing_router,
     curated as _curated_router,
+    mcp_oauth as _mcp_oauth_router,
     mcp_spend as _mcp_spend_router,
     mcp_story as _mcp_story_router,
     mcp_tokens as _mcp_tokens_router,
@@ -5174,6 +5198,7 @@ app.include_router(_auth_router.router)
 app.include_router(_avatar_router.router)
 app.include_router(_billing_router.router)
 app.include_router(_curated_router.router)
+app.include_router(_mcp_oauth_router.router)
 app.include_router(_mcp_spend_router.router)
 app.include_router(_mcp_story_router.router)
 app.include_router(_mcp_tokens_router.router)
@@ -5181,6 +5206,17 @@ app.include_router(_outreach_router.router)
 app.include_router(_review_router.router)
 app.include_router(_settings_proposals_router.router)
 app.include_router(_user_router.router)
+
+# The MCP OAuth authorization server (#2692): `/api/oauth/*`, every handler a JSON 404 with the
+# `mcp-oauth` flag off. Imported here for the same reason as the routers above.
+# Each handler module is named, not just the package: when a test imports `cqc_lem.api.oauth` first,
+# this runs while that package is still initialising, and only these imports guarantee every handler
+# is on the router before it is included.
+for _oauth_handler_module in ("authorize", "consent", "register", "revoke", "token"):
+    importlib.import_module(f"cqc_lem.api.oauth.{_oauth_handler_module}")
+from cqc_lem.api.oauth.common import router as _oauth_router  # noqa: E402
+
+app.include_router(_oauth_router)
 
 
 def _walk_routes(routes) -> Iterator[object]:
@@ -5293,7 +5329,7 @@ if os.path.isdir(_ui_dist):
         # this a crawler is handed a literal placeholder in og:image/og:url.
         html = render_base_url(html, public_base_url(str(request.base_url)), VITE_BASE_URL_PLACEHOLDER)
         # spa_index_headers() owns the no-store contract — see the note there.
-        return HTMLResponse(content=html, headers=spa_index_headers())
+        return HTMLResponse(content=html, headers=spa_index_headers(full_path))
 
 
 def send_bytes_range_requests(

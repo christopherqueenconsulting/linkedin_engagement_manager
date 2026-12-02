@@ -232,8 +232,9 @@ class TestRevokes:
                                                                       fake_cursor: Any) -> None:
         from cqc_lem.utilities.db import MCP_SESSION_SCOPES, revoke_sessions_by_scope
 
-        conn, cursor = fake_cursor(fetch_all=[{"user_id": 7, "n": 2}, {"user_id": 9, "n": 1}],
-                                   rowcount=3)
+        # The OAuth grant lock first (#2692; no grant in scope), then the per-user session counts.
+        conn, cursor = fake_cursor(fetch_all_side_effect=[
+            [], [{"user_id": 7, "n": 2}, {"user_id": 9, "n": 1}]], rowcount=3)
         with _conn(conn):
             assert revoke_sessions_by_scope(MCP_SESSION_SCOPES, reason="incident " * 20) == 3
         inserts = [c for c in cursor.execute.call_args_list
@@ -250,7 +251,9 @@ class TestRevokes:
         conn, cursor = fake_cursor(fetch_all=[])
         with _conn(conn):
             assert revoke_sessions_by_scope(("mcp",), reason="x") == 0
-        assert len(cursor.execute.call_args_list) == 1
+        # The grant lookup (#2692), then the session count; nothing is written.
+        assert len(cursor.execute.call_args_list) == 2
+        assert not any(s.startswith("UPDATE") for s in _sql(cursor))
 
     def test_a_failed_transaction_is_none(self, fake_cursor: Any) -> None:
         from cqc_lem.utilities.db import revoke_sessions_by_scope

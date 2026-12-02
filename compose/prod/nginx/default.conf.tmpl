@@ -20,8 +20,14 @@ map $http_upgrade $connection_upgrade {
 # Matched on the NORMALISED `$uri` (percent-decoded, slashes merged), never the raw `$request_uri`,
 # so `/api/%6Dcp?token=…` and `//api/mcp?token=…` are excluded too. Two maps because one map reads
 # one source: the first marks the path, the second adds "the query string is non-empty".
+#
+# The MCP OAuth authorization server (#2692) refuses a code, verifier or refresh token in the query
+# string of its token, revoke and register endpoints the same way, so those paths are matched here
+# too. `$uri` never holds the query string, so the PATH is what is matched. `/api/oauth/authorize`
+# and the consent page are deliberately NOT here: their `state` and one-time handle are useless
+# without the browser's txn cookie, a session and step-up, and their access lines are wanted.
 map $uri $lem_is_mcp_path {
-    ~^/api/mcp/?$  1;
+    ~^/api/(mcp|oauth/(token|revoke|register))/?$  1;
     default        0;
 }
 

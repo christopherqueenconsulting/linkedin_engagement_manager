@@ -92,6 +92,7 @@ MCP_SERVER = "mcp-server-enabled"
 MCP_SERVER_WRITES = "mcp-server-writes"
 MCP_SETTINGS_WRITES = "mcp-settings-writes"
 MCP_STORY_DRAFTS = "mcp-story-drafts"
+MCP_OAUTH = "mcp-oauth"
 COMMENT_CANDIDATE_DRAFTS = "comment-candidate-drafts-enabled"
 VOICE_EXEMPLARS = "voice-exemplars-enabled"
 COMMENT_MULTI_CANDIDATE = "comment-multi-candidate-enabled"
@@ -367,6 +368,19 @@ FLAGS: Dict[str, FlagSpec] = {
                          "story-bank entry that lands UNVERIFIED and is never used by the content "
                          "engine until the user confirms it in LEM. Checked IN ADDITION to "
                          "`mcp-server-writes`. OFF by default."),
+        ),
+        FlagSpec(
+            key=MCP_OAUTH,
+            env_var="MCP_OAUTH_ENABLED",
+            default=False,
+            owner="platform",
+            description=("The OAuth 2.1 authorization server for the MCP server (`api/oauth/`, "
+                         "issue #2692): the well-known metadata, dynamic client registration, "
+                         "authorize, consent, token and revoke endpoints, and the gate's "
+                         "`resource_metadata` challenge. OFF by default: off, the well-known paths "
+                         "404 exactly as before and an OAuth access token is refused at the gate. "
+                         "Read for `system` on the anonymous paths and per user at consent. "
+                         "Rollout only: the safety control is the MCP kill switch."),
         ),
     )
 }

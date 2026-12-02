@@ -184,6 +184,19 @@ per-worker dispatch secret that makes an `mcp` token useless against raw `/api`,
 pins the carve-out (`test_mcp_identity_carveout.py`; `test_api_route_identity.py` skips public
 paths, so it cannot) are in [§ The `mcp` scopes](#the-mcp-scopes--the-users-own-coding-agent-behind-one-gate-epic-2682).
 
+### The MCP OAuth endpoints: a named carve-out (#2692)
+
+Four more exact public paths, for the same reason: `/api/oauth/authorize`, `/api/oauth/token`,
+`/api/oauth/register` and `/api/oauth/revoke`. Each authenticates its own caller (a public client
+id, a code with its PKCE verifier, a refresh token) and none resolves a session; with `mcp-oauth`
+off each is a JSON 404. `test_mcp_identity_carveout.py` pins the exact set.
+
+Consent is NOT a carve-out: `GET`/`POST /api/oauth/consent` resolve through `get_session_user_id()`
+and then require the resolved scope to be `full` (a recovery, enroll, machine or MCP session is
+403 `session_scope_forbidden`), plus the `lem_oauth_txn` cookie of the browser that started the
+flow. `/api/user/mcp-oauth/*` (connected apps) is `full`-only too. All three are in
+`FORBIDDEN_ROLE_ROUTES`.
+
 ## The `/api` bearer token is a non-browser credential (issue #950)
 
 #914 made the session the identity everywhere, which left `API_ACCESS_TOKENS` **still checked and

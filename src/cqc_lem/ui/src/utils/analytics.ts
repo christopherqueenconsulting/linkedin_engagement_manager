@@ -8,7 +8,7 @@
 // Disabled means DISABLED: with no VITE_POSTHOG_KEY the posthog-js chunk is never imported, so the
 // build ships it as a separate lazy chunk the browser never fetches and no request is ever made.
 
-import type { PostHog, Survey } from 'posthog-js'
+import type { CaptureResult, PostHog, Survey } from 'posthog-js'
 import { getAttribution } from './attribution'
 
 const KEY = import.meta.env.VITE_POSTHOG_KEY as string | undefined
@@ -63,6 +63,106 @@ export function maskProps(className = ''): { className: string } & Record<string
   return { className: `${className} ${MASK_CLASS}`.trim(), [MASK_ATTRIBUTE]: 'true' }
 }
 
+// --- The OAuth consent and error pages (issue #2692) --------------------------------------------
+// `/oauth/consent?request=<handle>` carries a one-time authorization-request handle, and the page
+// shows which app is being handed access to the account. Neither belongs in PostHog: on `/oauth/*`
+// there is no session replay, no autocapture, and every URL-valued property loses its query string.
+// The page also strips the handle from the address bar the moment it has read it; this is the
+// backstop for whatever PostHog captured before that, or captures after.
+export const OAUTH_PAGE_PREFIX = '/oauth/'
+
+// Events that describe the page itself (clicks, recordings, copies), dropped outright on `/oauth/*`.
+const OAUTH_DROPPED_EVENTS = new Set([
+  '$snapshot',
+  '$autocapture',
+  '$rageclick',
+  '$dead_click',
+  '$copy_autocapture',
+])
+
+// How deep `before_send` looks into nested property objects. posthog-js nests URLs one or two levels
+// down (`$web_vitals_LCP_event.$current_url`); the bound only stops a pathological payload.
+const MAX_SANITISE_DEPTH = 4
+
+function currentPath(): string {
+  try {
+    return typeof window === 'undefined' ? '' : window.location.pathname
+  } catch {
+    return ''
+  }
+}
+
+/** True on the SPA's OAuth pages, where nothing about the page is recorded. */
+export function onOAuthPage(pathname: string = currentPath()): boolean {
+  return pathname.startsWith(OAUTH_PAGE_PREFIX)
+}
+
+/**
+ * `url` without its query string and fragment when it points at an OAuth page or the OAuth API
+ * (`/oauth/*`, `/api/oauth/*`); any other value unchanged. A value that is not a URL is unchanged.
+ */
+export function stripOAuthQuery(url: unknown): unknown {
+  if (typeof url !== 'string' || !url) return url
+  try {
+    const parsed = new URL(url, 'http://placeholder.invalid')
+    if (!onOAuthPage(parsed.pathname) && !parsed.pathname.startsWith('/api/oauth/')) return url
+    if (!parsed.search && !parsed.hash) return url
+    parsed.search = ''
+    parsed.hash = ''
+    return /^[a-z][a-z0-9+.-]*:/i.test(url) ? parsed.toString() : parsed.pathname
+  } catch {
+    return url
+  }
+}
+
+/**
+ * Every string in `props`, at any depth up to the bound, through `stripOAuthQuery`. Deliberately
+ * not a list of property names: posthog-js copies the URL a session STARTED on into
+ * `$session_entry_url` on every later event, nests it in web-vitals payloads (`navigationURL`,
+ * `$web_vitals_*_event.$current_url`), and a list would miss the next one it adds.
+ * `stripOAuthQuery` leaves anything that is not an `/oauth/*` or `/api/oauth/*` URL unchanged.
+ */
+function stripUrlProperties(props: Record<string, unknown> | unknown[] | undefined, depth = 0): void {
+  if (!props || typeof props !== 'object' || depth > MAX_SANITISE_DEPTH) return
+  const entries: [string | number, unknown][] = Array.isArray(props)
+    ? props.map((value, index) => [index, value])
+    : Object.entries(props)
+  for (const [key, value] of entries) {
+    // The substring test keeps a large payload cheap: only a string that could be an OAuth URL is parsed.
+    if (typeof value === 'string') {
+      if (!value.includes('oauth/')) continue
+      const clean = stripOAuthQuery(value)
+      if (clean !== value) (props as Record<string | number, unknown>)[key] = clean
+    } else if (value && typeof value === 'object') {
+      stripUrlProperties(value as Record<string, unknown>, depth + 1)
+    }
+  }
+}
+
+/**
+ * posthog-js `before_send`: on an OAuth page the page-describing events are dropped, and on every
+ * event every URL-valued property, nested or not, loses an OAuth query. Exported for its test.
+ */
+export function oauthPrivacyBeforeSend(event: CaptureResult | null): CaptureResult | null {
+  if (!event) return event
+  if (onOAuthPage() && OAUTH_DROPPED_EVENTS.has(event.event)) return null
+  // A replay batch is the rrweb DOM itself (and never recorded on an OAuth page): only its own
+  // top-level properties are URLs, so the nested walk is skipped there.
+  if (event.event === '$snapshot') {
+    stripUrlProperties(event.properties, MAX_SANITISE_DEPTH)
+  } else {
+    stripUrlProperties(event.properties)
+  }
+  stripUrlProperties(event.$set)
+  stripUrlProperties(event.$set_once)
+  return event
+}
+
+/** Stop the recording for the rest of this page load; called by the OAuth pages when they mount. */
+export function suppressSessionRecording(): void {
+  withClient((ph) => ph.stopSessionRecording())
+}
+
 export function analyticsEnabled(): boolean {
   return !!KEY
 }
@@ -79,7 +179,8 @@ export function replayEnabled(): boolean {
 let forcedReplaySession: string | null = null
 
 function forceSessionRecording(ph: PostHog): void {
-  if (!REPLAY_ENABLED) return
+  // Not even an exception records an OAuth page (issue #2692).
+  if (!REPLAY_ENABLED || onOAuthPage()) return
   try {
     let sessionId = ''
     try {
@@ -149,7 +250,8 @@ export function initAnalytics(): Promise<PostHog | null> {
         },
         // Replay (issue #649). Session ids resolve either way, which is all the feedback widget
         // needs — VITE_POSTHOG_REPLAY=false turns the recording itself off and nothing else.
-        disable_session_recording: !REPLAY_ENABLED,
+        // A page load that starts on an OAuth page never records (issue #2692).
+        disable_session_recording: !REPLAY_ENABLED || onOAuthPage(),
         // Console lines land on the replay timeline. Unlike console.error->$exception (deliberately
         // off), this stays inside the recording, which is already masked and access-controlled.
         enable_recording_console_log: REPLAY_ENABLED,
@@ -167,6 +269,7 @@ export function initAnalytics(): Promise<PostHog | null> {
           // Canvas is the carousel/slide preview — expensive to record and never the bug.
           captureCanvas: { recordCanvas: false },
         },
+        before_send: oauthPrivacyBeforeSend,
       })
       // The feedback widget and any legacy script-tag reader look for window.posthog.
       ;(window as unknown as { posthog?: PostHog }).posthog = posthog
@@ -356,7 +459,7 @@ export function captureException(error: unknown, properties?: Record<string, unk
 export function capturePageview(): void {
   withClient((ph) =>
     ph.capture('$pageview', {
-      $current_url: window.location.href,
+      $current_url: stripOAuthQuery(window.location.href),
       path: window.location.pathname,
     })
   )
@@ -401,6 +504,11 @@ export const EVENTS = {
   mcpTokenRotated: 'mcp_token_rotated',
   mcpTokenRevoked: 'mcp_token_revoked',
   mcpCommandCopied: 'mcp_command_copied',
+  // MCP OAuth (issue #2692): the consent page and the Connected apps card.
+  mcpOauthConsentShown: 'mcp_oauth_consent_shown',
+  mcpOauthApproved: 'mcp_oauth_approved',
+  mcpOauthDenied: 'mcp_oauth_denied',
+  mcpOauthGrantRevoked: 'mcp_oauth_grant_revoked',
 } as const
 
 // The Agents tab's four events, each with a fixed property shape. Typed helpers rather than bare
@@ -419,4 +527,27 @@ export function recordMcpTokenRevoked(scope: string): void {
 
 export function recordMcpCommandCopied(client: string, variant: string): void {
   capture(EVENTS.mcpCommandCopied, { client: String(client), variant: String(variant) })
+}
+
+// The MCP OAuth consent page and Connected apps card (issue #2692). Same rule as above: STRING
+// properties only, and never a token, code, handle, client name or URL. `destination` is the bucket
+// the redirect falls in (`chatgpt`, `claude` or `unknown`), never the host itself.
+export function recordMcpOauthConsentShown(destination: string): void {
+  capture(EVENTS.mcpOauthConsentShown, { destination: String(destination) })
+}
+
+export function recordMcpOauthApproved(scope: string, ttlDays: number, destination: string): void {
+  capture(EVENTS.mcpOauthApproved, {
+    scope: String(scope),
+    ttl_days: String(ttlDays),
+    destination: String(destination),
+  })
+}
+
+export function recordMcpOauthDenied(destination: string): void {
+  capture(EVENTS.mcpOauthDenied, { destination: String(destination) })
+}
+
+export function recordMcpOauthGrantRevoked(scope: string, destination: string): void {
+  capture(EVENTS.mcpOauthGrantRevoked, { scope: String(scope), destination: String(destination) })
 }

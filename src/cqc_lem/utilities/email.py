@@ -712,7 +712,7 @@ def send_mcp_token_email(to_email: str, kind: str, label: Optional[str] = None,
 
     Args:
         to_email: The account's address.
-        kind: `minted`, `rotated` or `exposed`.
+        kind: `minted`, `rotated`, `exposed`, or for an OAuth grant (#2692) `connected` or `replayed`.
         label: The token's label, as shown in the Agents tab.
         scope: `mcp` or `mcp_outreach`.
 
@@ -730,6 +730,20 @@ def send_mcp_token_email(to_email: str, kind: str, label: Optional[str] = None,
         body = (f"A token for <strong>{safe_label}</strong> was sent inside a web address, where it "
                 "can end up in logs and browser history. We revoked it at once, so it no longer "
                 "works. Create a new one in LEM, and keep it out of URLs and chats.")
+    elif kind == "connected":
+        # An OAuth consent (#2692). `label` is the redirect's brand or "An unverified app", NEVER the
+        # client-chosen name: that text is attacker-controlled and this mail goes out as LEM.
+        subject = "A new app was connected to your LEM account"
+        headline = "A new app was connected"
+        body = (f"<strong>{safe_label}</strong> ({access}) was just connected to your LEM account "
+                "through the connect-an-app screen. It can create drafts and queue items for your "
+                "approval; it can never approve or send on a standard account.")
+    elif kind == "replayed":
+        subject = "⚠️ A connected app's access was revoked"
+        headline = "We disconnected an app after a replayed token"
+        body = (f"A refresh token for <strong>{safe_label}</strong> was used twice, which can mean "
+                "it was copied. We disconnected the app at once. Reconnect it from the app if you "
+                "still use it.")
     elif kind == "rotated":
         subject = "An agent connection token was rotated"
         headline = "Your agent connection token was rotated"
@@ -749,7 +763,7 @@ def send_mcp_token_email(to_email: str, kind: str, label: Optional[str] = None,
     text-decoration:none;">Review agent connections</a></p>
     </body></html>
     """
-    return _dispatch_email(to_email, subject, html, high_priority=kind == "exposed")
+    return _dispatch_email(to_email, subject, html, high_priority=kind in ("exposed", "replayed"))
 
 
 def send_onboarding_nudge_email(to_email: str, subject: str, headline: str, body: str,

@@ -379,3 +379,10 @@ needs no operator: it is step-up gated, so it only works for someone who still h
 
 Closed by 2c.1 (issue #905): mandatory enrolment now exists behind that date, and `extension`-scoped
 sessions are restricted to the one endpoint the extension calls.
+
+## MCP OAuth step-up actions (#2692)
+
+Two step-up gated actions, both through `_require_step_up` without `extension_scope_ok`:
+`authorize_mcp_oauth` (approving a connector at `/oauth/consent`, a mint under owner ruling O3, after
+the strong-factor check and before the shared mint bucket) and `revoke_mcp_oauth_grant`
+(disconnecting one app from the Agents tab). Denying a consent needs no step-up.

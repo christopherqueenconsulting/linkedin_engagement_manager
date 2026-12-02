@@ -3113,5 +3113,21 @@ def auto_poll_calendly_bookings(self):
     return lane_result(TaskOutcome.NO_OP, poll_all_bookings())
 
 
+
+@shared_task.task(bind=True, base=QueueOnce, once={'graceful': True})
+def auto_oauth_housekeeping(self):
+    """Daily: delete what the MCP OAuth tables no longer need (issue #2692).
+
+    Spent authorization requests, old refresh rows, orphaned OAuth access rows, and clients that
+    never got a grant or have been idle for 180 days. DB only and idempotent; counts are logged
+    INFO by the repository, a failure ERROR.
+    """
+    from cqc_lem.utilities.db import oauth_housekeeping
+
+    counts = oauth_housekeeping()
+    if counts is None:
+        return lane_result(TaskOutcome.NO_OP, "OAuth housekeeping failed")
+    return lane_result(TaskOutcome.NO_OP, f"OAuth housekeeping: {sum(counts.values())} row(s)")
+
 if __name__ == "__main__":
     print("Process finished")

@@ -444,24 +444,109 @@ def _day(offset: int = 0) -> str:
 
 
 def record_activity(session_id: Optional[int], client_name: Optional[str],
-                    tool_call: bool) -> None:
+                    tool_call: bool, grant_id: Optional[int] = None) -> None:
     """Count a tool call against its session for today, and remember the client's name.
+
+    An OAuth access token (#2692) lives an hour, so its counts are kept per GRANT instead
+    (`mcp:gcalls:{grant}:{day}`, `mcp:gclient:{grant}`): a per-session count would reset every hour.
 
     Args:
         session_id: The MCP session row id.
         client_name: The sanitised client name, or None.
         tool_call: Whether this request was a JSON-RPC `tools/call`.
+        grant_id: The OAuth grant behind the session, when it is an OAuth access token.
     """
     client = _redis()
-    if client is None or session_id is None:
+    if client is None or (session_id is None and grant_id is None):
         return
+    if grant_id is not None:
+        calls_key, name_key = f"mcp:gcalls:{int(grant_id)}:{_day()}", f"mcp:gclient:{int(grant_id)}"
+    else:
+        calls_key, name_key = f"mcp:calls:{int(session_id)}:{_day()}", f"mcp:client:{int(session_id)}"
     try:
         if tool_call:
-            _incr_with_ttl(client, f"mcp:calls:{int(session_id)}:{_day()}", _ACTIVITY_TTL_SECONDS)
+            _incr_with_ttl(client, calls_key, _ACTIVITY_TTL_SECONDS)
         if client_name:
-            client.set(f"mcp:client:{int(session_id)}", client_name, ex=_CLIENT_NAME_TTL_SECONDS)
+            client.set(name_key, client_name, ex=_CLIENT_NAME_TTL_SECONDS)
     except Exception as exc:  # noqa: BLE001
         log_debug("MCP activity not recorded", error_type=type(exc).__name__)
+
+
+def read_grant_activity(grant_ids: Iterable[int]) -> Optional[dict[int, dict[str, Any]]]:
+    """`{grant_id: {calls_7d, last_client_name}}` for the connected-apps list, or None when unreadable.
+
+    None, never zeros: an unreadable count is unknown.
+    """
+    client = _redis()
+    ids = [int(g) for g in grant_ids]
+    if client is None:
+        return None
+    out: dict[int, dict[str, Any]] = {}
+    try:
+        for gid in ids:
+            calls = sum(int(client.get(f"mcp:gcalls:{gid}:{_day(offset)}") or 0)
+                        for offset in range(7))
+            name = client.get(f"mcp:gclient:{gid}")
+            if isinstance(name, bytes):
+                name = name.decode("utf-8", "replace")
+            out[gid] = {"calls_7d": calls, "last_client_name": name or None}
+    except Exception as exc:  # noqa: BLE001
+        log_debug("MCP grant activity unreadable", error_type=type(exc).__name__)
+        return None
+    return out
+
+
+# --- the OAuth authorization server's buckets (#2692) --------------------------------------------
+
+
+def consume_oauth_bucket(bucket: str, subject: Optional[str], cap: int,
+                         window_seconds: int) -> bool:
+    """Spend one unit of a fixed-window OAuth bucket. True while within `cap`. Blocking.
+
+    The subject (an address or a client id) is stored only as a digest. Fails CLOSED.
+
+    Args:
+        bucket: The bucket's name (`register_ip`, `authorize_ip`, `token_client`, `token_ip`).
+        subject: Who the bucket counts; None counts globally.
+        cap: Units allowed per window; 0 refuses everything.
+        window_seconds: The window.
+
+    Raises:
+        LimitsUnavailable: Redis could not be read or written.
+    """
+    if cap == 0:
+        return False
+    client = _require_redis()
+    window = int(time.time() // window_seconds)
+    key = f"mcp:oauth:{bucket}:{_digest(subject or '-')}:{window}"
+    try:
+        used = _incr_with_ttl(client, key, window_seconds + 5)
+    except Exception as exc:  # noqa: BLE001
+        raise LimitsUnavailable() from exc
+    return used <= cap
+
+
+def oauth_failures_exceeded(client_ip: Optional[str], cap: int) -> bool:
+    """Has this address already failed the token endpoint `cap` times this minute? Fails closed.
+
+    Raises:
+        LimitsUnavailable: Redis could not be read.
+    """
+    return _over(f"mcp:oauth:tokenfail:{_digest(client_ip or '-')}:{int(time.time() // MINUTE)}",
+                 cap)
+
+
+def record_oauth_failure(client_ip: Optional[str]) -> None:
+    """Count one failed token-endpoint request against the address. Best effort."""
+    client = _redis()
+    if client is None:
+        return
+    try:
+        _incr_with_ttl(client,
+                       f"mcp:oauth:tokenfail:{_digest(client_ip or '-')}:{int(time.time() // MINUTE)}",
+                       MINUTE + 5)
+    except Exception as exc:  # noqa: BLE001
+        log_debug("MCP OAuth failure count not recorded", error_type=type(exc).__name__)
 
 
 def read_activity(session_ids: Iterable[int]) -> Optional[dict[int, dict[str, Any]]]:

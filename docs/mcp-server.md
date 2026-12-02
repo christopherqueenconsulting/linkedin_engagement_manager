@@ -17,7 +17,10 @@ auth path), configures its own client to reference only the name `LEM_MCP_TOKEN`
 through a secure input or a terminal line the user runs, and verifies with `lem_whoami`. The prompt
 (`agentPrompt` in `clientSnippets.ts`) never carries a token. A vitest test checks that every env-variant
 snippet the builder emits appears verbatim in the guide (the `export` line and `code --add-mcp` are
-excluded); prose in the guide is not checked.
+excluded); prose in the guide is not checked. The guide's "ChatGPT and claude.ai (OAuth connector)"
+section (#2692 OA4) is checked the same way: every `oauthSteps` line the Agents tab shows for those
+two clients appears in it, and it holds no token, header or `LEM_MCP_TOKEN`. The claude.ai
+bearer-header connector stays out of the guide (O7, D1).
 
 ## How a call flows
 
@@ -699,8 +702,195 @@ A local `uvicorn` writes its access log with query strings; production starts wi
 `--no-access-log` (`compose/local/fastapi/start-cloud`) and nginx keeps `/api/mcp?…` out of its log
 (O15), and a query-string token is revoked on the spot either way.
 
+## OAuth: connecting ChatGPT and claude.ai (#2692, epic #2682 P7)
+
+Behind `mcp-oauth` (`MCP_OAUTH_ENABLED`, default OFF). OFF, every path below is the JSON 404 the
+well-known paths always were, the gate's 401 headers are byte-identical, and an OAuth access token
+is refused at the gate like any invalid bearer. Owner ruling O6 was (a) "a later P7 epic"; this is
+that epic. Code: `api/oauth/`, storage `platform/db/repositories/oauth.py`, migration
+`V20261202185526__add_mcp_oauth_tables.sql`.
+
+**The flow.** A connector (ChatGPT, claude.ai) gets a 401 from `POST /api/mcp` naming
+`/.well-known/oauth-protected-resource/api/mcp`, reads the RFC 8414 document at
+`/.well-known/oauth-authorization-server`, registers itself (`POST /api/oauth/register`, public
+client, no secret: a requested `client_secret_*` method is replaced with `none`), and sends the
+user's browser to `GET /api/oauth/authorize` with PKCE S256. That stores a pending request, sets a
+`lem_oauth_txn` cookie in THIS browser, and redirects to the SPA consent page
+`/oauth/consent?request=<handle>`. The user approves there (a mint under O3: strong factor, step-up,
+the PAT mint bucket, an email), and the browser returns to the connector with a 60-second
+single-use code and `iss`. The connector exchanges it at `POST /api/oauth/token` for an hour-long
+access token (an ordinary `sessions` row, scope `mcp` or `mcp_outreach`, prefix `lem_mcp_at_`) and a
+refresh token (`lem_mcp_rt_`).
+
+| Item | Lifetime |
+|---|---|
+| Pending request + txn cookie | 10 minutes |
+| Authorization code | 60 seconds, single use, stored hashed |
+| Access token | `min(1h, grant remaining)`, never slides |
+| Refresh token | single use, rotated every refresh, dies with the grant |
+| Grant | 7, 30 or 90 days chosen at consent (default 30); renewal is a new consent |
+
+**Invariants.**
+- **Eager revocation.** Every path that revokes `sessions` rows revokes the affected grants in the
+  same transaction, grant rows locked FIRST: sign out everywhere and email change (all the user's
+  grants), `mcp_revoke_all.py` (every grant in the MCP scopes, idle ones included), a token exposed
+  in a URL, and a Security-card revoke. A grant is live iff unrevoked, unexpired and its client is
+  enabled; the current-session check at refresh is only a backstop.
+- **Any refresh reuse revokes the family.** Inside 30 seconds of the previous rotation it is INFO
+  with no email (a lost response); otherwise WARNING plus an owner email. Code reuse revokes too.
+- **A failed check never consumes a code**: the row is locked, validated, and only then consumed.
+- **`iss` on every authorization response**; one issuer, `PUBLIC_BASE_URL`, which must be an ORIGIN
+  (no path), else 503. No URL is ever built from the Host header.
+- **Public clients only.** A non-empty secret anywhere is `invalid_client`; HTTP Basic with an
+  EMPTY secret is accepted. Credentials in a query string are refused (and a refresh token there
+  revokes its grant). Revocation (`POST /api/oauth/revoke`) is never blocked by the kill switch or
+  Redis, and needs no `client_id` (revocation by possession).
+- **Advertised scopes are `["mcp"]`** in both documents; `mcp_outreach` is accepted when requested
+  but GRANTED only when the user ticks it at consent (O11).
+- **Consent needs a `full` human session** and the txn cookie from the browser that started the
+  flow. The destination shown comes from the redirect alone (`KNOWN_DESTINATIONS`), never the
+  client-chosen name, and never says "verified".
+- **One connection per destination by default**: approving supersedes a live grant for the same
+  `client_id` OR the same exact `redirect_uri`. At 10 live grants approval is 409 with the list.
+
+**Residual risk: forwarded-authorize phishing.** Anyone can start a connector flow in their OWN
+ChatGPT or Claude account and send the `/authorize` link to a victim; the victim's browser then holds
+the txn cookie, and approving connects the attacker's connector to the victim's LEM data. This cannot
+be fully closed. Mitigations: no "verified" claim, the destination host in punycode, the "only
+approve if you started this yourself" copy, outreach off by default, step-up, a per-grant email, one
+click revoke in the Agents tab, and a fixed grant expiry. Revisit with CIMD (owner decision D4).
+
+**Registration limits.** Registration is limited per address only (30 an hour). There is no
+fleet-wide registration bucket: any global refusal lets a few addresses lock every connector out
+for its window. `OAUTH_CLIENT_CAP` (5000 clients) bounds storage by evicting the oldest
+never-granted client over an hour old. Residual risk: a flood large enough to fill the cap within
+one hour (about 170 addresses) refuses registrations until rows age past an hour. Each refusal logs
+ERROR, which is the alert. Connector platforms register from shared egress addresses, so the
+per-address cap is not lowered further.
+
+**Lock order.** Every OAuth write takes locks in the order users, authorization request, grants,
+sessions. Approve takes the users row exclusively. Code exchange and refresh first take it SHARED,
+because their `sessions` INSERT foreign-key check needs it while they hold the grant lock. Revoke
+paths never lock the users row.
+
+**Rollout.** Provision `mcp-oauth` at 0 %, then the owner adds overrides by hand for `system` (the
+anonymous paths read the flag for `system`) plus the internal and sandbox accounts. Never run
+`scripts/posthog_flags.py --apply` while overrides exist.
+
+**Kill and rollback.** The kill switch stops register, authorize, consent approval and token, never
+revoke. `scripts/mcp_revoke_all.py` now revokes every OAuth grant as well (run it on the box as
+`./scripts/compose.sh exec -T celery_worker python - --reason <why> --yes < scripts/mcp_revoke_all.py`, Rollback step 2), so the existing rollback procedure below covers connectors. Turning the flag off refuses every OAuth access token at the
+gate while leaving grants listed and revocable. The daily `oauth-housekeeping` beat deletes spent
+requests, old refresh rows, orphaned access rows and clients idle 180 days.
+
+**The SPA side (OA3).** `/oauth/consent` (`pages/oauth/OAuthConsentPage.tsx`) and `/oauth/error`
+are routed only while `mcp-oauth` is on for `system` (the identity authorize reads it for when it
+sends a browser there, so a signed-in user whose own value is off still gets the page, with Deny
+only), outside the app and marketing layouts; off, they are unknown routes like any other. A logged-out visitor gets `OAuthConsentSignIn`, which opens the login
+modal in place, so the request survives sign-in. The page reads the handle, strips it from the
+address bar, and shows the redirect host large (punycode) with the full URI, a destination chip from
+the redirect alone (never "verified"), the forwarded-link warning, a name-mismatch warning, the
+supersede warning (D6), outreach unticked by default, and 7/30/90 days (default 30). Approve runs
+through `guard()`, so the server's step-up refusal opens the step-up modal and re-sends; the browser
+follows `redirect_to` only when it is the registered redirect, byte for byte, continued by a query
+(`append_query` never re-encodes a registered query, RFC 6749 §3.1.2). Replay,
+autocapture and URL queries are suppressed on `/oauth/*` (`docs/session-replay.md`). The Agents
+tab's **Connected apps** card (`useMcpOAuthGrants`) lists grants and disconnects one under step-up;
+it shows while the flag is on or any grant exists. With the flag on, the ChatGPT and claude.ai tabs
+show connector steps and the server URL instead of a token (D1); the claude.ai bearer-header
+connector stays hidden (O7). Browser events: `mcp_oauth_consent_shown`, `mcp_oauth_approved`,
+`mcp_oauth_denied` and `mcp_oauth_grant_revoked`, string properties only (`destination` is
+`chatgpt`, `claude` or `unknown`, never a host).
+
+**Install guide (OA4).** `/agents/install.md` has a "ChatGPT and claude.ai (OAuth connector)" section:
+the same steps as the Agents tab, what the consent page shows (client name in quotes, the
+destination chip and redirect host, outreach off by default, 7/30/90 days), how to disconnect, and
+that it works only once `mcp-oauth` is on for the account. Both metadata documents point
+`resource_documentation` / `service_documentation` at it.
+
+### OAuth runbook
+
+Every step is owner-run. The flag is a rollout control, never the safety control: the kill switch
+and `scripts/mcp_revoke_all.py` stay that.
+
+**Before turning it on.**
+1. `PUBLIC_BASE_URL` is an origin (no path) and is the base you pass below. A path makes every
+   OAuth path 503 and logs `ERROR` once.
+2. Confirm the flag-off state, from a checkout with the project environment (see "Smoke it" below):
+   ```
+   poetry run python scripts/mcp_oauth_smoke.py --base https://<host> --flag-off
+   ```
+   Every OAuth path must be the identical JSON 404 and the MCP 401 must be the bare `Bearer`.
+
+**Turn it on for one account.**
+1. `mcp-oauth` is provisioned at 0 %. In PostHog, add a distinct-id override for `system` (the
+   anonymous metadata, register, authorize, token and revoke paths read the flag for `system`)
+   and one for the account's `user_id`. Consent reads `mcp-oauth` AND `mcp-server-enabled` for the
+   user, so the account needs both. Never run `scripts/posthog_flags.py --apply` while overrides
+   exist.
+2. The account needs a passkey or an authenticator app: approving is a mint (O3, D2).
+3. Flags resolve by local evaluation, so allow the SDK's poll interval before testing.
+
+**Smoke it (by hand, never CI)** — `scripts/mcp_oauth_smoke.py`. It is a public OAuth client with a
+loopback redirect; a human approves on the real consent page with step-up, and nothing touches the
+database. Run it from a checkout of this repo with the project's Python environment, the one
+`poetry install` creates (`poetry run python scripts/mcp_oauth_smoke.py ...`). It needs only the
+standard library plus `httpx2`, and imports nothing from `cqc_lem`, so `PYTHONPATH=src` is not
+needed. The VPS host's system `python3` has no `httpx2`; use a project venv, or
+run it on the Mac.
+```
+# browser on the same machine: the script listens on 127.0.0.1 for the redirect
+poetry run python scripts/mcp_oauth_smoke.py --base https://<host>
+# browser elsewhere (e.g. the script on the VPS): paste the address the browser lands on,
+# within 60 s of approving. The input is hidden.
+poetry run python scripts/mcp_oauth_smoke.py --base https://<host> --paste
+```
+It checks both metadata documents (issuer equals `--base`, S256 only, auth method `none`, `iss`
+advertised, `["mcp"]`, `no-store`), the 401 challenge, DCR (a requested `client_secret_post` comes
+back `none`; a custom scheme is refused; an unregistered redirect lands on `/oauth/error`, never the
+client). It then prints an authorize URL. Approve it; the consent page shows "Unknown app" and the
+host `127.0.0.1`, which is expected for the smoke client. Then it checks:
+- a wrong PKCE verifier does not consume the code;
+- the exchange, then `initialize`, `tools/list` and `lem_whoami` with the access token;
+- refresh rotation;
+- replaying the old refresh token revokes the family (within 30 s, so INFO and no email).
+
+A second approval then checks that `POST /api/oauth/revoke` cuts the access and refresh tokens and
+that a repeat or unknown revoke is `200 {}`. `--skip-revoke-round` approves once. Each approval is a
+real grant: the account gets a "connected" email and spends one of the hour's
+`MCP_TOKEN_MINTS_PER_HOUR`. The script revokes every grant it makes, and never prints a token, code
+or verifier. Exit 0 passes, 1 means a check failed, 2 means bad usage or no approval arrived.
+
+After the smoke, run the owner client matrix (design §8.4) on the internal account, then sandbox.
+- ChatGPT developer mode: the redirect used, the DCR shape, a refresh after an hour, reconnect
+  after revoke, and supersede on reconnect.
+- claude.ai Pro and Team: `none` at DCR, per-member consent, refresh and revoke.
+- Regression: Claude Code, Codex and Cursor PAT configs still connect.
+If a connector's menus differ from the steps in `clientSnippets.ts` and `install.md`, fix both
+together; the vitest pins them to each other.
+
+**Disconnect one app.** The user disconnects it in LEM → Agents → **Connected apps** (step-up,
+`revoke_mcp_oauth_grant`). It takes effect at once: the grant, its access tokens and its refresh
+tokens are revoked together. The connector can also call `POST /api/oauth/revoke`. "Sign out
+everywhere" and an email change revoke every grant the user has.
+
+**Rollback = flag off.** Remove the `system` override (and the account overrides). With the flag
+off, every OAuth endpoint and metadata path is the JSON 404 again. The gate refuses every OAuth
+access token (`oauth_off`). Grants stay listed in Connected apps and stay revocable, so turning the
+flag back on resumes them. Confirm with `--flag-off`. To also END existing connections, not just
+suspend them, run `scripts/mcp_revoke_all.py` on the box (it revokes every grant, idle ones
+included):
+```
+cd /opt/lem
+./scripts/compose.sh exec -T celery_worker python - --reason <why> --yes < scripts/mcp_revoke_all.py
+```
+Or have
+each user disconnect. To stop new connections while existing ones keep working, use the kill
+switch: it stops register, authorize, consent approval and token, and never revoke.
+
 ## Flags
 
+`mcp-oauth` (`MCP_OAUTH_ENABLED`, #2692) gates the OAuth authorization server above.
 `mcp-server-enabled` (`MCP_SERVER_ENABLED`) gates the gate, the mint and the Agents tab;
 `mcp-server-writes` (W2) gates the write tools; `mcp-settings-writes` (`MCP_SETTINGS_WRITES_ENABLED`,
 #2800, #2803) gates the three settings tools (update, undo, request a change) on top of it, and
@@ -852,6 +1042,13 @@ If that is not enough, run the full procedure.
      `git tag --sort=-v:refname --no-contains <W2 merge commit> | head -1`. P1, W1, P2, P3 and P4
      stay, and so does W2b (#2730, the spend tools, merged first as `589c00bf`). Try the W2-only fast
      path above first: it is usually enough.
+   - **P7 OAuth broken** (#2692, the authorization server and consent page, PR #2914; read its
+     merge commit from that PR's "merged commit"): first turn `mcp-oauth` off (OAuth section,
+     "Rollback = flag off"); that is usually enough. If the release itself must go, run step 2
+     FIRST, because `mcp_revoke_all.py` also revokes every OAuth grant, then redeploy the release
+     immediately before the P7 release,
+     `git tag --sort=-v:refname --no-contains <P7 merge commit> | head -1`. An older image's token readers do not know
+     `sessions.oauth_grant_id`, so revoking first means it never meets a live OAuth session.
 
    The newest release WITHOUT a phase is
    `git tag --sort=-v:refname --no-contains <phase merge commit> | head -1`. Deploy it as in
@@ -872,6 +1069,11 @@ If that is not enough, run the full procedure.
    to an older image, which never names those columns, so no `DROP` is needed and none should be
    run. The pre-migration safety net is the database backup: `./scripts/backup.sh`, the first
    command of the redeploy above (run it before the Redeploy / Rollback workflow too).
+   P7 adds ONE more, `V20261202185526__add_mcp_oauth_tables.sql`: the tables `oauth_clients`,
+   `oauth_grants`, `oauth_refresh_tokens` and `oauth_authorization_requests`, plus the NULLable
+   column `sessions.oauth_grant_id`. It is additive too, a rollback does not revert it, an older
+   image never reads those tables or that column, and no `DROP` is needed. The same backup is the
+   safety net.
 4. **Check health.** `curl -fsS https://app.<domain>/health`. `/health` stays 200 even when the MCP
    session manager fails to start, because the MCP lifespan fails open, so a non-200 means
    something other than MCP is wrong. Leave the kill switch on until the fix ships. Removing the
