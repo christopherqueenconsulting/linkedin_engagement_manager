@@ -181,10 +181,18 @@ def test_cohort_counter_is_atomic_under_concurrency(api_client):
 
     def _claim(user_id: int):
         barrier.wait()
-        with patch(f"{_MAIN}.get_session_user_id", return_value=user_id):
-            results.append(trial_extend_endpoint(TrialExtendRequest(session_token=f"tok{user_id}")))
+        results.append(trial_extend_endpoint(TrialExtendRequest(session_token=f"tok{user_id}")))
 
+    def _user_for(session_token=None):
+        return int(session_token.removeprefix("tok"))
+
+    # ONE patch, entered and exited on this thread, that resolves each claim's own token (#2823). A
+    # `patch` per worker thread raced: each saved whatever was installed when it entered, so the
+    # threads restored each other's mocks out of order and left one on `api.main` for the rest of
+    # the xdist worker. Every later file on that worker then resolved its real session to a user
+    # id from 1-8, which is how the MCP write and read tests wrote and read the wrong account.
     with patch("cqc_lem.platform.db.connection.get_db_connection", side_effect=lambda: _Conn(store)), \
+            patch(f"{_MAIN}.get_session_user_id", side_effect=_user_for), \
             patch(f"{_ENV}.EARLY_ADOPTER_TRIAL_ENABLED", True), \
             patch(f"{_ENV}.EARLY_ADOPTER_TRIAL_DAYS", 60), \
             patch(f"{_ENV}.EARLY_ADOPTER_P0_SLOTS", 2), \
