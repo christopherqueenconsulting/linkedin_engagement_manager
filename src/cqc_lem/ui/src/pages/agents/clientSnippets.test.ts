@@ -737,6 +737,24 @@ describe('the hosted install guide matches the snippet builder (#2799)', () => {
     }
   })
 
+  it('T3 Code: closes other Claude processes, quits, adds, then checks the entry after a new thread', () => {
+    const t3 = guide.slice(guide.indexOf('### T3 Code thread'), guide.indexOf('### Generic'))
+    const order = ['close every other Claude Code process', 'Cmd-Q',
+      'CLAUDE_CONFIG_DIR="<config dir>" claude mcp add', "$env:CLAUDE_CONFIG_DIR='<config dir>'; claude mcp add",
+      'launchctl setenv LEM_MCP_TOKEN', 'start one new thread, wait about 10 seconds',
+      'CLAUDE_CONFIG_DIR="<config dir>" claude mcp get lem']
+    const at = order.map((needle) => t3.indexOf(needle))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect([...at].sort((x, y) => x - y)).toEqual(at)
+    // An explicit ~/.claude reads ~/.claude/.claude.json, not the unset default ~/.claude.json.
+    expect(t3).toContain('Do not set it to `~/.claude`')
+    // The empty-config-dir branch, the success reading and the undo path stay in the section.
+    expect(t3).toContain('Config dir empty: `claude mcp get lem`')
+    expect(t3).toContain('Only `No MCP server named "lem"` means the entry is gone')
+    expect(t3).toContain('claude mcp remove lem --scope user')
+    expect(t3).toContain('Do not collect the token in this thread')
+  })
+
   it('holds no token and states the rules', () => {
     expect(guide).not.toMatch(/lem_mcp_/)
     for (const needle of ['request_secret', 'launchctl setenv LEM_MCP_TOKEN', 'lem_whoami', 'revoke']) {
