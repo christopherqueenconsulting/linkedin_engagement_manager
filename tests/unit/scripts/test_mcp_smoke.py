@@ -10,6 +10,7 @@ import io
 import json
 from pathlib import Path
 from typing import Any, Optional
+from unittest.mock import patch
 
 import httpx2
 import pytest
@@ -270,9 +271,11 @@ def test_write_needs_a_recipient_and_an_account_kind(extra: tuple) -> None:
 # --- the optional settings round trip (#2800) ---------------------------------------------------------
 
 
-def _settings_server(scope: str = "mcp", listed: bool = True, restores: bool = True) -> tuple:
+def _settings_server(scope: str = "mcp", listed: bool = True, restores: bool = True,
+                     applies_raise: bool = False, stored_cap: int = 10,
+                     ceiling: Optional[int] = None, sticky_cap: bool = False) -> tuple:
     """A fake server whose tone really changes and (when `restores`) really comes back on undo."""
-    state = {"tone": "warm"}
+    state: dict[str, Any] = {"tone": "warm", "max_comments_per_day": stored_cap}
     names = [s.name for s in tools_for_scope(scope) if listed or not s.flag]
     seen: list[dict] = []
 
@@ -295,10 +298,26 @@ def _settings_server(scope: str = "mcp", listed: bool = True, restores: bool = T
         elif name == "lem_list_posts":
             result = {"structuredContent": {"posts": [{"post_id": 4}]}}
         elif name == "lem_get_engagement_settings":
-            result = {"structuredContent": {"preferences": {"tone": state["tone"]}}}
+            result = {"structuredContent": {"preferences": dict(state)}}
         elif name == "lem_update_settings":
-            if "max_comments_per_day" in args.get("changes", {}):
+            changes = args.get("changes", {})
+            if "max_queued_drafts" in changes:
                 result = _error("cap_not_editable")
+            elif "max_comments_per_day" in changes:
+                # Like the server: clamp to the plan ceiling first, then decide raise or not.
+                before = state["max_comments_per_day"]
+                value = changes["max_comments_per_day"]
+                value = min(value, ceiling) if ceiling is not None else value
+                if value == before:
+                    result = {"structuredContent": {"changed": {}, "unchanged": ["max_comments_per_day"]}}
+                elif value > before and not (args.get("acknowledge_risk") or applies_raise):
+                    result = _error("cap_raise_needs_acknowledgement")
+                elif sticky_cap and value < before:
+                    result = {"structuredContent": {"changed": {}}}  # a set-back that silently fails
+                else:
+                    state["max_comments_per_day"] = value
+                    result = {"structuredContent": {"changed": {"max_comments_per_day": {
+                        "before": before, "after": value}}}}
             elif "connection_request_mode" in args.get("changes", {}):
                 result = _error("needs_change_request")
             else:
@@ -325,7 +344,8 @@ def test_the_settings_round_trip_passes_on_a_healthy_server() -> None:
     code, text = _run(client, "--settings")
     assert code == 0, text
     assert "[PASS] lem_update_settings changes tone and reports before/after" in text
-    assert "[PASS] a daily cap is refused" in text
+    assert "[PASS] a non-editable cap is refused" in text
+    assert "[PASS] a cap raise without acknowledge_risk is refused" in text
     assert "[PASS] a gate change is refused toward lem_request_settings_change" in text
     assert "[PASS] a non-gate field cannot be requested" in text
     assert "[PASS] tone is back to its old value" in text
@@ -339,6 +359,56 @@ def test_the_smoke_never_files_a_change_request() -> None:
         params = body.get("params") or {}
         if params.get("name") == "lem_request_settings_change":
             assert set(params["arguments"]["changes"]) == {"tone"}, "only a refused, non-gate probe"
+
+
+def test_the_cap_probe_never_lowers_a_cap_or_acknowledges_risk() -> None:
+    """Since #2801 a lowering is applied, so a lowering probe would change the account's real cap."""
+    client, seen = _settings_server()
+    _run(client, "--settings")
+    probes = [b["params"]["arguments"] for b in _settings_calls(seen)
+              if "max_comments_per_day" in b["params"]["arguments"]["changes"]]
+    assert probes == [{"changes": {"max_comments_per_day": 11}}]
+
+
+def test_a_cap_raise_that_lands_fails_and_is_set_back() -> None:
+    client, seen = _settings_server(applies_raise=True)
+    code, text = _run(client, "--settings")
+    assert code == 1
+    assert "[FAIL] a cap raise without acknowledge_risk is refused" in text
+    caps = [b["params"]["arguments"]["changes"] for b in _settings_calls(seen)
+            if "max_comments_per_day" in b["params"]["arguments"]["changes"]]
+    assert caps == [{"max_comments_per_day": 11}, {"max_comments_per_day": 10}]
+
+
+def _cap_writes(seen: list) -> list:
+    return [b["params"]["arguments"]["changes"] for b in _settings_calls(seen)
+            if "max_comments_per_day" in b["params"]["arguments"]["changes"]]
+
+
+@pytest.mark.parametrize("stored", [25, 40])
+def test_a_cap_at_or_above_the_ceiling_is_never_probed(stored: int) -> None:
+    """At the ceiling +1 is a no-op; above it the server's clamp would turn +1 into a LOWERING."""
+    client, seen = _settings_server(stored_cap=stored, ceiling=25)
+    with patch.object(smoke, "_comment_cap_ceiling", return_value=25):
+        code, text = _run(client, "--settings")
+    assert code == 0, text
+    assert "[SKIP] cap raise check - max_comments_per_day not probed" in text
+    assert _cap_writes(seen) == [], "no cap write is sent at all"
+
+
+def test_an_unknown_ceiling_skips_the_probe() -> None:
+    client, seen = _settings_server()
+    with patch.object(smoke, "_comment_cap_ceiling", return_value=None):
+        code, text = _run(client, "--settings")
+    assert code == 0, text
+    assert "its ceiling is unknown" in text and _cap_writes(seen) == []
+
+
+def test_a_set_back_that_does_not_restore_prints_an_action_line() -> None:
+    client, seen = _settings_server(applies_raise=True, ceiling=None, sticky_cap=True)
+    code, text = _run(client, "--settings")
+    assert code == 1
+    assert "[ACTION] max_comments_per_day is 11; set it back to 10" in text
 
 
 def test_a_settings_undo_that_does_not_restore_fails() -> None:
