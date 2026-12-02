@@ -338,7 +338,15 @@ def auto_publish_edition(self, edition_id: int):
                   user_id=user_id, task_name="auto_publish_edition", edition_id=edition_id)
         return lane_result(TaskOutcome.NO_OP, f"Skipped edition {edition_id} — rate limited")
     except Exception as e:
-        log_error("Error getting profile for newsletter edition", exc=e, user_id=user_id, task_name="auto_publish_edition")
+        if isinstance(e, TimeoutException) and "Finding Username Field" in str(e):
+            # DEBUG: `login_to_linkedin` already warned with the page it saw; an ERROR here filed a
+            # second `$exception` for the same event. The edition's status is untouched, so the next
+            # hourly beat retries it (#2905).
+            log_debug(f"Newsletter edition {edition_id} publish skipped — LinkedIn login did not complete",
+                      exc=e, user_id=user_id, task_name="auto_publish_edition", edition_id=edition_id)
+        else:
+            log_error("Error getting profile for newsletter edition", exc=e, user_id=user_id,
+                      task_name="auto_publish_edition")
         return lane_result(TaskOutcome.FAILED, f"Failed to start newsletter edition: {e}", cause=e)
     failure = None
     unrecorded = None
