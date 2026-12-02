@@ -793,9 +793,9 @@ and `scripts/mcp_revoke_all.py` stay that.
 **Before turning it on.**
 1. `PUBLIC_BASE_URL` is an origin (no path) and is the base you pass below. A path makes every
    OAuth path 503 and logs `ERROR` once.
-2. Confirm the flag-off state, from anywhere:
+2. Confirm the flag-off state, from a checkout with the project environment (see "Smoke it" below):
    ```
-   python scripts/mcp_oauth_smoke.py --base https://<host> --flag-off
+   poetry run python scripts/mcp_oauth_smoke.py --base https://<host> --flag-off
    ```
    Every OAuth path must be the identical JSON 404 and the MCP 401 must be the bare `Bearer`.
 
@@ -817,10 +817,10 @@ needed. The VPS host's system `python3` has no `httpx2`; use a project venv, or
 run it on the Mac.
 ```
 # browser on the same machine: the script listens on 127.0.0.1 for the redirect
-python scripts/mcp_oauth_smoke.py --base https://<host>
+poetry run python scripts/mcp_oauth_smoke.py --base https://<host>
 # browser elsewhere (e.g. the script on the VPS): paste the address the browser lands on,
 # within 60 s of approving. The input is hidden.
-python scripts/mcp_oauth_smoke.py --base https://<host> --paste
+poetry run python scripts/mcp_oauth_smoke.py --base https://<host> --paste
 ```
 It checks both metadata documents (issuer equals `--base`, S256 only, auth method `none`, `iss`
 advertised, `["mcp"]`, `no-store`), the 401 challenge, DCR (a requested `client_secret_post` comes
@@ -1019,10 +1019,12 @@ If that is not enough, run the full procedure.
      `git tag --sort=-v:refname --no-contains <W2 merge commit> | head -1`. P1, W1, P2, P3 and P4
      stay, and so does W2b (#2730, the spend tools, merged first as `589c00bf`). Try the W2-only fast
      path above first: it is usually enough.
-   - **P7 OAuth broken** (#2692, the authorization server and consent page): first turn `mcp-oauth`
-     off (OAuth section, "Rollback = flag off"); that is usually enough. If the release itself must
-     go, run step 2 FIRST, because `mcp_revoke_all.py` also revokes every OAuth grant, then redeploy
-     the release immediately before the P7 release. An older image's token readers do not know
+   - **P7 OAuth broken** (#2692, the authorization server and consent page, PR #2914; read its
+     merge commit from that PR's "merged commit"): first turn `mcp-oauth` off (OAuth section,
+     "Rollback = flag off"); that is usually enough. If the release itself must go, run step 2
+     FIRST, because `mcp_revoke_all.py` also revokes every OAuth grant, then redeploy the release
+     immediately before the P7 release,
+     `git tag --sort=-v:refname --no-contains <P7 merge commit> | head -1`. An older image's token readers do not know
      `sessions.oauth_grant_id`, so revoking first means it never meets a live OAuth session.
 
    The newest release WITHOUT a phase is
