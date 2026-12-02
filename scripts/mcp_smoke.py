@@ -28,10 +28,11 @@ does, and exits non-zero on the first mismatch it reports (it keeps going to rep
    marker value, check the diff, check that a non-editable cap is refused and that raising a daily
    cap without `acknowledge_risk` is refused (#2801), undo, and check `tone` is back. It writes the
    account's real setting and puts it back; skipped when the tools are not listed. It never asks to
-   LOWER a cap: since #2801 a lowering is applied, so a lowering probe would change the account. A
-   cap already at the plan ceiling makes the raise probe a no-op (SKIP). A raise that lands is a
-   failure and is set back at once. A stored cap above the ceiling, which the clamp would lower, is
-   a failure whose output names the old value. It
+   LOWER a cap: since #2801 a lowering is applied, so a lowering probe would change the account. The
+   raise probe (+1) is sent only while the stored cap is below the ceiling this checkout defines, so
+   the server's clamp can never turn it into a lowering. At or above the ceiling, or outside the
+   repo, the check is skipped and nothing is sent. A raise that lands fails the check and is set back
+   and re-read; any value left changed prints an `[ACTION]` line. It
    also checks the change-request path WITHOUT filing one (#2803): a gate change through
    `lem_update_settings` is refused naming `lem_request_settings_change`, and a non-gate field sent to
    `lem_request_settings_change` is refused. No agent tool can approve, so a smoke-filed request would
@@ -297,48 +298,65 @@ def run_settings_checks(smoke: Smoke, token: str) -> None:
     smoke.check((after.get("tone") or None) == (original or None), "tone is back to its old value")
 
 
+def _comment_cap_ceiling() -> Optional[int]:
+    """The server's `max_comments_per_day` ceiling, from this checkout; None outside the repo."""
+    try:
+        from cqc_lem.utilities.comment_ramp import HARD_MAX_COMMENTS_PER_DAY
+    except Exception:  # noqa: BLE001 - outside the repo the ceiling is unknown, so the probe is skipped
+        return None
+    return int(HARD_MAX_COMMENTS_PER_DAY)
+
+
+def _stored_comment_cap(smoke: Smoke, token: str) -> Any:
+    settings = smoke.tool(token, "lem_get_engagement_settings") or {}
+    return (settings.get("preferences") or {}).get("max_comments_per_day")
+
+
 def _check_cap_raise_refused(smoke: Smoke, token: str, cap: Any) -> None:
     """A daily-cap RAISE without `acknowledge_risk` must be refused before anything is written (#2801).
 
-    The probe asks for the current value plus one, never a lowering, because a lowering is applied.
-    The server clamps a cap to the plan ceiling BEFORE it decides whether a change is a raise, so the
-    answer is read three ways:
-    - refused with `cap_raise_needs_acknowledgement`: pass;
-    - applied with no change to the cap: the cap is already at the ceiling, so the probe was not a
-      raise and proves nothing (SKIP);
-    - applied with a change: a fail. A real raise is set back at once. If the stored cap was ABOVE
-      the ceiling (left over from a plan change), the clamp turned the probe into a lowering. MCP
-      cannot restore a value above the ceiling, so the script prints the old value for the user to
-      check in LEM -> Account.
+    The server clamps a cap to its ceiling BEFORE it decides whether a change is a raise. So the probe
+    (the current value plus one) is sent only when the stored cap is below the ceiling this checkout
+    defines (`HARD_MAX_COMMENTS_PER_DAY`, the same constant the server clamps to). Below it, +1 is a
+    real raise and can never be clamped into a lowering. At or above it, or when the ceiling is
+    unknown, the check is skipped and nothing is sent. Run the script from a checkout of the deployed
+    release so the two constants agree.
+
+    If the probe is not refused, the stored cap is re-read: only a value above the original counts as
+    a landed raise, which fails the check and is set back, and the set-back is re-read too. Anything
+    that does not end at the original value prints an `[ACTION]` line naming it.
     """
     if not isinstance(cap, int) or isinstance(cap, bool):
         smoke.out.write(f"[SKIP] cap raise check - max_comments_per_day unreadable: {cap!r}\n")
         return
+    ceiling = _comment_cap_ceiling()
+    if ceiling is None or cap >= ceiling:
+        why = "its ceiling is unknown outside the repo" if ceiling is None else \
+            f"it is already at or above the ceiling ({cap} >= {ceiling}), so +1 would not be a raise"
+        smoke.out.write(f"[SKIP] cap raise check - max_comments_per_day not probed: {why}\n")
+        return
     result = smoke.result(token, "tools/call", {"name": "lem_update_settings", "arguments": {
         "changes": {"max_comments_per_day": cap + 1}}}) or {}
-    structured = result.get("structuredContent") or {}
     if result.get("isError") or not result:
-        code = (structured.get("error") or {}).get("code")
+        code = ((result.get("structuredContent") or {}).get("error") or {}).get("code")
         smoke.check(code == "cap_raise_needs_acknowledgement",
                     "a cap raise without acknowledge_risk is refused", str(code))
         return
-    moved = (structured.get("changed") or {}).get("max_comments_per_day")
-    if not moved:
-        smoke.out.write("[SKIP] cap raise check - max_comments_per_day is already at the plan "
-                        "ceiling, so the probe was clamped to it and changed nothing\n")
+    now = _stored_comment_cap(smoke, token)
+    if now == cap:
+        smoke.out.write("[SKIP] cap raise check - the probe was applied but the stored cap did not "
+                        "change\n")
         return
-    after = moved.get("after")
-    if isinstance(after, int) and after < cap:
-        smoke.check(False, "a cap raise without acknowledge_risk is refused",
-                    f"the stored cap {cap} was above the plan ceiling, and the clamped probe "
-                    f"LOWERED it to {after}")
-        smoke.out.write(f"       max_comments_per_day was {cap} and is now {after}. MCP cannot set a "
-                        "cap above the plan ceiling, so check it in LEM -> Account.\n")
-        return
-    smoke.check(False, "a cap raise without acknowledge_risk is refused", "the raise LANDED")
-    smoke.tool(token, "lem_update_settings", {"changes": {"max_comments_per_day": cap}})
-    smoke.out.write(f"       the raise LANDED; max_comments_per_day set back to {cap}. Check it "
-                    "in LEM -> Account.\n")
+    smoke.check(False, "a cap raise without acknowledge_risk is refused",
+                f"the probe was applied: max_comments_per_day went from {cap} to {now}")
+    if isinstance(now, int) and now > cap:
+        smoke.tool(token, "lem_update_settings", {"changes": {"max_comments_per_day": cap}})
+        now = _stored_comment_cap(smoke, token)
+    if now != cap:
+        smoke.out.write(f"[ACTION] max_comments_per_day is {now!r}; set it back to {cap} in "
+                        "LEM -> Account.\n")
+    else:
+        smoke.out.write(f"       max_comments_per_day set back to {cap}.\n")
 
 
 def run_refusal_checks(smoke: Smoke, throwaway: Optional[str],

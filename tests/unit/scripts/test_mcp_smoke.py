@@ -10,6 +10,7 @@ import io
 import json
 from pathlib import Path
 from typing import Any, Optional
+from unittest.mock import patch
 
 import httpx2
 import pytest
@@ -272,7 +273,7 @@ def test_write_needs_a_recipient_and_an_account_kind(extra: tuple) -> None:
 
 def _settings_server(scope: str = "mcp", listed: bool = True, restores: bool = True,
                      applies_raise: bool = False, stored_cap: int = 10,
-                     ceiling: Optional[int] = None) -> tuple:
+                     ceiling: Optional[int] = None, sticky_cap: bool = False) -> tuple:
     """A fake server whose tone really changes and (when `restores`) really comes back on undo."""
     state: dict[str, Any] = {"tone": "warm", "max_comments_per_day": stored_cap}
     names = [s.name for s in tools_for_scope(scope) if listed or not s.flag]
@@ -311,6 +312,8 @@ def _settings_server(scope: str = "mcp", listed: bool = True, restores: bool = T
                     result = {"structuredContent": {"changed": {}, "unchanged": ["max_comments_per_day"]}}
                 elif value > before and not (args.get("acknowledge_risk") or applies_raise):
                     result = _error("cap_raise_needs_acknowledgement")
+                elif sticky_cap and value < before:
+                    result = {"structuredContent": {"changed": {}}}  # a set-back that silently fails
                 else:
                     state["max_comments_per_day"] = value
                     result = {"structuredContent": {"changed": {"max_comments_per_day": {
@@ -377,24 +380,35 @@ def test_a_cap_raise_that_lands_fails_and_is_set_back() -> None:
     assert caps == [{"max_comments_per_day": 11}, {"max_comments_per_day": 10}]
 
 
-def test_a_cap_already_at_the_ceiling_is_a_skip_not_a_failure() -> None:
-    client, seen = _settings_server(stored_cap=10, ceiling=10)
-    code, text = _run(client, "--settings")
-    assert code == 0, text
-    assert "[SKIP] cap raise check - max_comments_per_day is already at the plan ceiling" in text
-    caps = [b["params"]["arguments"]["changes"] for b in _settings_calls(seen)
+def _cap_writes(seen: list) -> list:
+    return [b["params"]["arguments"]["changes"] for b in _settings_calls(seen)
             if "max_comments_per_day" in b["params"]["arguments"]["changes"]]
-    assert caps == [{"max_comments_per_day": 11}], "no set-back write after a no-op"
 
 
-def test_a_cap_above_the_ceiling_that_the_probe_lowers_fails_loudly() -> None:
-    client, seen = _settings_server(stored_cap=40, ceiling=25)
+@pytest.mark.parametrize("stored", [25, 40])
+def test_a_cap_at_or_above_the_ceiling_is_never_probed(stored: int) -> None:
+    """At the ceiling +1 is a no-op; above it the server's clamp would turn +1 into a LOWERING."""
+    client, seen = _settings_server(stored_cap=stored, ceiling=25)
+    with patch.object(smoke, "_comment_cap_ceiling", return_value=25):
+        code, text = _run(client, "--settings")
+    assert code == 0, text
+    assert "[SKIP] cap raise check - max_comments_per_day not probed" in text
+    assert _cap_writes(seen) == [], "no cap write is sent at all"
+
+
+def test_an_unknown_ceiling_skips_the_probe() -> None:
+    client, seen = _settings_server()
+    with patch.object(smoke, "_comment_cap_ceiling", return_value=None):
+        code, text = _run(client, "--settings")
+    assert code == 0, text
+    assert "its ceiling is unknown" in text and _cap_writes(seen) == []
+
+
+def test_a_set_back_that_does_not_restore_prints_an_action_line() -> None:
+    client, seen = _settings_server(applies_raise=True, ceiling=None, sticky_cap=True)
     code, text = _run(client, "--settings")
     assert code == 1
-    assert "LOWERED it to 25" in text and "was 40 and is now 25" in text
-    caps = [b["params"]["arguments"]["changes"] for b in _settings_calls(seen)
-            if "max_comments_per_day" in b["params"]["arguments"]["changes"]]
-    assert caps == [{"max_comments_per_day": 41}], "no write that the ceiling would clamp again"
+    assert "[ACTION] max_comments_per_day is 11; set it back to 10" in text
 
 
 def test_a_settings_undo_that_does_not_restore_fails() -> None:
