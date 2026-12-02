@@ -464,3 +464,9 @@ def test_no_sql_in_the_oauth_repository_uses_now() -> None:
                and n.value.lstrip().split(" ")[0] in ("SELECT", "UPDATE", "INSERT", "DELETE")]
     assert strings, "the walk found no SQL"
     assert not any("NOW()" in s.upper() for s in strings)
+
+
+def test_a_non_ascii_redirect_is_compared_not_crashed(fake_cursor: Any) -> None:
+    """`hmac.compare_digest` raises TypeError on a non-ASCII `str`; the repository compares bytes."""
+    out, cursor, _ = _exchange(fake_cursor, [_request(), _grant()], redirect="https://münchen.example/cb")
+    assert out.outcome == "invalid_grant" and _writes(cursor) == []

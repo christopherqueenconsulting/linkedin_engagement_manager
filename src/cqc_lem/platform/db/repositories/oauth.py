@@ -105,6 +105,11 @@ def _json_list(raw: Any) -> list:
     return []
 
 
+def _same(stored: Any, presented: str) -> bool:
+    """Constant-time string equality. Bytes, because `compare_digest` refuses non-ASCII `str`."""
+    return compare_digest(str(stored).encode("utf-8"), str(presented).encode("utf-8"))
+
+
 def scope_set(scope: str) -> frozenset[str]:
     """The scopes a grant of `scope` covers: `mcp_outreach` implies `mcp`."""
     if scope == SESSION_SCOPE_MCP_OUTREACH:
@@ -352,7 +357,9 @@ def approve_authorization_request(handle_hash: str, user_id: int, scope: str, tt
                 "SELECT r.id, r.client_id, r.redirect_uri, r.state, r.resource, c.client_name "
                 "FROM oauth_authorization_requests r JOIN oauth_clients c "
                 "ON c.client_id = r.client_id WHERE r.handle_hash = %s AND r.status = %s "
-                "AND r.expires_at > %s AND c.disabled_at IS NULL FOR UPDATE",
+                # `OF r`: the client row is NOT locked here. A refresh locks grant then client, so
+                # locking the client before the grants below would invert that order.
+                "AND r.expires_at > %s AND c.disabled_at IS NULL FOR UPDATE OF r",
                 (handle_hash, REQUEST_PENDING, now),
             )
             request = cursor.fetchone()
@@ -523,9 +530,9 @@ def exchange_authorization_code(code_hash: str, client_id: str, redirect_uri: st
             if (request["status"] != REQUEST_APPROVED or code_expires is None
                     or code_expires <= now):
                 return TokenOutcome("invalid_grant")
-            if (not compare_digest(str(request["client_id"]), client_id)
-                    or not compare_digest(str(request["redirect_uri"]), redirect_uri)
-                    or not compare_digest(str(request["code_challenge"]), challenge_from_verifier)):
+            if (not _same(request["client_id"], client_id)
+                    or not _same(request["redirect_uri"], redirect_uri)
+                    or not _same(request["code_challenge"], challenge_from_verifier)):
                 return TokenOutcome("invalid_grant")
             grant = _lock_grant(cursor, int(request["grant_id"]))
             if not grant or not _grant_live(grant, now):
@@ -581,7 +588,7 @@ def rotate_refresh_token(token_hash: str, client_id: str, requested_scope: Optio
             if not grant or not token:
                 return TokenOutcome("invalid_grant")
             token = dict(token)
-            if not compare_digest(str(grant["client_id"]), client_id):
+            if not _same(grant["client_id"], client_id):
                 return TokenOutcome("invalid_grant")
             if not _grant_live(grant, now):
                 return TokenOutcome("invalid_grant")
@@ -697,7 +704,7 @@ def revoke_grant_by_token(client_id: Optional[str], token: str, reason: str = "c
             if client_id is not None:
                 cursor.execute("SELECT client_id FROM oauth_grants WHERE id = %s", (grant_id,))
                 owner = cursor.fetchone()
-                if not owner or not compare_digest(str(owner["client_id"]), client_id):
+                if not owner or not _same(owner["client_id"], client_id):
                     return None
             revoked = _revoke_grants(cursor, "id = %s", (grant_id,), reason, now)
     except mysql.connector.Error as err:

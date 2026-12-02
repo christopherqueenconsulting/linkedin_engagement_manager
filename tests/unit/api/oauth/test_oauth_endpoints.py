@@ -52,13 +52,16 @@ class TestFlagOff:
         ("GET", "/api/oauth/authorize?client_id=x"), ("POST", "/api/oauth/register"),
         ("POST", "/api/oauth/token"), ("POST", "/api/oauth/revoke"),
         ("GET", "/api/oauth/consent?request=" + "h" * 43),
+        ("POST", "/api/oauth/consent"),
     ])
     def test_every_endpoint_is_the_same_404(self, api_client: Any, method: str, path: str) -> None:
         with patch(f"{_A}.get_oauth_client") as lookup, patch(f"{_R}.register_oauth_client") as reg:
-            resp = api_client.request(method, path)
+            # A well-formed consent body, so the answer is the flag's 404 and not body validation.
+            body = ({"session_token": "t", "request": "h" * 43, "decision": "deny"}
+                    if path == "/api/oauth/consent" else None)
+            resp = api_client.request(method, path, json=body)
         assert resp.status_code == 404
-        if not path.startswith("/api/oauth/consent"):
-            assert resp.content == _404
+        assert resp.content == _404
         lookup.assert_not_called()
         reg.assert_not_called()
 

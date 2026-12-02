@@ -130,15 +130,6 @@ def _user_enabled(user_id: int) -> bool:
     return flag_enabled(MCP_OAUTH, user_id) and flag_enabled(MCP_SERVER, user_id)
 
 
-def _flag_or_404() -> str:
-    iss, refusal = preamble_sync()
-    if refusal is not None:
-        raise HTTPException(status_code=refusal.status_code,
-                            detail="Not Found" if refusal.status_code == 404 else
-                            "The authorization server is unavailable.")
-    return iss
-
-
 @router.get("/consent", responses={
     200: {"description": "What the consent page shows for this request"},
     401: {"description": "Invalid or expired session"},
@@ -151,7 +142,9 @@ def oauth_consent_info(handle: str = Query(alias="request", min_length=16, max_l
                        session_token: SessionTokenField = None,
                        http_request: Request = None) -> JSONResponse:  # type: ignore[assignment]
     """The consent page's read: the client, where the code goes, the account, and the choices."""
-    _flag_or_404()
+    _iss, refusal = preamble_sync()
+    if refusal is not None:
+        return refusal
     user_id = _main.get_session_user_id(session_token)
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid or expired session")
@@ -228,7 +221,9 @@ def _require_mint(user_id: int, session_token: Optional[str], http_request: Opti
 def oauth_consent_decide(request: OAuthConsentDecision,
                          http_request: Request = None) -> JSONResponse:  # type: ignore[assignment]
     """Approve or deny a pending request. Approve is a mint: strong factor, step-up, email."""
-    iss = _flag_or_404()
+    iss, refusal = preamble_sync()
+    if refusal is not None:
+        return refusal
     user_id = _main.get_session_user_id(request.session_token)
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid or expired session")
