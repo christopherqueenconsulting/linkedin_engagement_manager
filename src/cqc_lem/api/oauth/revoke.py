@@ -10,8 +10,10 @@ from fastapi.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from cqc_lem.api.mcp.limits import LimitsUnavailable, consume_oauth_bucket
 from cqc_lem.api.oauth.common import (
     BodyTooLarge,
+    client_ip,
     media_type,
     oauth_error,
     preamble,
@@ -22,6 +24,9 @@ from cqc_lem.api.oauth.token import TOKEN_BODY_MAX, _basic_credentials, _ClientA
 from cqc_lem.utilities.db import OAuthStoreUnavailable, revoke_grant_by_token
 from cqc_lem.utilities.logger import log_debug
 from cqc_lem.utilities.observability import track_mcp_oauth
+
+# Per address, so a token-guessing loop cannot hammer the grant table through revocation.
+REVOKE_PER_IP_PER_MIN = 120
 
 
 @router.post("/revoke", include_in_schema=False)
@@ -48,6 +53,16 @@ async def oauth_revoke(request: Request) -> JSONResponse:
     token = form.get("token") or ""
     if not token:
         return oauth_error(400, "invalid_request", "token is required.")
+    try:
+        allowed = await run_in_threadpool(consume_oauth_bucket, "revoke_ip", client_ip(request),
+                                          REVOKE_PER_IP_PER_MIN, 60)
+    except LimitsUnavailable:
+        # Redis never blocks revocation: with the limiter down, the revoke still runs.
+        allowed = True
+    if not allowed:
+        log_debug("MCP OAuth revoke refused: rate limited")
+        return oauth_error(429, "temporarily_unavailable", "Too many requests.",
+                           headers={"Retry-After": "60"})
     try:
         revoked = await run_in_threadpool(revoke_grant_by_token, client_id, token, "client")
     except OAuthStoreUnavailable:

@@ -493,6 +493,29 @@ class TestToken:
             _token(api_client, {}, query="?refresh_token=leaked")
         warn.assert_called_once()
 
+    def test_an_exposed_refresh_token_over_the_address_limit_is_429_with_no_db_call(
+            self, api_client: Any) -> None:
+        with patch(f"{_T}.consume_oauth_bucket", return_value=False), \
+                patch(f"{_T}.revoke_grant_by_token") as revoke:
+            resp = _token(api_client, {}, query="?refresh_token=leaked")
+        assert resp.status_code == 429 and resp.headers["Retry-After"] == "60"
+        revoke.assert_not_called()
+
+    def test_an_exposed_refresh_token_that_misses_counts_as_a_failure(self, api_client: Any) -> None:
+        with patch(f"{_T}.revoke_grant_by_token", return_value=None), \
+                patch(f"{_T}.record_oauth_failure") as failure:
+            resp = _token(api_client, {}, query="?refresh_token=guess")
+        assert resp.status_code == 400
+        failure.assert_called_once()
+
+    def test_an_exposed_refresh_token_is_still_revoked_with_redis_down(self, api_client: Any,
+                                                                      fake_redis: Any) -> None:
+        fake_redis.raises = True
+        with patch(f"{_T}.revoke_grant_by_token", return_value={"id": 9}) as revoke:
+            resp = _token(api_client, {}, query="?refresh_token=leaked")
+        assert resp.status_code == 400
+        revoke.assert_called_once_with(None, "leaked", "exposed")
+
     def test_repeated_parameters_are_refused(self, api_client: Any, exchange: MagicMock) -> None:
         resp = api_client.post("/api/oauth/token", content=b"grant_type=a&grant_type=b",
                                headers=_FORM)
@@ -545,6 +568,13 @@ class TestRevoke:
                                    data={"token": "t", "client_id": CLIENT_ID}, headers=_FORM)
         assert resp.status_code == 200 and resp.json() == {}
         assert rev.call_args.args[0] == CLIENT_ID
+
+    def test_per_address_limit(self, api_client: Any) -> None:
+        with patch(f"{_V}.revoke_grant_by_token", return_value=None) as rev:
+            codes = [api_client.post("/api/oauth/revoke", data={"token": f"t{i}"},
+                                     headers=_FORM).status_code for i in range(121)]
+        assert codes[:120] == [200] * 120 and codes[120] == 429
+        assert rev.call_count == 120
 
     def test_a_secret_is_refused(self, api_client: Any) -> None:
         with patch(f"{_V}.revoke_grant_by_token") as rev:

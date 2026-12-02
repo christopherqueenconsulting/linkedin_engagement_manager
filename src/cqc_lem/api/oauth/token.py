@@ -139,11 +139,29 @@ async def _exposed_query_secret(request: Request) -> Optional[JSONResponse]:
     present = sorted(name for name in _QUERY_SECRETS if name in query)
     if not present:
         return None
-    revoked = 0
-    for value in query.getlist("refresh_token")[:2]:
+    ip = client_ip(request)
+    values = [value for value in query.getlist("refresh_token")[:2] if value]
+    if values:
+        # The same per-address limits as the body path, before any DB call. They fail OPEN here:
+        # with Redis down, a leaked refresh token must still be revoked.
         try:
-            if value and await run_in_threadpool(revoke_grant_by_token, None, value, "exposed"):
+            limited = (not await run_in_threadpool(consume_oauth_bucket, "token_ip", ip,
+                                                   TOKEN_PER_IP_PER_MIN, 60)
+                       or await run_in_threadpool(oauth_failures_exceeded, ip,
+                                                  TOKEN_FAILURES_PER_IP_PER_MIN))
+        except LimitsUnavailable:
+            limited = False
+        if limited:
+            log_debug("MCP OAuth token refused: rate limited (credential in query string)")
+            return oauth_error(429, "temporarily_unavailable", "Too many requests.",
+                               headers={"Retry-After": "60"})
+    revoked = 0
+    for value in values:
+        try:
+            if await run_in_threadpool(revoke_grant_by_token, None, value, "exposed"):
                 revoked += 1
+            else:
+                await run_in_threadpool(record_oauth_failure, ip)
         except OAuthStoreUnavailable:
             # The store is down, so this token cannot be revoked now. The request is refused below
             # either way; the store outage is logged where it is raised.

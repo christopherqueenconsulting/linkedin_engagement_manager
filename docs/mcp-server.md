@@ -755,8 +755,8 @@ anonymous paths read the flag for `system`) plus the internal and sandbox accoun
 `scripts/posthog_flags.py --apply` while overrides exist.
 
 **Kill and rollback.** The kill switch stops register, authorize, consent approval and token, never
-revoke. `scripts/mcp_revoke_all.py` now revokes every OAuth grant as well, so the existing rollback
-procedure below covers connectors. Turning the flag off refuses every OAuth access token at the
+revoke. `scripts/mcp_revoke_all.py` now revokes every OAuth grant as well (run it on the box as
+`./scripts/compose.sh exec -T celery_worker python - --reason <why> --yes < scripts/mcp_revoke_all.py`, Rollback step 2), so the existing rollback procedure below covers connectors. Turning the flag off refuses every OAuth access token at the
 gate while leaving grants listed and revocable. The daily `oauth-housekeeping` beat deletes spent
 requests, old refresh rows, orphaned access rows and clients idle 180 days.
 
@@ -810,7 +810,11 @@ and `scripts/mcp_revoke_all.py` stay that.
 
 **Smoke it (by hand, never CI)** — `scripts/mcp_oauth_smoke.py`. It is a public OAuth client with a
 loopback redirect; a human approves on the real consent page with step-up, and nothing touches the
-database.
+database. Run it from a checkout of this repo with the project's Python environment, the one
+`poetry install` creates (`poetry run python scripts/mcp_oauth_smoke.py ...`). It needs only the
+standard library plus `httpx2`, and imports nothing from `cqc_lem`, so `PYTHONPATH=src` is not
+needed. The VPS host's system `python3` has no `httpx2`; use a project venv, or
+run it on the Mac.
 ```
 # browser on the same machine: the script listens on 127.0.0.1 for the redirect
 python scripts/mcp_oauth_smoke.py --base https://<host>
@@ -851,7 +855,13 @@ everywhere" and an email change revoke every grant the user has.
 off, every OAuth endpoint and metadata path is the JSON 404 again. The gate refuses every OAuth
 access token (`oauth_off`). Grants stay listed in Connected apps and stay revocable, so turning the
 flag back on resumes them. Confirm with `--flag-off`. To also END existing connections, not just
-suspend them, run `scripts/mcp_revoke_all.py` (it revokes every grant, idle ones included), or have
+suspend them, run `scripts/mcp_revoke_all.py` on the box (it revokes every grant, idle ones
+included):
+```
+cd /opt/lem
+./scripts/compose.sh exec -T celery_worker python - --reason <why> --yes < scripts/mcp_revoke_all.py
+```
+Or have
 each user disconnect. To stop new connections while existing ones keep working, use the kill
 switch: it stops register, authorize, consent approval and token, and never revoke.
 
@@ -1009,6 +1019,11 @@ If that is not enough, run the full procedure.
      `git tag --sort=-v:refname --no-contains <W2 merge commit> | head -1`. P1, W1, P2, P3 and P4
      stay, and so does W2b (#2730, the spend tools, merged first as `589c00bf`). Try the W2-only fast
      path above first: it is usually enough.
+   - **P7 OAuth broken** (#2692, the authorization server and consent page): first turn `mcp-oauth`
+     off (OAuth section, "Rollback = flag off"); that is usually enough. If the release itself must
+     go, run step 2 FIRST, because `mcp_revoke_all.py` also revokes every OAuth grant, then redeploy
+     the release immediately before the P7 release. An older image's token readers do not know
+     `sessions.oauth_grant_id`, so revoking first means it never meets a live OAuth session.
 
    The newest release WITHOUT a phase is
    `git tag --sort=-v:refname --no-contains <phase merge commit> | head -1`. Deploy it as in
@@ -1029,6 +1044,11 @@ If that is not enough, run the full procedure.
    to an older image, which never names those columns, so no `DROP` is needed and none should be
    run. The pre-migration safety net is the database backup: `./scripts/backup.sh`, the first
    command of the redeploy above (run it before the Redeploy / Rollback workflow too).
+   P7 adds ONE more, `V20261202185526__add_mcp_oauth_tables.sql`: the tables `oauth_clients`,
+   `oauth_grants`, `oauth_refresh_tokens` and `oauth_authorization_requests`, plus the NULLable
+   column `sessions.oauth_grant_id`. It is additive too, a rollback does not revert it, an older
+   image never reads those tables or that column, and no `DROP` is needed. The same backup is the
+   safety net.
 4. **Check health.** `curl -fsS https://app.<domain>/health`. `/health` stays 200 even when the MCP
    session manager fails to start, because the MCP lifespan fails open, so a non-200 means
    something other than MCP is wrong. Leave the kill switch on until the fix ships. Removing the
