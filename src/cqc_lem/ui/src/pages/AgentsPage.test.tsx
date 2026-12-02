@@ -14,12 +14,14 @@ vi.mock('../api/client', () => ({
 }))
 vi.mock('../contexts/useAuth', () => ({ useAuth: () => ({ sessionToken: 'cookie' }) }))
 
-const flagState = vi.hoisted(() => ({ isLoading: false, on: true }))
+const flagState = vi.hoisted(() => ({ isLoading: false, on: true, oauth: false }))
 vi.mock('../hooks/useFeatureFlags', () => ({
-  FLAGS: { mcpServer: 'mcp-server-enabled' },
+  FLAGS: { mcpServer: 'mcp-server-enabled', mcpOauth: 'mcp-oauth' },
   useFeatureFlags: () => ({
     isLoading: flagState.isLoading,
-    data: flagState.isLoading ? undefined : { flags: { 'mcp-server-enabled': flagState.on } },
+    data: flagState.isLoading
+      ? undefined
+      : { flags: { 'mcp-server-enabled': flagState.on, 'mcp-oauth': flagState.oauth } },
   }),
 }))
 
@@ -37,6 +39,7 @@ vi.mock('../utils/analytics', async (importOriginal) => {
     recordMcpTokenRotated: spy('mcpTokenRotated'),
     recordMcpTokenRevoked: spy('mcpTokenRevoked'),
     recordMcpCommandCopied: spy('mcpCommandCopied'),
+    recordMcpOauthGrantRevoked: spy('mcpOauthGrantRevoked'),
   }
 })
 
@@ -119,6 +122,16 @@ function expectTokenNowhereButTheDom(token = TOKEN) {
 
 // MCP W2: the activity card's rows (`GET /user/mcp-token/activity`).
 let activity: unknown[] = []
+// MCP OAuth (#2692): the connected apps (`GET /user/mcp-oauth/grants`), answered with the flag off too.
+let oauthGrants: Row[] = []
+
+function oauthGrant(overrides: Row = {}): Row {
+  return {
+    grant_id: 21, client_name: 'ChatGPT', destination_brand: 'ChatGPT', redirect_host: 'chatgpt.com',
+    scope: 'mcp', created_at: '2026-11-01T00:00:00Z', last_used_at: null, expires_at: '2099-01-01T00:00:00Z',
+    calls_7d: 0, revoked: false, revoked_reason: null, expired: false, ...overrides,
+  }
+}
 
 beforeEach(() => {
   get.mockReset()
@@ -126,6 +139,8 @@ beforeEach(() => {
   captured.length = 0
   flagState.isLoading = false
   flagState.on = true
+  flagState.oauth = false
+  oauthGrants = []
   strong = true
   info = { enabled: true, mcp_url: URL, tokens: [] }
   activity = []
@@ -141,6 +156,9 @@ beforeEach(() => {
     }
     if (path.startsWith('/user/mcp-token/activity')) {
       return Promise.resolve({ data: { detail: { events: activity } } })
+    }
+    if (path.startsWith('/user/mcp-oauth/grants')) {
+      return Promise.resolve({ data: { detail: { enabled: flagState.oauth, grants: oauthGrants } } })
     }
     return Promise.reject(new Error(`unexpected GET ${path}`))
   })
@@ -707,5 +725,82 @@ describe('AgentsPage activity (MCP W2)', () => {
     await screen.findByRole('heading', { name: 'Agents' })
     expect(screen.queryByRole('heading', { name: 'Agent activity' })).toBeNull()
     expect(get.mock.calls.some((c) => String(c[0]).startsWith('/user/mcp-token/activity'))).toBe(false)
+  })
+})
+
+// MCP OAuth (issue #2692): everything new on this page sits behind `mcp-oauth`, except a grant that
+// already exists, which stays listed and revocable whatever the flags say.
+describe('AgentsPage with MCP OAuth', () => {
+  it('flag off with no grants: nothing new on the page', async () => {
+    harness()
+    await ready()
+    await waitFor(() => expect(get.mock.calls.some((c) => String(c[0]).startsWith('/user/mcp-oauth/grants')))
+      .toBe(true))
+    expect(screen.queryByText('Connected apps')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'ChatGPT' }))
+    expect(screen.getByRole('tabpanel').textContent).toContain('Not supported yet (needs OAuth)')
+    // The token card is still there: ChatGPT is not an OAuth client with the flag off.
+    expect(screen.getByRole('button', { name: 'Create connection' })).toBeTruthy()
+  })
+
+  it('flag on: ChatGPT and claude.ai show connector steps and the URL, with no token card', async () => {
+    flagState.oauth = true
+    harness()
+    await ready()
+    expect(await screen.findByText('Connected apps')).toBeTruthy()
+    for (const [tab, brand] of [['ChatGPT', 'Returns to ChatGPT'], ['claude.ai connector', 'Returns to Claude']]) {
+      fireEvent.click(screen.getByRole('tab', { name: tab }))
+      const panel = screen.getByRole('tabpanel')
+      expect(panel.textContent).toContain(brand)
+      expect(panel.textContent).toContain(URL)
+      expect(panel.textContent).not.toContain('Not supported yet')
+      expect(panel.textContent).not.toContain('<YOUR_TOKEN>')
+      expect(within(panel).queryByRole('checkbox', { name: /Show inline token/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Create connection' })).toBeNull()
+    }
+    // Back to a token client: the token card returns.
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude Code' }))
+    expect(screen.getByRole('button', { name: 'Create connection' })).toBeTruthy()
+  })
+
+  it('flag on: revoking a connected app runs step-up first', async () => {
+    flagState.oauth = true
+    oauthGrants = [oauthGrant()]
+    post.mockImplementation((path: string) => {
+      if (path === '/user/mcp-oauth/grants/revoke') {
+        const tries = post.mock.calls.filter((c) => c[0] === path).length
+        if (tries === 1) return Promise.reject(stepUpRefusal())
+        oauthGrants = [oauthGrant({ revoked: true })]
+        return Promise.resolve({ data: { detail: { grant_id: 21, revoked: true } } })
+      }
+      if (path === '/user/step-up/verify') return Promise.resolve({ data: { detail: {} } })
+      return Promise.reject(new Error(`unexpected POST ${path}`))
+    })
+    harness()
+    await ready()
+    fireEvent.click(await screen.findByRole('button', { name: 'Disconnect chatgpt.com' }))
+    const dialog = await screen.findByRole('dialog', { name: "Confirm it's you" })
+    fireEvent.change(screen.getByLabelText('Authenticator code'), { target: { value: '123456' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    await screen.findByText(/Disconnected chatgpt.com/)
+    expect(captured).toContainEqual(['mcpOauthGrantRevoked', 'mcp', 'chatgpt'])
+  })
+
+  it('mcp-server off with only a live grant: a read-only page that can still disconnect it', async () => {
+    flagState.on = false
+    info = { enabled: false, mcp_url: URL, tokens: [] }
+    oauthGrants = [oauthGrant()]
+    harness()
+    await screen.findByTestId('oauth-grant-21')
+    expect(screen.getByRole('button', { name: 'Disconnect chatgpt.com' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Create connection' })).toBeNull()
+  })
+
+  it('mcp-server off with only dead grants still sends a direct visit home', async () => {
+    flagState.on = false
+    info = { enabled: false, mcp_url: URL, tokens: [] }
+    oauthGrants = [oauthGrant({ revoked: true })]
+    harness()
+    await waitFor(() => expect(screen.getByText('Home page')).toBeTruthy())
   })
 })

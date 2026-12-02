@@ -757,9 +757,25 @@ procedure below covers connectors. Turning the flag off refuses every OAuth acce
 gate while leaving grants listed and revocable. The daily `oauth-housekeeping` beat deletes spent
 requests, old refresh rows, orphaned access rows and clients idle 180 days.
 
-**Not in this release** (#2692 follow-ups): the SPA consent page itself, the Agents tab's connected
-apps card, the claude.ai/ChatGPT install steps, and `scripts/mcp_oauth_smoke.py`. Until the consent
-page ships, an authorize redirect lands on the SPA's generic not-found page, so keep the flag OFF.
+**The SPA side (OA3).** `/oauth/consent` (`pages/oauth/OAuthConsentPage.tsx`) and `/oauth/error`
+are routed only while `mcp-oauth` is on, outside the app and marketing layouts; off, they are
+unknown routes like any other. A logged-out visitor gets `OAuthConsentSignIn`, which opens the login
+modal in place, so the request survives sign-in. The page reads the handle, strips it from the
+address bar, and shows the redirect host large (punycode) with the full URI, a destination chip from
+the redirect alone (never "verified"), the forwarded-link warning, a name-mismatch warning, the
+supersede warning (D6), outreach unticked by default, and 7/30/90 days (default 30). Approve runs
+through `guard()`, so the server's step-up refusal opens the step-up modal and re-sends; the browser
+follows `redirect_to` only when it starts with the registered redirect plus `?` or `&`. Replay,
+autocapture and URL queries are suppressed on `/oauth/*` (`docs/session-replay.md`). The Agents
+tab's **Connected apps** card (`useMcpOAuthGrants`) lists grants and disconnects one under step-up;
+it shows while the flag is on or any grant exists. With the flag on, the ChatGPT and claude.ai tabs
+show connector steps and the server URL instead of a token (D1); the claude.ai bearer-header
+connector stays hidden (O7). Browser events: `mcp_oauth_consent_shown`, `mcp_oauth_approved`,
+`mcp_oauth_denied` and `mcp_oauth_grant_revoked`, string properties only (`destination` is
+`chatgpt`, `claude` or `unknown`, never a host).
+
+**Not in this release** (#2692 follow-up OA4): the `install.md` ChatGPT and claude.ai sections,
+`scripts/mcp_oauth_smoke.py`, and the owner-run client matrix. Keep the flag OFF until they ship.
 
 ## Flags
 

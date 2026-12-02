@@ -76,4 +76,19 @@ describe('useFeatureFlag (issue #651)', () => {
     await waitFor(() => expect(get).toHaveBeenCalled())
     expect(get).toHaveBeenCalledWith('/flags')
   })
+
+  it('names the MCP OAuth rollout flag exactly as utilities/flags.py does (issue #2692)', () => {
+    expect(FLAGS.mcpOauth).toBe('mcp-oauth')
+  })
+
+  it('mcp-oauth absent from the payload reads as OFF', async () => {
+    get.mockResolvedValue(payload({}))
+    function OAuthProbe() {
+      const on = useFeatureFlag(FLAGS.mcpOauth)
+      const { isLoading } = useFeatureFlags()
+      return <span data-testid="value">{isLoading ? 'loading' : String(on)}</span>
+    }
+    harness(<OAuthProbe />)
+    await waitFor(() => expect(screen.getByTestId('value').textContent).toBe('false'))
+  })
 })

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import CopyBlock from '../../components/CopyBlock'
 import SettingsCard from '../../components/SettingsCard'
-import { CLIENTS, agentSnippet, buildClientSnippets, clientInfo, defaultShell } from './clientSnippets'
+import { agentSnippet, buildClientSnippets, clientInfo, clientsFor, defaultShell } from './clientSnippets'
 import type { ClientId, ShellKind, SnippetVariant } from './clientSnippets'
 
 const TAB_BASE = 'shrink-0 min-h-9 px-3 py-1.5 rounded-control text-xs font-semibold whitespace-nowrap border'
@@ -19,6 +19,9 @@ const SHELLS: { id: ShellKind; label: string }[] = [
  * variable's name wherever the client can expand it; the inline variant is behind a deliberate
  * toggle because it writes the secret into a config file or a command line. The shell defaults
  * from the browser's OS and can be switched, because the quoting differs.
+ *
+ * `oauth` (the `mcp-oauth` flag, issue #2692): ChatGPT and claude.ai become OAuth clients, shown as
+ * numbered connector steps plus the server URL. No token, shell or inline toggle reaches them.
  */
 export default function ConnectCommands({
   url,
@@ -26,19 +29,22 @@ export default function ConnectCommands({
   client,
   onClientChange,
   onCopied,
+  oauth = false,
 }: {
   url: string
   token: string | null
   client: ClientId
   onClientChange: (client: ClientId) => void
   onCopied: (client: ClientId, variant: string) => void
+  oauth?: boolean
 }) {
   const [variant, setVariant] = useState<SnippetVariant>('env')
   const [shell, setShell] = useState<ShellKind>(() =>
     defaultShell(typeof navigator === 'undefined' ? '' : navigator.userAgent))
-  const info = clientInfo(client)
+  const info = clientInfo(client, oauth)
+  const viaOAuth = info.connect === 'oauth'
   const agent = agentSnippet(client, url)
-  const snippets = info.supported ? buildClientSnippets(client, url, token, variant, shell) : []
+  const snippets = info.supported ? buildClientSnippets(client, url, token, variant, shell, oauth) : []
 
   return (
     <SettingsCard
@@ -46,7 +52,7 @@ export default function ConnectCommands({
       subtitle="Pick your client, then run its command in a terminal on the machine the agent runs on."
     >
       <div role="tablist" aria-label="Agent client" className="flex gap-2 overflow-x-auto pb-1">
-        {CLIENTS.map((c) => {
+        {clientsFor(oauth).map((c) => {
           const selected = c.id === client
           return (
             <button
@@ -68,7 +74,28 @@ export default function ConnectCommands({
       </div>
 
       <div id="client-panel" role="tabpanel" aria-labelledby={`client-tab-${client}`} className="space-y-3">
-        {!info.supported ? (
+        {viaOAuth ? (
+          <>
+            <ol className="list-decimal pl-5 space-y-2 text-sm text-fg">
+              {(info.oauthSteps ?? []).map((step) => <li key={step}>{step}</li>)}
+            </ol>
+            {snippets.map((s) => (
+              <CopyBlock
+                key={`${client}-${s.id}`}
+                label={s.label}
+                text={s.text}
+                warning={s.warning}
+                note={s.note}
+                mask={false}
+                onCopied={() => onCopied(client, s.copyVariant)}
+              />
+            ))}
+            <p className="text-xs text-fg-muted">
+              The connection shows under Connected apps below once you approve it, and you can
+              disconnect it there at any time.
+            </p>
+          </>
+        ) : !info.supported ? (
           <p className="text-sm text-fg-muted">
             <span className="font-semibold text-fg">{info.unsupportedReason}.</span>{' '}
             {info.label} can only connect through OAuth, which LEM does not offer yet. Use one of the

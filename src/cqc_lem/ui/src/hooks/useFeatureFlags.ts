@@ -30,6 +30,9 @@ export const FLAGS = {
   mcpServer: 'mcp-server-enabled',
   // The in-app weekly report page (issue #2667); the API answers 404 behind it.
   weeklyReport: 'weekly-report-enabled',
+  // MCP OAuth (issue #2692): the consent page routes, the ChatGPT and claude.ai connector steps and
+  // the Connected apps card. Fallback FALSE: off, `/oauth/*` is an unknown route like any other.
+  mcpOauth: 'mcp-oauth',
 } as const
 
 export type FlagKey = (typeof FLAGS)[keyof typeof FLAGS]

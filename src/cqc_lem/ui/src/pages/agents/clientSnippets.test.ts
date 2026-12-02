@@ -12,6 +12,9 @@ import {
   STARTER_PROMPTS,
   TOKEN_PLACEHOLDER,
   buildClientSnippets,
+  clientInfo,
+  clientsFor,
+  connectsWithOAuth,
   defaultLabel,
   defaultShell,
   LABEL_PATTERN,
@@ -756,5 +759,63 @@ describe('the label prefill', () => {
   it('reduces anything else to the server charset', () => {
     expect(sanitizeLabel('Windsurf / Devin – work laptop!')).toBe('Windsurf Devin work laptop')
     expect(sanitizeLabel('x'.repeat(200)).length).toBe(120)
+  })
+})
+
+// MCP OAuth (issue #2692, owner ruling D1): with `mcp-oauth` on, ChatGPT AND claude.ai connect
+// through OAuth. They get steps and the server URL, and never a token in any variant.
+describe('OAuth connector steps behind mcp-oauth', () => {
+  const OAUTH: ClientId[] = ['chatgpt', 'claude-ai']
+
+  it('flag off: both stay unsupported, exactly as before', () => {
+    for (const id of OAUTH) {
+      expect(clientInfo(id).supported).toBe(false)
+      expect(clientInfo(id, false).connect).toBeUndefined()
+      expect(connectsWithOAuth(id, false)).toBe(false)
+      expect(buildClientSnippets(id, URL, TOKEN, 'env', 'posix', false)).toEqual([])
+    }
+    expect(clientsFor(false)).toBe(CLIENTS)
+  })
+
+  it('flag on: both are OAuth clients with numbered steps that name the consent page check', () => {
+    expect(clientInfo('chatgpt', true).oauthSteps?.join(' ')).toContain('Returns to ChatGPT (chatgpt.com)')
+    expect(clientInfo('claude-ai', true).oauthSteps?.join(' ')).toContain('Returns to Claude (claude.ai)')
+    for (const id of OAUTH) {
+      const info = clientInfo(id, true)
+      expect(info.supported).toBe(true)
+      expect(info.connect).toBe('oauth')
+      expect(info.unsupportedReason).toBeUndefined()
+      expect((info.oauthSteps ?? []).length).toBeGreaterThanOrEqual(3)
+      expect(connectsWithOAuth(id, true)).toBe(true)
+    }
+  })
+
+  it('flag on: the only block is the server URL, with no token in any variant or shell', () => {
+    for (const id of OAUTH) {
+      for (const variant of ['env', 'inline'] as const) {
+        for (const shell of SHELLS) {
+          const blocks = buildClientSnippets(id, URL, TOKEN, variant, shell, true)
+          expect(blocks).toHaveLength(1)
+          expect(blocks[0]).toMatchObject({ id: 'url', text: URL, copyVariant: 'oauth' })
+          const all = JSON.stringify(blocks) + JSON.stringify(clientInfo(id, true))
+          expect(all).not.toContain(TOKEN)
+          expect(all).not.toContain('Bearer')
+          expect(all).not.toContain('LEM_MCP_TOKEN')
+        }
+      }
+    }
+  })
+
+  it('flag on leaves every token client unchanged', () => {
+    for (const id of SUPPORTED) {
+      expect(clientInfo(id, true)).toEqual(clientInfo(id, false))
+      expect(buildClientSnippets(id, URL, TOKEN, 'env', 'posix', true))
+        .toEqual(buildClientSnippets(id, URL, TOKEN, 'env', 'posix', false))
+    }
+  })
+
+  it('the claude.ai bearer-header connector never appears (O7)', () => {
+    const steps = (clientInfo('claude-ai', true).oauthSteps ?? []).join(' ')
+    expect(steps).not.toMatch(/header|token/i)
   })
 })

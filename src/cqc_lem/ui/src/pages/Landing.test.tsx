@@ -42,8 +42,9 @@ vi.mock('../api/client', () => ({
 }))
 vi.mock('../hooks/useAppInfo', () => ({ useAppInfo: () => ({ data: undefined }) }))
 vi.mock('../hooks/useFeatureFlags', () => ({
-  FLAGS: { tutorialVideos: 'tutorial-videos-enabled', brandShowcase: 'brand-showcase-enabled' },
+  FLAGS: { tutorialVideos: 'tutorial-videos-enabled', brandShowcase: 'brand-showcase-enabled', mcpOauth: 'mcp-oauth' },
   useFeatureFlag: () => false,
+  useFeatureFlags: () => ({ isLoading: false, data: { flags: {} } }),
 }))
 vi.mock('../components/NewVersionNotice', () => ({ default: () => null }))
 vi.mock('../components/LoginModal', () => ({ default: () => <div data-testid="login-modal" /> }))
