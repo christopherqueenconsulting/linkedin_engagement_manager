@@ -1380,6 +1380,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/oauth/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Oauth Consent Info
+         * @description The consent page's read: the client, where the code goes, the account, and the choices.
+         */
+        get: operations["oauth_consent_info_api_oauth_consent_get"];
+        put?: never;
+        /**
+         * Oauth Consent Decide
+         * @description Approve or deny a pending request. Approve is a mint: strong factor, step-up, email.
+         */
+        post: operations["oauth_consent_decide_api_oauth_consent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/outreach/target": {
         parameters: {
             query?: never;
@@ -2938,6 +2962,48 @@ export interface paths {
          *     appear. Complementary to /autocapture (IP-based).
          */
         post: operations["set_user_location_by_city_endpoint_api_user_location_by_city_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/user/mcp-oauth/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Mcp Oauth Grants
+         * @description Every connected app on the account: where it returns to, its scope, dates and activity.
+         *
+         *     `calls_7d` is null when Redis cannot be read: unknown, never 0. Never a token or a hash.
+         */
+        get: operations["list_mcp_oauth_grants_api_user_mcp_oauth_grants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/user/mcp-oauth/grants/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Mcp Oauth Grant
+         * @description Disconnect one app: its grant, refresh tokens and access tokens, at once.
+         */
+        post: operations["revoke_mcp_oauth_grant_api_user_mcp_oauth_grants_revoke_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6332,6 +6398,16 @@ export interface components {
             ttl_days: number;
         };
         /**
+         * McpOAuthRevokeRequest
+         * @description Body of `POST /api/user/mcp-oauth/grants/revoke`.
+         */
+        McpOAuthRevokeRequest: {
+            /** Grant Id */
+            grant_id: number;
+            /** Session Token */
+            session_token?: string | null;
+        };
+        /**
          * McpPostMediaRequest
          * @description Body of `POST /user/mcp-spend/post-image` and `/post-video`.
          */
@@ -6694,6 +6770,32 @@ export interface components {
             survey_key?: string | null;
             /** Why */
             why?: string | null;
+        };
+        /**
+         * OAuthConsentDecision
+         * @description Body of `POST /api/oauth/consent`.
+         */
+        OAuthConsentDecision: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "deny";
+            /**
+             * Outreach
+             * @default false
+             */
+            outreach: boolean;
+            /** Request */
+            request: string;
+            /** Session Token */
+            session_token?: string | null;
+            /**
+             * Ttl Days
+             * @default 30
+             * @enum {integer}
+             */
+            ttl_days: 7 | 30 | 90;
         };
         /**
          * ObserverTokenRequest
@@ -10353,6 +10455,155 @@ export interface operations {
             };
         };
     };
+    oauth_consent_info_api_oauth_consent_get: {
+        parameters: {
+            query: {
+                request: string;
+                session_token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the consent page shows for this request */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid or expired session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a full human session, or another browser started this request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such request, or the authorization server is not enabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Already decided */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    oauth_consent_decide_api_oauth_consent_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthConsentDecision"];
+            };
+        };
+        responses: {
+            /** @description `redirect_to`: where the browser goes next */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid or expired session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a full session, wrong browser, disabled, no strong factor or step-up */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such request, or the authorization server is not enabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Already decided, or at the connected-app limit (`live_grants`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too many connections this hour */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unavailable, or switched off by the operator */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     update_outreach_target_endpoint_api_outreach_target_put: {
         parameters: {
             query?: never;
@@ -13157,6 +13408,119 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    list_mcp_oauth_grants_api_user_mcp_oauth_grants_get: {
+        parameters: {
+            query?: {
+                session_token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This account's connected apps, live first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseModel_dict_str__Any__"];
+                };
+            };
+            /** @description Invalid or expired session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a human session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The list could not be read */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revoke_mcp_oauth_grant_api_user_mcp_oauth_grants_revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpOAuthRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description The connected app was disconnected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseModel_dict_str__Any__"];
+                };
+            };
+            /** @description Invalid or expired session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Step-up required, or not a human session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such live connected app on this account */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The revoke could not be written */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

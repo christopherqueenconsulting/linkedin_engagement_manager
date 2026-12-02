@@ -2,7 +2,9 @@
 
 The rollback's "revoke all" step: every live `mcp` and `mcp_outreach` session gets `revoked_at`,
 and each affected account gets ONE `mcp_sessions_revoked` audit row (`{reason, revoked, scopes}`)
-in the same transaction, so the record and the change can never disagree. It replaces raw SQL,
+in the same transaction, so the record and the change can never disagree. Every OAuth grant in
+those scopes (#2692) is revoked too, idle ones included, with its refresh tokens: a connected app
+cannot refresh its way past this. Those are counted in the audit row's `oauth_grants_revoked`. It replaces raw SQL,
 which would revoke the same rows and leave no trail.
 
 Owner-run (Tier 2). Revert order: kill switch ON first (`scripts/mcp_kill.py on`), then this, then
@@ -62,7 +64,7 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout,
     if revoked is None:
         print("The revoke transaction failed: nothing was revoked.", file=out)
         return 2
-    print(f"Revoked {revoked} MCP session(s).", file=out)
+    print(f"Revoked {revoked} MCP session(s), and every OAuth grant in those scopes.", file=out)
     return 0
 
 

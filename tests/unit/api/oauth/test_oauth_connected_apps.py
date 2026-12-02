@@ -115,3 +115,32 @@ def test_housekeeping_task_runs_the_repository() -> None:
         assert "3 row" in str(run_scheduler.auto_oauth_housekeeping.run())
     with patch("cqc_lem.utilities.db.oauth_housekeeping", return_value=None):
         assert "failed" in str(run_scheduler.auto_oauth_housekeeping.run())
+
+
+def test_the_oauth_pages_are_never_framed_and_send_no_referrer() -> None:
+    from cqc_lem.api.spa_assets import spa_index_headers
+
+    for path in ("oauth/consent", "oauth/error"):
+        headers = spa_index_headers(path)
+        assert headers["Referrer-Policy"] == "no-referrer" and headers["X-Frame-Options"] == "DENY"
+        assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+        assert "no-store" in headers["Cache-Control"]
+    assert "X-Frame-Options" not in spa_index_headers("account")
+    assert "X-Frame-Options" not in spa_index_headers()
+
+
+def test_nginx_keeps_credential_query_strings_out_of_the_access_log() -> None:
+    """The `$uri` path map (F12): `$uri` never holds the query, so the PATH must be matched."""
+    import re
+    from pathlib import Path
+
+    conf = (Path(__file__).resolve().parents[4] / "compose" / "prod" / "nginx"
+            / "default.conf.tmpl").read_text(encoding="utf-8")
+    block = conf.split("map $uri $lem_is_mcp_path {", 1)[1].split("}", 1)[0]
+    pattern = re.compile(block.split()[0].lstrip("~"))
+    for path in ("/api/mcp", "/api/mcp/", "/api/oauth/token", "/api/oauth/revoke",
+                 "/api/oauth/register", "/api/oauth/token/"):
+        assert pattern.search(path), path
+    for path in ("/api/oauth/authorize", "/api/oauth/consent", "/oauth/consent", "/api/mcpx",
+                 "/api/oauth/token?x=1"):
+        assert not pattern.search(path), path

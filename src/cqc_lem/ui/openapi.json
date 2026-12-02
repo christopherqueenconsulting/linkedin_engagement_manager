@@ -4624,6 +4624,32 @@
         "title": "McpMintDetail",
         "type": "object"
       },
+      "McpOAuthRevokeRequest": {
+        "description": "Body of `POST /api/user/mcp-oauth/grants/revoke`.",
+        "properties": {
+          "grant_id": {
+            "minimum": 1.0,
+            "title": "Grant Id",
+            "type": "integer"
+          },
+          "session_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Token"
+          }
+        },
+        "required": [
+          "grant_id"
+        ],
+        "title": "McpOAuthRevokeRequest",
+        "type": "object"
+      },
       "McpPostMediaRequest": {
         "additionalProperties": false,
         "description": "Body of `POST /user/mcp-spend/post-image` and `/post-video`.",
@@ -5537,6 +5563,57 @@
           "score"
         ],
         "title": "NpsSurveyRequest",
+        "type": "object"
+      },
+      "OAuthConsentDecision": {
+        "description": "Body of `POST /api/oauth/consent`.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "deny"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "outreach": {
+            "default": false,
+            "title": "Outreach",
+            "type": "boolean"
+          },
+          "request": {
+            "maxLength": 128,
+            "minLength": 16,
+            "title": "Request",
+            "type": "string"
+          },
+          "session_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Token"
+          },
+          "ttl_days": {
+            "default": 30,
+            "enum": [
+              7,
+              30,
+              90
+            ],
+            "title": "Ttl Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request",
+          "decision"
+        ],
+        "title": "OAuthConsentDecision",
         "type": "object"
       },
       "ObserverTokenRequest": {
@@ -12035,6 +12112,133 @@
         "summary": "Linkedin Verification Pin Inbound"
       }
     },
+    "/api/oauth/consent": {
+      "get": {
+        "description": "The consent page's read: the client, where the code goes, the account, and the choices.",
+        "operationId": "oauth_consent_info_api_oauth_consent_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "request",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "title": "Request",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "What the consent page shows for this request"
+          },
+          "401": {
+            "description": "Invalid or expired session"
+          },
+          "403": {
+            "description": "Not a full human session, or another browser started this request"
+          },
+          "404": {
+            "description": "No such request, or the authorization server is not enabled"
+          },
+          "409": {
+            "description": "Already decided"
+          },
+          "410": {
+            "description": "Expired"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Oauth Consent Info"
+      },
+      "post": {
+        "description": "Approve or deny a pending request. Approve is a mint: strong factor, step-up, email.",
+        "operationId": "oauth_consent_decide_api_oauth_consent_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthConsentDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "`redirect_to`: where the browser goes next"
+          },
+          "401": {
+            "description": "Invalid or expired session"
+          },
+          "403": {
+            "description": "Not a full session, wrong browser, disabled, no strong factor or step-up"
+          },
+          "404": {
+            "description": "No such request, or the authorization server is not enabled"
+          },
+          "409": {
+            "description": "Already decided, or at the connected-app limit (`live_grants`)"
+          },
+          "410": {
+            "description": "Expired"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many connections this hour"
+          },
+          "503": {
+            "description": "Unavailable, or switched off by the operator"
+          }
+        },
+        "summary": "Oauth Consent Decide"
+      }
+    },
     "/api/outreach/target": {
       "delete": {
         "description": "Cancel a funnel target (soft \u2014 sets status 'canceled' so no further stage fires).",
@@ -15486,6 +15690,113 @@
           }
         },
         "summary": "Set User Location By City Endpoint"
+      }
+    },
+    "/api/user/mcp-oauth/grants": {
+      "get": {
+        "description": "Every connected app on the account: where it returns to, its scope, dates and activity.\n\n`calls_7d` is null when Redis cannot be read: unknown, never 0. Never a token or a hash.",
+        "operationId": "list_mcp_oauth_grants_api_user_mcp_oauth_grants_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "session_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseModel_dict_str__Any__"
+                }
+              }
+            },
+            "description": "This account's connected apps, live first"
+          },
+          "401": {
+            "description": "Invalid or expired session"
+          },
+          "403": {
+            "description": "Not a human session"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "The list could not be read"
+          }
+        },
+        "summary": "List Mcp Oauth Grants"
+      }
+    },
+    "/api/user/mcp-oauth/grants/revoke": {
+      "post": {
+        "description": "Disconnect one app: its grant, refresh tokens and access tokens, at once.",
+        "operationId": "revoke_mcp_oauth_grant_api_user_mcp_oauth_grants_revoke_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpOAuthRevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseModel_dict_str__Any__"
+                }
+              }
+            },
+            "description": "The connected app was disconnected"
+          },
+          "401": {
+            "description": "Invalid or expired session"
+          },
+          "403": {
+            "description": "Step-up required, or not a human session"
+          },
+          "404": {
+            "description": "No such live connected app on this account"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "The revoke could not be written"
+          }
+        },
+        "summary": "Revoke Mcp Oauth Grant"
       }
     },
     "/api/user/mcp-spend/post": {

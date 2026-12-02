@@ -5306,7 +5306,7 @@ if os.path.isdir(_ui_dist):
         # this a crawler is handed a literal placeholder in og:image/og:url.
         html = render_base_url(html, public_base_url(str(request.base_url)), VITE_BASE_URL_PLACEHOLDER)
         # spa_index_headers() owns the no-store contract — see the note there.
-        return HTMLResponse(content=html, headers=spa_index_headers())
+        return HTMLResponse(content=html, headers=spa_index_headers(full_path))
 
 
 def send_bytes_range_requests(
