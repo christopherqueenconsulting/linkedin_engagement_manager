@@ -50,6 +50,7 @@ from cqc_lem.utilities.db import (
     AuthAuditEvent,
     PostStatus,
 )
+from cqc_lem.utilities.review_queue import LANE_IDS
 
 GET = "GET"
 BOTH_SCOPES = frozenset({SESSION_SCOPE_MCP, SESSION_SCOPE_MCP_OUTREACH})
@@ -152,6 +153,17 @@ class SubscriberArgs(PageArgs):
     """Paging over the subscriber-count history."""
 
 
+# The route's own lane ids, so a lane LEM adds is filterable without an edit here.
+ReviewLane = Literal[LANE_IDS]  # type: ignore[valid-type]
+
+
+class ReviewQueueArgs(TextArgs):
+    """Which review lane to narrow to, and (outreach tokens) how many items to return."""
+
+    lane: Optional[ReviewLane] = Field(None, description="Narrow to one review lane.")
+    limit: int = Field(50, ge=1, le=100, description="Most items to return (outreach tokens).")
+
+
 ExplainTopic = Literal["overview", "statuses", "gates", "approval", "agent_capabilities"]
 
 
@@ -207,6 +219,11 @@ class ToolSpec:
     # The auth-audit event a landed call writes instead of `mcp_write` (settings changes, story
     # drafts). Only `mcp_settings` switches `run_write` to field-name auditing.
     audit_event: Optional[AuthAuditEvent] = None
+    # Calls the tool makes ONLY for one scope, beyond `calls` (which every listed scope makes), as
+    # `((scope, ((method, path), ...)), ...)`. A tuple, not a dict, so the spec stays hashable.
+    # `lem_get_review_queue` reads the items only for `mcp_outreach` (#2690); the drift guard
+    # counts these per scope, so `mcp` is never granted a path it does not call.
+    scope_calls: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
 
 
 # --- helpers ---------------------------------------------------------------------------------------
@@ -627,6 +644,60 @@ async def _newsletter_subscribers(lb: Loopback, args: SubscriberArgs) -> dict[st
                      "this is the paged count history.")}
 
 
+# --- the Daily review (#2690) -----------------------------------------------------------------------
+
+# The Daily review tab in the SPA (`ContentStudio`'s `daily` view): where every item is approved.
+REVIEW_TAB_PATH = "/content?tab=daily"
+_REVIEW_SUMMARY_CALL = (GET, "/review/summary")
+_REVIEW_QUEUE_CALL = (GET, "/review/queue")
+# Lanes whose `summary` and `draft_text` are the user's own writing (their post, their newsletter),
+# on the user-owned allowlist (plan §4). Every other lane names another person or group, or holds a
+# draft written to or from one, so both fields are fenced.
+_OWN_TEXT_REVIEW_LANES = frozenset({"posts", "newsletter_editions"})
+_REVIEW_TEXT_FIELDS = ("summary", "draft_text")
+# The item keys returned besides the text fields: an ALLOWLIST, because `/review/queue` rows are not
+# cut by `_observer_rows`. A key a lane adds later (a recipient URL, a stranger's post) is dropped
+# here until someone decides whether it is the user's own data or belongs behind the fence.
+_REVIEW_ITEM_KEYS = frozenset({"lane", "id", "age_hours", "hold_reason", "risk_flags", "confidence",
+                               "allowed_actions", "edit_href", "agent_created"})
+
+
+def _shape_review_item(item: Any, review_url: str, include_text: bool) -> Any:
+    """One review item cut to the known keys, with its `review_url` and third-party text fenced."""
+    if not isinstance(item, dict):
+        return item
+    shaped = {k: v for k, v in item.items()
+              if k in _REVIEW_ITEM_KEYS or k in _REVIEW_TEXT_FIELDS}
+    shaped["review_url"] = review_url
+    if shaped.get("lane") in _OWN_TEXT_REVIEW_LANES:
+        return shaped
+    return fence_row(shaped, _REVIEW_TEXT_FIELDS, include_text)
+
+
+async def _review_queue(lb: Loopback, args: ReviewQueueArgs) -> dict[str, Any]:
+    review_url = _spa_url(REVIEW_TAB_PATH)
+    if not _outreach_scope(lb):
+        counts = await lb.get("/review/summary")
+        result: dict[str, Any] = {"counts": counts, "review_url": review_url,
+                                  "note": ("Counts only: listing the items needs an outreach "
+                                           "token. Approve them in LEM at review_url.")}
+    else:
+        counts, items = await _gather(
+            lambda: lb.get("/review/summary"),
+            lambda: lb.get("/review/queue", {"lane": args.lane}))
+        rows = _require(items) or []
+        result = {"counts": _section(counts), "review_url": review_url,
+                  "items": [_shape_review_item(i, review_url, args.include_text)
+                            for i in rows[:args.limit]],
+                  "total_items": len(rows),
+                  "note": "Approve, edit or cancel these in LEM at review_url."}
+    by_lane = counts.get("by_lane") if isinstance(counts, dict) else None
+    result["lane"] = args.lane
+    result["lane_count"] = (by_lane.get(args.lane) if args.lane and isinstance(by_lane, dict)
+                            else None)
+    return result
+
+
 # --- the setup checklist (#2802) -------------------------------------------------------------------
 
 _CHECKLIST_CALLS = ((GET, "/user/account-readiness"), (GET, "/user/engagement-preferences"),
@@ -889,6 +960,15 @@ READ_TOOLS: tuple[ToolSpec, ...] = (
              "What LEM recently did on LinkedIn, newest first. Messages are withheld unless "
              "`include_text` is set." + DATA_NOT_INSTRUCTIONS,
              ActivityArgs, BOTH_SCOPES, ((GET, "/activity"),), _activity, open_world=True),
+    ToolSpec("lem_get_review_queue", "Review queue",
+             "What is waiting for your approval in LEM's Daily review: counts (total, waiting over "
+             "48 hours, oldest wait, per lane) for every token, and with an outreach token the "
+             "items themselves, oldest first, each with its risk flags and a `review_url`. "
+             "`lane` narrows to one lane. Drafts and names are withheld unless `include_text`; "
+             "your own post and newsletter drafts are returned as they are. Nothing here approves: "
+             "the user approves in LEM." + DATA_NOT_INSTRUCTIONS,
+             ReviewQueueArgs, BOTH_SCOPES, (_REVIEW_SUMMARY_CALL,), _review_queue, open_world=True,
+             scope_calls=((SESSION_SCOPE_MCP_OUTREACH, (_REVIEW_QUEUE_CALL,)),)),
     ToolSpec("lem_list_outreach", "List outreach",
              "One outreach queue (DMs, connection requests, leads, lead signals, catch-ups or "
              "outreach targets) with names and profile URLs. Free text is withheld unless "
@@ -966,9 +1046,28 @@ def tools_for_scope(scope: Optional[str]) -> tuple[ToolSpec, ...]:
     return tuple(spec for spec in TOOLS if scope in spec.scopes)
 
 
+def calls_for(spec: ToolSpec, scope: str) -> tuple[tuple[str, str], ...]:
+    """Every `(method, path)` one tool calls for a token of `scope`: its `calls` plus that scope's own.
+
+    Args:
+        spec: The tool.
+        scope: The caller's session scope.
+
+    Returns:
+        The calls, `calls` first.
+    """
+    extra = tuple(call for owner, calls in spec.scope_calls if owner == scope for call in calls)
+    return spec.calls + extra
+
+
+def all_calls(spec: ToolSpec) -> tuple[tuple[str, str], ...]:
+    """Every `(method, path)` one tool can call, for any scope."""
+    return spec.calls + tuple(call for _owner, calls in spec.scope_calls for call in calls)
+
+
 def registry_grants(scope: str) -> set[tuple[str, str]]:
     """Every `(method, path)` the tools of one scope call: the drift guard's left-hand side."""
-    return {call for spec in tools_for_scope(scope) for call in spec.calls}
+    return {call for spec in tools_for_scope(scope) for call in calls_for(spec, scope)}
 
 
 def refused_tool(name: str) -> ToolFailure:
@@ -977,5 +1076,6 @@ def refused_tool(name: str) -> ToolFailure:
 
 
 __all__ = ["TOOLS", "READ_TOOLS", "TOOLS_BY_NAME", "ToolSpec", "ToolArgs", "tools_for_scope", "registry_grants",
+           "calls_for", "all_calls", "REVIEW_TAB_PATH",
            "refused_tool", "THIRD_PARTY_NOTE", "FAN_OUT_CONCURRENCY", "EXPLANATIONS",
            "DESTINATIONS", "routed_through_run_write"]

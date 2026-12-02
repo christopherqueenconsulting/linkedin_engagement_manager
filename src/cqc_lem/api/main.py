@@ -738,8 +738,10 @@ _ASSIST_SESSION_SURFACE = frozenset({"/assist/queue", "/review/comment-posted"})
 # Each entry is the user's OWN data. Deliberately absent: every credential, factor, step-up and
 # recovery route; session revoke and every token mint (including `/user/mcp-token`); billing,
 # `/user/affiliate`, `/user/security`, `/user/token_status` and `/user/posthog-stats` (three
-# sequential HogQL calls, plan §4); every `/admin/*` route; and `/review/*`, which lands with the
-# review-queue tool after #2653.
+# sequential HogQL calls, plan §4); and every `/admin/*` route. Of `/review/*`, `mcp` reads only the
+# COUNTS (`/review/summary`, `lem_get_review_queue`, #2690); the items, which carry draft text the
+# author has not approved, are `mcp_outreach`-only below, and `/review/bulk` (it approves) is on
+# neither.
 _MCP_READ_PATHS = frozenset({
     # who am I, and the state that decides whether automation is running safely
     "/user/settings", "/user/automation-status", "/user/linkedin-signin-status",
@@ -763,14 +765,20 @@ _MCP_READ_PATHS = frozenset({
     "/user/newsletter-settings", "/user/newsletter-draft", "/user/newsletter-subscribers",
     # the account timezone: `lem_update_settings` reads it for the before-value of a change (#2800)
     "/user/timezone",
+    # the Daily review's counts (total, stale, oldest, per lane): `lem_get_review_queue` (#2690)
+    "/review/summary",
 })
 # `mcp` plus the lists that hold OTHER people's data: who LEM messages, invites, scores and replies
 # to. Opted into at mint (owner ruling O11). Row fields are cut to `_OBSERVER_ROW_FIELDS`.
 # `/user/engagement-targets` (named people to engage) and `/user/engagement-suggestions` (drafts
 # written from strangers' posts) are here too: both are other people's data, not the user's own.
+# `/review/queue` is the Daily review's items (#2690): recipients' names and drafts to them, so it is
+# here and not on `mcp`. Unlike the lists above, its rows are NOT cut by `_observer_rows`:
+# `lem_get_review_queue` keeps an allowlist of item keys and fences each third-party item's text.
 _MCP_OUTREACH_EXTRA_READ_PATHS = frozenset({
     "/dms", "/connection_requests", "/leads", "/lead_signals", "/catchup/touches",
     "/outreach/targets", "/user/engagement-targets", "/user/engagement-suggestions",
+    "/review/queue",
 })
 _MCP_OUTREACH_READ_PATHS = _MCP_READ_PATHS | _MCP_OUTREACH_EXTRA_READ_PATHS
 _GET_ONLY = frozenset({"GET"})

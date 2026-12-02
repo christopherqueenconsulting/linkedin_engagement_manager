@@ -1023,8 +1023,10 @@ approval guard and the `auto_approve` downgrade), `_WARN_ON_REFUSAL_SCOPES` and 
 They are **never** in `_operator_may_approve`. `FORBIDDEN_ROLE_ROUTES` lists `/user/mcp-token`, its
 `rotate`, `/activity` and `info` and `/admin/mcp-kill`. Never reachable either: `/user/token_status`,
 `/user/security`, `/user/posthog-stats`, `/user/affiliate`, billing, every `/admin/*` route,
-`/posts/bulk_update`, `/review/*`, every DELETE, curated sources
-(`tests/unit/api/mcp/test_mcp_scope.py`). Since W2 both scopes are write-capable roles in
+`/posts/bulk_update`, `/review/bulk` and every other `/review/*` write, every DELETE, curated
+sources (`tests/unit/api/mcp/test_mcp_scope.py`). The one `/review/*` read is
+`lem_get_review_queue` (#2690): `GET /review/summary` (counts) on both scopes, and
+`GET /review/queue` (the items) on `mcp_outreach` only. Since W2 both scopes are write-capable roles in
 `test_role_surface_invariants.py`, so every approval-capable route they reach must refuse in its
 handler (`HANDLER_GUARDED_ROUTES`, which now also lists `schedule_post`, `update_post`,
 `update_scheduled_dm_endpoint` and `update_catchup_touch_endpoint`), and each role's reach of those

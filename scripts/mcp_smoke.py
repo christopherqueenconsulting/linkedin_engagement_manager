@@ -70,6 +70,7 @@ _ARGS: dict[str, dict[str, Any]] = {
     "lem_explain_lem": {"topic": "overview"},
     "lem_open_in_lem": {"destination": "dashboard"},
     "lem_list_posts": {"limit": 5},
+    "lem_get_review_queue": {"limit": 5},
 }
 
 

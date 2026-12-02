@@ -121,7 +121,7 @@ def test_every_tool_call_resolves_to_a_real_route_on_its_verb(main_mod: Any) -> 
               for r in main_mod._walk_routes(main_mod.app.routes)
               for verb in (getattr(r, "methods", None) or ())}
     for spec in registry.TOOLS:
-        for verb, path in spec.calls:
+        for verb, path in registry.all_calls(spec):
             assert (verb, path) in served, (spec.name, verb, path)
             if "{" not in path:
                 real = route_path(path, verb)
@@ -134,3 +134,17 @@ def test_a_write_route_resolves_to_its_own_spelling(main_mod: Any) -> None:
     assert route_path("/schedule_post", "POST") == "/api/schedule_post/"
     assert route_path("/update_post", "POST") == "/api/update_post/"
     assert route_path("/schedule_dm", "POST") == "/api/schedule_dm"
+
+
+def test_a_scope_call_is_granted_only_to_its_own_scope(main_mod: Any) -> None:
+    """`scope_calls` (#2690): `mcp_outreach` reads the review items, `mcp` only the counts."""
+    spec = registry.TOOLS_BY_NAME["lem_get_review_queue"]
+    assert registry.calls_for(spec, "mcp") == (("GET", "/review/summary"),)
+    assert set(registry.calls_for(spec, "mcp_outreach")) == {("GET", "/review/summary"),
+                                                            ("GET", "/review/queue")}
+    assert ("GET", "/review/queue") not in registry.registry_grants("mcp")
+    assert not main_mod._scope_allows("mcp", "/api/review/queue", "GET")
+    assert main_mod._scope_allows("mcp_outreach", "/api/review/queue", "GET")
+    for scope in MCP_SCOPES:
+        assert not main_mod._scope_allows(scope, "/api/review/bulk", "POST")
+        assert not main_mod._scope_allows(scope, "/api/review/comment-posted", "POST")
