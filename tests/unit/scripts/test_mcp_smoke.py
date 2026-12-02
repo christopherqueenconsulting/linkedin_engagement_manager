@@ -271,9 +271,10 @@ def test_write_needs_a_recipient_and_an_account_kind(extra: tuple) -> None:
 
 
 def _settings_server(scope: str = "mcp", listed: bool = True, restores: bool = True,
-                     applies_raise: bool = False) -> tuple:
+                     applies_raise: bool = False, stored_cap: int = 10,
+                     ceiling: Optional[int] = None) -> tuple:
     """A fake server whose tone really changes and (when `restores`) really comes back on undo."""
-    state: dict[str, Any] = {"tone": "warm", "max_comments_per_day": 10}
+    state: dict[str, Any] = {"tone": "warm", "max_comments_per_day": stored_cap}
     names = [s.name for s in tools_for_scope(scope) if listed or not s.flag]
     seen: list[dict] = []
 
@@ -302,11 +303,18 @@ def _settings_server(scope: str = "mcp", listed: bool = True, restores: bool = T
             if "max_queued_drafts" in changes:
                 result = _error("cap_not_editable")
             elif "max_comments_per_day" in changes:
-                if changes["max_comments_per_day"] > state["max_comments_per_day"] and not (
-                        args.get("acknowledge_risk") or applies_raise):
+                # Like the server: clamp to the plan ceiling first, then decide raise or not.
+                before = state["max_comments_per_day"]
+                value = changes["max_comments_per_day"]
+                value = min(value, ceiling) if ceiling is not None else value
+                if value == before:
+                    result = {"structuredContent": {"changed": {}, "unchanged": ["max_comments_per_day"]}}
+                elif value > before and not (args.get("acknowledge_risk") or applies_raise):
                     result = _error("cap_raise_needs_acknowledgement")
                 else:
-                    state["max_comments_per_day"] = changes["max_comments_per_day"]
+                    state["max_comments_per_day"] = value
+                    result = {"structuredContent": {"changed": {"max_comments_per_day": {
+                        "before": before, "after": value}}}}
             elif "connection_request_mode" in args.get("changes", {}):
                 result = _error("needs_change_request")
             else:
@@ -367,6 +375,26 @@ def test_a_cap_raise_that_lands_fails_and_is_set_back() -> None:
     caps = [b["params"]["arguments"]["changes"] for b in _settings_calls(seen)
             if "max_comments_per_day" in b["params"]["arguments"]["changes"]]
     assert caps == [{"max_comments_per_day": 11}, {"max_comments_per_day": 10}]
+
+
+def test_a_cap_already_at_the_ceiling_is_a_skip_not_a_failure() -> None:
+    client, seen = _settings_server(stored_cap=10, ceiling=10)
+    code, text = _run(client, "--settings")
+    assert code == 0, text
+    assert "[SKIP] cap raise check - max_comments_per_day is already at the plan ceiling" in text
+    caps = [b["params"]["arguments"]["changes"] for b in _settings_calls(seen)
+            if "max_comments_per_day" in b["params"]["arguments"]["changes"]]
+    assert caps == [{"max_comments_per_day": 11}], "no set-back write after a no-op"
+
+
+def test_a_cap_above_the_ceiling_that_the_probe_lowers_fails_loudly() -> None:
+    client, seen = _settings_server(stored_cap=40, ceiling=25)
+    code, text = _run(client, "--settings")
+    assert code == 1
+    assert "LOWERED it to 25" in text and "was 40 and is now 25" in text
+    caps = [b["params"]["arguments"]["changes"] for b in _settings_calls(seen)
+            if "max_comments_per_day" in b["params"]["arguments"]["changes"]]
+    assert caps == [{"max_comments_per_day": 41}], "no write that the ceiling would clamp again"
 
 
 def test_a_settings_undo_that_does_not_restore_fails() -> None:

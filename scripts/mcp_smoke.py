@@ -27,8 +27,11 @@ does, and exits non-zero on the first mismatch it reports (it keeps going to rep
 8. With `--settings` (#2800, needs `mcp-settings-writes` on for the account): change `tone` to a
    marker value, check the diff, check that a non-editable cap is refused and that raising a daily
    cap without `acknowledge_risk` is refused (#2801), undo, and check `tone` is back. It writes the
-   account's real setting and puts it back; skipped when the tools are not listed. It never LOWERS a
-   cap: since #2801 a lowering is applied, so a lowering probe would change the account. It
+   account's real setting and puts it back; skipped when the tools are not listed. It never asks to
+   LOWER a cap: since #2801 a lowering is applied, so a lowering probe would change the account. A
+   cap already at the plan ceiling makes the raise probe a no-op (SKIP). A raise that lands is a
+   failure and is set back at once. A stored cap above the ceiling, which the clamp would lower, is
+   a failure whose output names the old value. It
    also checks the change-request path WITHOUT filing one (#2803): a gate change through
    `lem_update_settings` is refused naming `lem_request_settings_change`, and a non-gate field sent to
    `lem_request_settings_change` is refused. No agent tool can approve, so a smoke-filed request would
@@ -297,22 +300,45 @@ def run_settings_checks(smoke: Smoke, token: str) -> None:
 def _check_cap_raise_refused(smoke: Smoke, token: str, cap: Any) -> None:
     """A daily-cap RAISE without `acknowledge_risk` must be refused before anything is written (#2801).
 
-    The probe is the current value plus one, never a lowering: a lowering is applied. If the server
-    applies the raise anyway, the check fails and the cap is set back to its old value.
+    The probe asks for the current value plus one, never a lowering, because a lowering is applied.
+    The server clamps a cap to the plan ceiling BEFORE it decides whether a change is a raise, so the
+    answer is read three ways:
+    - refused with `cap_raise_needs_acknowledgement`: pass;
+    - applied with no change to the cap: the cap is already at the ceiling, so the probe was not a
+      raise and proves nothing (SKIP);
+    - applied with a change: a fail. A real raise is set back at once. If the stored cap was ABOVE
+      the ceiling (left over from a plan change), the clamp turned the probe into a lowering. MCP
+      cannot restore a value above the ceiling, so the script prints the old value for the user to
+      check in LEM -> Account.
     """
     if not isinstance(cap, int) or isinstance(cap, bool):
         smoke.out.write(f"[SKIP] cap raise check - max_comments_per_day unreadable: {cap!r}\n")
         return
     result = smoke.result(token, "tools/call", {"name": "lem_update_settings", "arguments": {
         "changes": {"max_comments_per_day": cap + 1}}}) or {}
-    code = (((result.get("structuredContent") or {}).get("error") or {}).get("code")
-            if result.get("isError") else None)
-    smoke.check(code == "cap_raise_needs_acknowledgement",
-                "a cap raise without acknowledge_risk is refused", str(code))
-    if result and not result.get("isError"):
-        smoke.tool(token, "lem_update_settings", {"changes": {"max_comments_per_day": cap}})
-        smoke.out.write(f"       the raise LANDED; max_comments_per_day set back to {cap}. Check it "
-                        "in LEM -> Account.\n")
+    structured = result.get("structuredContent") or {}
+    if result.get("isError") or not result:
+        code = (structured.get("error") or {}).get("code")
+        smoke.check(code == "cap_raise_needs_acknowledgement",
+                    "a cap raise without acknowledge_risk is refused", str(code))
+        return
+    moved = (structured.get("changed") or {}).get("max_comments_per_day")
+    if not moved:
+        smoke.out.write("[SKIP] cap raise check - max_comments_per_day is already at the plan "
+                        "ceiling, so the probe was clamped to it and changed nothing\n")
+        return
+    after = moved.get("after")
+    if isinstance(after, int) and after < cap:
+        smoke.check(False, "a cap raise without acknowledge_risk is refused",
+                    f"the stored cap {cap} was above the plan ceiling, and the clamped probe "
+                    f"LOWERED it to {after}")
+        smoke.out.write(f"       max_comments_per_day was {cap} and is now {after}. MCP cannot set a "
+                        "cap above the plan ceiling, so check it in LEM -> Account.\n")
+        return
+    smoke.check(False, "a cap raise without acknowledge_risk is refused", "the raise LANDED")
+    smoke.tool(token, "lem_update_settings", {"changes": {"max_comments_per_day": cap}})
+    smoke.out.write(f"       the raise LANDED; max_comments_per_day set back to {cap}. Check it "
+                    "in LEM -> Account.\n")
 
 
 def run_refusal_checks(smoke: Smoke, throwaway: Optional[str],
@@ -391,8 +417,8 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout,
     parser.add_argument("--write", action="store_true",
                         help="Also run the W2 write checks (needs --recipient; queues ONE DM).")
     parser.add_argument("--settings", action="store_true",
-                        help="Also run the settings round trip (changes tone, then undoes it; needs "
-                             "mcp-settings-writes on).")
+                        help="Also run the settings round trip (changes tone, then undoes it) and "
+                             "probe the cap-raise refusal; needs mcp-settings-writes on.")
     parser.add_argument("--recipient", metavar="URL",
                         help="The fixed test recipient's LinkedIn profile URL for --write.")
     parser.add_argument("--account-kind", choices=("standard", "internal", "sandbox"),
