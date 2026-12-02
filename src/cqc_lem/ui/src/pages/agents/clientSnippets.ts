@@ -36,7 +36,7 @@ export interface Snippet {
   note?: string
   stores?: StorageKind
   /** The analytics `variant` for a copy of THIS block: what the copied text actually carries. */
-  copyVariant: 'env' | 'inline' | 'placeholder' | 'agent'
+  copyVariant: 'env' | 'inline' | 'placeholder' | 'agent' | 'oauth'
 }
 
 export type ClientId =
@@ -59,6 +59,14 @@ export interface ClientInfo {
   supported: boolean
   unsupportedReason?: string
   docsUrl?: string
+  /**
+   * How it connects: `token` (a LEM token in a header, the default) or `oauth` (the app signs in to
+   * LEM itself and the user approves it on LEM's consent page; issue #2692). An OAuth client never
+   * sees a token, so it gets steps and the server URL instead of commands.
+   */
+  connect?: 'token' | 'oauth'
+  /** For an `oauth` client: what to click, in order. Never a token, never a command. */
+  oauthSteps?: string[]
 }
 
 // Exact and at least two weeks old when pinned (0.16.5 was published 2026-11-07). An unpinned
@@ -97,8 +105,54 @@ export const CLIENTS: ClientInfo[] = [
     unsupportedReason: NOT_YET },
 ]
 
-export function clientInfo(id: ClientId): ClientInfo {
-  return CLIENTS.find((c) => c.id === id) ?? CLIENTS[0]
+// With `mcp-oauth` on (owner ruling D1, amending O7): ChatGPT AND claude.ai connect through OAuth,
+// each LEM user approving their own connection on the consent page, so neither needs a token. The
+// claude.ai BEARER-HEADER connector stays hidden: on Team/Enterprise that header is shared
+// org-wide, so a per-user token there would be everyone's token. The steps were written against
+// each app's connector settings on 2026-12-02; the owner-run client matrix (OA4) re-checks them.
+const CONSENT_CHECK = (brand: string, host: string) =>
+  `LEM opens in a browser tab. Sign in, check the page says "Returns to ${brand} (${host})", ` +
+  'choose what to allow and how long the connection lasts, then approve.'
+
+const OAUTH_OVERRIDES: Partial<Record<ClientId, Partial<ClientInfo>>> = {
+  chatgpt: {
+    supported: true,
+    unsupportedReason: undefined,
+    connect: 'oauth',
+    oauthSteps: [
+      'In ChatGPT, open Settings, then Apps & Connectors. If there is no Create button, turn on ' +
+        'Developer mode under Advanced settings first.',
+      'Choose Create. Name it LEM, paste the server URL below, and pick OAuth for authentication.',
+      CONSENT_CHECK('ChatGPT', 'chatgpt.com'),
+    ],
+  },
+  'claude-ai': {
+    supported: true,
+    unsupportedReason: undefined,
+    connect: 'oauth',
+    oauthSteps: [
+      'In claude.ai, open Settings, then Connectors, and choose Add custom connector. On a Team or ' +
+        'Enterprise plan an owner adds it once, and each member then connects their own LEM account.',
+      'Name it LEM and paste the server URL below. Leave the advanced OAuth fields empty.',
+      'Choose Connect. ' + CONSENT_CHECK('Claude', 'claude.ai'),
+    ],
+  },
+}
+
+/** The client tabs: as listed above, or with the OAuth clients enabled while `mcp-oauth` is on. */
+export function clientsFor(oauth: boolean): ClientInfo[] {
+  if (!oauth) return CLIENTS
+  return CLIENTS.map((c) => (OAUTH_OVERRIDES[c.id] ? { ...c, ...OAUTH_OVERRIDES[c.id] } : c))
+}
+
+export function clientInfo(id: ClientId, oauth = false): ClientInfo {
+  const list = clientsFor(oauth)
+  return list.find((c) => c.id === id) ?? list[0]
+}
+
+/** True when the client connects through OAuth right now: no token, no commands. */
+export function connectsWithOAuth(id: ClientId, oauth: boolean): boolean {
+  return clientInfo(id, oauth).connect === 'oauth'
 }
 
 /** The shell a browser's OS implies — the default for the bash/zsh vs PowerShell toggle. */
@@ -199,7 +253,14 @@ export function buildClientSnippets(
   token: string | null,
   variant: SnippetVariant,
   shell: ShellKind = 'posix',
+  oauth = false,
 ): Snippet[] {
+  // An OAuth client never takes a token: the one thing to paste is the server URL.
+  if (connectsWithOAuth(client, oauth)) {
+    return [{ id: 'url', label: 'Server URL', kind: 'text', text: url,
+      warning: "Paste into the app's connector settings. It holds no token",
+      note: 'The app signs in to LEM itself, so there is no token to copy for it.', copyVariant: 'oauth' }]
+  }
   const drafts = draftSnippets(client, url, token ?? TOKEN_PLACEHOLDER, variant === 'inline', shell)
   return drafts.map((d) => ({
     ...d,

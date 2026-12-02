@@ -145,6 +145,26 @@ def test_append_query_keeps_an_existing_query_and_encodes() -> None:
     assert out == "https://example.org/cb?keep=1&code=a+b%26c&iss=http%3A%2F%2Ftestserver"
 
 
+@pytest.mark.parametrize("registered", [
+    "https://x.example/cb?flag",          # a bare key is not rewritten to `flag=`
+    "https://x.example/cb?a=b%20c",       # nor %20 to +
+    "https://x.example/cb?a=%7E",         # nor %7E to ~
+    "https://x.example/cb?",              # a trailing bare `?`
+    "https://x.example/cb?a=1&",          # a trailing `&`
+    "https://x.example/cb",
+])
+def test_append_query_keeps_the_registered_uri_byte_for_byte(registered: str) -> None:
+    out = v.append_query(registered, {"code": "c1", "state": None})
+    assert out.startswith(registered)
+    rest = out[len(registered):]
+    assert rest in ("?code=c1", "&code=c1", "code=c1")
+    assert "??" not in out and "&&" not in out
+
+
+def test_append_query_with_nothing_to_add_is_the_uri() -> None:
+    assert v.append_query("https://x.example/cb?flag", {"state": None}) == "https://x.example/cb?flag"
+
+
 @pytest.mark.parametrize("base,ok", [
     ("https://lem.example.com", True), ("http://localhost:8000", True),
     ("https://lem.example.com/", True),            # one trailing slash is stripped

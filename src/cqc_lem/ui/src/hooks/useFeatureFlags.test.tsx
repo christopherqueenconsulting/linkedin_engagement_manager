@@ -2,7 +2,7 @@ import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
 import type { ReactNode } from 'react'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { FLAGS, useFeatureFlag, useFeatureFlags } from './useFeatureFlags'
+import { FLAGS, useFeatureFlag, useFeatureFlags, useSystemFeatureFlags } from './useFeatureFlags'
 
 const get = vi.fn()
 vi.mock('../api/client', () => ({ default: { get: (...args: unknown[]) => get(...args) } }))
@@ -75,5 +75,41 @@ describe('useFeatureFlag (issue #651)', () => {
     harness(<Probe />)
     await waitFor(() => expect(get).toHaveBeenCalled())
     expect(get).toHaveBeenCalledWith('/flags')
+  })
+
+  it('names the MCP OAuth rollout flag exactly as utilities/flags.py does (issue #2692)', () => {
+    expect(FLAGS.mcpOauth).toBe('mcp-oauth')
+  })
+
+  it('mcp-oauth absent from the payload reads as OFF', async () => {
+    get.mockResolvedValue(payload({}))
+    function OAuthProbe() {
+      const on = useFeatureFlag(FLAGS.mcpOauth)
+      const { isLoading } = useFeatureFlags()
+      return <span data-testid="value">{isLoading ? 'loading' : String(on)}</span>
+    }
+    harness(<OAuthProbe />)
+    await waitFor(() => expect(screen.getByTestId('value').textContent).toBe('false'))
+  })
+})
+
+describe('useSystemFeatureFlags (issue #2692)', () => {
+  function SystemProbe({ enabled }: { enabled?: boolean }) {
+    const { data } = useSystemFeatureFlags(enabled)
+    return <span data-testid="system">{data ? String(data.flags[FLAGS.mcpOauth]) : 'none'}</span>
+  }
+
+  it('asks for the system evaluation even with a session stored', async () => {
+    localStorage.setItem('lem_session', 'tok-1')
+    get.mockResolvedValue(payload({ [FLAGS.mcpOauth]: true }))
+    harness(<SystemProbe />)
+    await waitFor(() => expect(screen.getByTestId('system').textContent).toBe('true'))
+    expect(get).toHaveBeenCalledWith('/flags')
+  })
+
+  it('never fetches while disabled', () => {
+    harness(<SystemProbe enabled={false} />)
+    expect(screen.getByTestId('system').textContent).toBe('none')
+    expect(get).not.toHaveBeenCalled()
   })
 })

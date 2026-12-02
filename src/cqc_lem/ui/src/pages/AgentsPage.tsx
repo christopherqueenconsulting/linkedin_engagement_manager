@@ -17,10 +17,13 @@ import AgentActivityCard from './agents/AgentActivityCard'
 import AgentChangeRequestsCard from './agents/AgentChangeRequestsCard'
 import ConnectCommands from './agents/ConnectCommands'
 import ConnectedAgentsCard from './agents/ConnectedAgentsCard'
+import ConnectedAppsCard from './agents/ConnectedAppsCard'
 import McpCredentialCard from './agents/McpCredentialCard'
 import { AgentPromptCard, AlignAccountCard, StarterPromptsCard } from './agents/PromptCards'
 import ShownTokenPanel from './agents/ShownTokenPanel'
+import { connectsWithOAuth } from './agents/clientSnippets'
 import type { ClientId } from './agents/clientSnippets'
+import { isLiveGrant, useMcpOAuthGrants } from '../hooks/useMcpOAuthGrants'
 
 const STEP_UP_REASON =
   'An agent connection can read your LEM account, so creating or changing one needs one more check.'
@@ -72,13 +75,21 @@ export default function AgentsPage() {
   const flags = useFeatureFlags()
   // A flags payload still in flight must not bounce someone off a page they are allowed on.
   if (flags.isLoading) return <div className="h-40" aria-busy="true" />
-  return <AgentsContent readOnly={!flags.data?.flags[FLAGS.mcpServer]} />
+  return (
+    <AgentsContent
+      readOnly={!flags.data?.flags[FLAGS.mcpServer]}
+      oauthOn={!!flags.data?.flags[FLAGS.mcpOauth]}
+    />
+  )
 }
 
-function AgentsContent({ readOnly }: { readOnly: boolean }) {
+function AgentsContent({ readOnly, oauthOn }: { readOnly: boolean; oauthOn: boolean }) {
   const { sessionToken } = useAuth()
   const queryClient = useQueryClient()
   const { info, refresh, mint, rotate, revoke } = useMcpCredentials()
+  // Connected apps (issue #2692) are listed and revocable whatever the flags say, so a grant made
+  // before a rollback can still be cut. Read here as well as in the card for the read-only check.
+  const { grants: oauthGrants } = useMcpOAuthGrants()
   const { guard, stepUpModal } = useStepUp({ reason: STEP_UP_REASON })
   const [client, setClient] = useState<ClientId>('claude-code')
   const [shown, setShown] = useState<Shown | null>(null)
@@ -203,23 +214,28 @@ function AgentsContent({ readOnly }: { readOnly: boolean }) {
   )
 
   if (readOnly) {
-    if (info.isLoading) return <div className="h-40" aria-busy="true" />
+    if (info.isLoading || oauthGrants.isLoading) return <div className="h-40" aria-busy="true" />
     // Nothing live to turn off (or no answer to say otherwise): there is nothing for this page to do.
-    if (!info.data || !info.data.tokens.some(isLive)) return <Navigate to="/" replace />
+    const liveToken = !!info.data && info.data.tokens.some(isLive)
+    const liveGrant = !!oauthGrants.data && oauthGrants.data.grants.some((g) => isLiveGrant(g))
+    if (!liveToken && !liveGrant) return <Navigate to="/" replace />
     return (
       <div className="max-w-4xl mx-auto space-y-6">
         {stepUpModal}
         {header}
         {offBanner}
         <AgentChangeRequestsCard />
-        <ConnectedAgentsCard
-          tokens={info.data.tokens}
-          busyId={rowBusy}
-          onRotate={onRotate}
-          onRevoke={onRevoke}
-          canRotate={false}
-        />
+        {info.data && (
+          <ConnectedAgentsCard
+            tokens={info.data.tokens}
+            busyId={rowBusy}
+            onRotate={onRotate}
+            onRevoke={onRevoke}
+            canRotate={false}
+          />
+        )}
         {rowStatus}
+        <ConnectedAppsCard oauthOn={false} guard={guard} />
       </div>
     )
   }
@@ -239,14 +255,17 @@ function AgentsContent({ readOnly }: { readOnly: boolean }) {
 
       <AgentChangeRequestsCard />
 
-      <McpCredentialCard
-        client={client}
-        hasStrongFactor={hasStrongFactor}
-        unavailable={noUrl ? NO_URL : null}
-        busy={creating}
-        error={mintError}
-        onCreate={create}
-      />
+      {/* An OAuth client (ChatGPT, claude.ai with `mcp-oauth` on) never takes a token. */}
+      {!connectsWithOAuth(client, oauthOn) && (
+        <McpCredentialCard
+          client={client}
+          hasStrongFactor={hasStrongFactor}
+          unavailable={noUrl ? NO_URL : null}
+          busy={creating}
+          error={mintError}
+          onCreate={create}
+        />
+      )}
 
       {/* On its own, never inside the commands: a token the server minted is always shown. */}
       {shown && (
@@ -265,6 +284,7 @@ function AgentsContent({ readOnly }: { readOnly: boolean }) {
           client={client}
           onClientChange={setClient}
           onCopied={(c, variant) => recordMcpCommandCopied(c, variant)}
+          oauth={oauthOn}
         />
       ) : noUrl ? (
         <div role="status" className="bg-raised rounded-panel border border-hairline p-6">
@@ -295,6 +315,7 @@ function AgentsContent({ readOnly }: { readOnly: boolean }) {
         <ConnectedAgentsCard tokens={info.data.tokens} busyId={rowBusy} onRotate={onRotate} onRevoke={onRevoke} />
       )}
       {rowStatus}
+      <ConnectedAppsCard oauthOn={oauthOn} guard={guard} />
       {info.data && info.data.tokens.length > 0 && <AgentActivityCard />}
     </div>
   )

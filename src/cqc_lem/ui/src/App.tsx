@@ -14,7 +14,8 @@ import DailyAiLimitNotice from './components/DailyAiLimitNotice'
 import Landing from './pages/Landing'
 import PrivacyPolicy from './pages/PrivacyPolicy'
 import TermsAndConditions from './pages/TermsAndConditions'
-import { capturePageview } from './utils/analytics'
+import { FLAGS, useSystemFeatureFlags } from './hooks/useFeatureFlags'
+import { capturePageview, onOAuthPage } from './utils/analytics'
 import { lazyWithChunkRecovery } from './utils/chunkReload'
 
 // The authenticated app is code-split (issue #1300). An anonymous visitor reading the marketing
@@ -35,6 +36,11 @@ const AdminUsersPage = lazyWithChunkRecovery(() => import('./pages/AdminUsersPag
 const AdminAuditLogPage = lazyWithChunkRecovery(() => import('./pages/AdminAuditLogPage'))
 const AgentsPage = lazyWithChunkRecovery(() => import('./pages/AgentsPage'))
 const WeeklyReportPage = lazyWithChunkRecovery(() => import('./pages/WeeklyReportPage'))
+// MCP OAuth (issue #2692): the consent page, its logged-out sign-in step and the error page. Lazy,
+// so the marketing entry chunk carries none of them, and routed only while `mcp-oauth` is on.
+const OAuthConsentPage = lazyWithChunkRecovery(() => import('./pages/oauth/OAuthConsentPage'))
+const OAuthConsentSignIn = lazyWithChunkRecovery(() => import('./pages/oauth/OAuthConsentSignIn'))
+const OAuthErrorPage = lazyWithChunkRecovery(() => import('./pages/oauth/OAuthErrorPage'))
 
 const queryClient = new QueryClient()
 
@@ -76,7 +82,20 @@ function SessionBoot() {
 
 function AppRoutes() {
   const { user, isLoading, isLoginModalOpen } = useAuth()
+  const { pathname } = useLocation()
+  const onOAuth = onOAuthPage(pathname)
   usePageviews()
+  // The OAuth pages exist only while `mcp-oauth` is on; off, `/oauth/*` is an unknown route like any
+  // other. They sit OUTSIDE Layout and MarketingLayout: no app or marketing navigation mid-consent.
+  // Read for `system`, the identity the authorization server reads it for when it sends a browser
+  // here, never per user: a signed-in user whose own value is off still gets the page (the server's
+  // `enabled` then offers Deny only), and signing in mid-flow cannot re-evaluate the route away.
+  // Fetched only on `/oauth/*`, the one place these routes can match.
+  const systemFlags = useSystemFeatureFlags(onOAuth)
+  const oauthOn = !!systemFlags.data?.flags[FLAGS.mcpOauth]
+  // A visitor arriving on `/oauth/*` waits for the flags: the logged-out catch-all would otherwise
+  // send them home and the request would be lost before the flag could say otherwise.
+  const oauthPending = onOAuth && systemFlags.isLoading
 
   return (
     <>
@@ -84,10 +103,14 @@ function AppRoutes() {
       <NewVersionNotice />
       <DemoBadge />
       <DailyAiLimitNotice />
-      {isLoading ? (
+      {isLoading || oauthPending ? (
         <SessionBoot />
       ) : (
         <Routes>
+          {oauthOn && <Route path="/oauth/error" element={<OAuthErrorPage />} />}
+          {oauthOn && (
+            <Route path="/oauth/consent" element={user ? <OAuthConsentPage /> : <OAuthConsentSignIn />} />
+          )}
           {user ? (
             <Route path="/" element={<Layout />}>
               <Route index element={<Dashboard />} />
