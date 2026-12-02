@@ -1,9 +1,11 @@
 """`/api/review/*` — the cross-lane Daily review read side (#2625, Phase 1).
 
 Reads, plus `POST /bulk` (Phase 2). The caller resolves through `get_session_user_id` (as an attribute of `main`, see
-`routers/outreach.py` for why). `/api/review/*` is deliberately in NO scoped session surface, so
-agent, operator and observer sessions get the resolver's 403: the queue exposes draft text the
-author has not yet approved, and it is the page that approves.
+`routers/outreach.py` for why). `/api/review/*` is deliberately in no agent, operator or observer
+surface, so those sessions get the resolver's 403: the queue exposes draft text the author has not
+yet approved, and it is the page that approves. The one exception is the MCP read tool
+`lem_get_review_queue` (#2690): an `mcp` seat reads `/summary` (counts) and an `mcp_outreach` seat
+also reads `/queue`. Neither reaches `/bulk`.
 """
 
 from typing import Any, Optional

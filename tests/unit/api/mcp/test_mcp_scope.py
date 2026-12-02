@@ -36,11 +36,15 @@ EXPECTED_MCP_PATHS = frozenset({
     "/user/timezone",
     # P3: counts only (LEM stores no subscriber identities), so `mcp` reads the latest count.
     "/user/newsletter-subscribers",
+    # #2690: the Daily review's COUNTS (`lem_get_review_queue`); the items are outreach-only.
+    "/review/summary",
 })
 # Everything that holds OTHER people's data (owner ruling O11): opted into at mint, never on `mcp`.
 EXPECTED_OUTREACH_EXTRA = frozenset({
     "/dms", "/connection_requests", "/leads", "/lead_signals", "/catchup/touches",
     "/outreach/targets", "/user/engagement-targets", "/user/engagement-suggestions",
+    # #2690: the Daily review's items name recipients and carry drafts to them.
+    "/review/queue",
 })
 # The W2b spend grants (owner ruling O4): `POST`, the three narrow AI/media spend routes.
 EXPECTED_SPEND_POSTS = frozenset({
@@ -89,7 +93,7 @@ NEVER_REACHABLE = (
     ("PUT", "/user/settings"), ("GET", "/user/icp-definition"), ("POST", "/user/timezone"),
     ("POST", "/admin/mcp-kill"), ("GET", "/user/token_status"), ("GET", "/user/security"),
     ("GET", "/user/posthog-stats"), ("GET", "/user/affiliate"), ("GET", "/admin/automation-status"),
-    ("GET", "/user/mcp-token/info"), ("GET", "/user/mcp-token/activity"), ("GET", "/review/queue"),
+    ("GET", "/user/mcp-token/info"), ("GET", "/user/mcp-token/activity"),
     # W2: no bulk approval, no delete or cancel, no curated sources (plan §5), no second verb.
     ("POST", "/posts/bulk_update"), ("POST", "/review/bulk"), ("DELETE", "/dm"),
     ("DELETE", "/connection_request"), ("DELETE", "/outreach/target"), ("DELETE", "/catchup/touch"),
