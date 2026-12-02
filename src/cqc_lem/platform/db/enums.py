@@ -179,6 +179,18 @@ class OutreachStatus(StrEnum):
     CANCELED = 'canceled'    # operator canceled the whole funnel for this target
 
 
+class CreatedVia(StrEnum):
+    """Who created a row: the `created_via` provenance column (issue #2691, owner ruling O9).
+
+    Stored in a NULLable VARCHAR on `outreach_funnel_targets` and `curated_sources`, never an ENUM,
+    so NULL stays "unknown" (every row written before the column existed) and is never backfilled.
+    """
+    UI = 'ui'              # a person's own signed-in session (the SPA)
+    MCP = 'mcp'            # the user's coding agent, through the MCP gate (an `mcp*` seat)
+    AGENT = 'agent'        # an `agent` or `operator` machine seat on the REST API
+    PIPELINE = 'pipeline'  # LEM itself: a collector, scan or follow-up task
+
+
 class LeadSignalSource(StrEnum):
     """Which existing read path caught an inbound buying signal (issue #483)."""
     POST_COMMENT = 'post_comment'    # a comment on the user's OWN post

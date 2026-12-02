@@ -21,7 +21,7 @@ from cqc_lem.utilities.logger import log_error
 
 _SOURCE_COLUMNS = ("id, user_id, platform, url, canonical_id, activity_urn, link_only, author, "
                    "publisher, title, excerpt, og_image_url, licence, paywalled, published_at, "
-                   "fetched_at, status, block_reason, post_id")
+                   "fetched_at, status, block_reason, post_id, created_via")
 _LIMITS = {"url": 1024, "canonical_id": 128, "activity_urn": 128, "author": 255,
            "publisher": 255, "title": 512, "og_image_url": 1024, "licence": 32,
            "block_reason": 255, "excerpt": 8000}
@@ -48,11 +48,23 @@ def _row(row: Optional[dict]) -> Optional[dict]:
 
 
 def insert_curated_source(user_id: int, item: dict, status: str = "new",
-                          block_reason: Optional[str] = None) -> Optional[int]:
+                          block_reason: Optional[str] = None,
+                          created_via: Optional[str] = None) -> Optional[int]:
     """Record one collected candidate. Returns its id, or None when it already exists or failed.
 
     `INSERT IGNORE` on the (user_id, url_hash) key: a re-collected URL is a no-op, never a second
-    row, so a source the owner rejected is not offered again by the next collector run.
+    row, so a source the owner rejected is not offered again by the next collector run — and the
+    first row's `created_via` stands.
+
+    Args:
+        user_id: The owner of the source.
+        item: The candidate dict a collector built (``url`` is required).
+        status: ``new`` when it passed the block gate, ``blocked`` when it did not.
+        block_reason: Why the gate refused it; None for a passed candidate.
+        created_via: Who created the row (`CreatedVia`, #2691). None stores NULL: unknown.
+
+    Returns:
+        The new row id, or None for an empty URL, a duplicate, or a database error.
     """
     url = (item.get("url") or "").strip()
     if not url:
@@ -65,8 +77,8 @@ def insert_curated_source(user_id: int, item: dict, status: str = "new",
             cursor.execute(
                 "INSERT IGNORE INTO curated_sources (user_id, platform, url, url_hash, canonical_id, "
                 "activity_urn, link_only, author, publisher, title, excerpt, og_image_url, licence, "
-                "paywalled, published_at, status, block_reason) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                "paywalled, published_at, status, block_reason, created_via) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 (user_id, item.get("platform"), _clip("url", url), curated_url_hash(url),
                  _clip("canonical_id", item.get("canonical_id")),
                  _clip("activity_urn", item.get("activity_urn")),
@@ -76,7 +88,8 @@ def insert_curated_source(user_id: int, item: dict, status: str = "new",
                  _clip("og_image_url", item.get("og_image_url")),
                  _clip("licence", item.get("licence") or "unknown"),
                  1 if item.get("paywalled") else 0, published_at, status,
-                 _clip("block_reason", block_reason)))
+                 _clip("block_reason", block_reason),
+                 str(created_via) if created_via else None))
             return cursor.lastrowid if cursor.rowcount else None
     except mysql.connector.Error as err:
         log_error("Could not record a curated source", exc=err, user_id=user_id)

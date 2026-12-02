@@ -864,7 +864,8 @@ def insert_outreach_target(user_id: int, target_profile_url: str, target_name: s
 
     Starts at the COMMENT stage, PENDING: the funnel is approval-gated end to end, so this only queues.
     None when the insert failed — including when the (user, profile) pair is already in the funnel.
-    `created_via` is 'mcp' for a target the user's coding agent added (MCP W2); NULL otherwise.
+    `created_via` names who created it (`CreatedVia`: 'ui', 'mcp', 'agent', 'pipeline'; #2691).
+    None stores NULL, which means unknown — never a guessed value.
     """
     try:
         with db_cursor(commit=True) as cursor:
@@ -872,7 +873,7 @@ def insert_outreach_target(user_id: int, target_profile_url: str, target_name: s
                 "INSERT INTO outreach_funnel_targets (user_id, target_profile_url, target_name, stage, "
                 "status, context_url, draft_text, created_via) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                 (user_id, target_profile_url, target_name, str(stage), str(status), context_url,
-                 draft_text, created_via))
+                 draft_text, str(created_via) if created_via else None))
             return cursor.lastrowid
     except mysql.connector.Error as err:
         log_error("Could not insert outreach target", exc=err, user_id=user_id)
