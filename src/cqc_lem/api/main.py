@@ -5193,6 +5193,9 @@ from cqc_lem.api.oauth import (  # noqa: E402, F401
 )
 from cqc_lem.api.oauth.common import router as _oauth_router  # noqa: E402
 
+# Named so the import above is visibly used: each module registers its handlers on import.
+_OAUTH_HANDLER_MODULES = (_oauth_authorize, _oauth_consent, _oauth_register, _oauth_revoke, _oauth_token)
+
 app.include_router(_oauth_router)
 
 

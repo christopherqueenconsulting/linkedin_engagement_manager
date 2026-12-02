@@ -145,7 +145,9 @@ async def _exposed_query_secret(request: Request) -> Optional[JSONResponse]:
             if value and await run_in_threadpool(revoke_grant_by_token, None, value, "exposed"):
                 revoked += 1
         except OAuthStoreUnavailable:
-            pass
+            # The store is down, so this token cannot be revoked now. The request is refused below
+            # either way; the store outage is logged where it is raised.
+            continue
     if revoked:
         log_warning("MCP OAuth token request refused: a refresh token in the query string was revoked",
                     params=present, revoked=revoked)
