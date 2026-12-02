@@ -196,6 +196,27 @@ class TestAutoPublishEdition:
         dbg.assert_called_once()
         assert "rate limited" in result
 
+    @pytest.mark.parametrize("message,files_error", [
+        ("Finding Username Field", False),
+        ("Finding something else", True),
+    ])
+    def test_login_form_timeout_is_not_an_error(self, message, files_error):
+        """#2905: the login-form miss already warned in `login_to_linkedin`; other timeouts still ERROR."""
+        from selenium.common.exceptions import TimeoutException
+
+        from cqc_lem.app.engagement.newsletter import auto_publish_edition
+        edition = {"id": 9, "user_id": 1, "status": "approved", "title": "T", "subtitle": None, "body": "B"}
+        with patch(f"{_NL}.get_newsletter_edition", return_value=edition), \
+             patch(f"{_NL}.get_current_profile", side_effect=TimeoutException(message)), \
+             patch(f"{_NL}.mark_edition_failed") as fail, \
+             patch(f"{_NL}.log_error") as log_err, \
+             patch(f"{_NL}.log_debug") as dbg:
+            with pytest.raises(LaneTaskFailed):
+                auto_publish_edition.run(edition_id=9)
+        fail.assert_not_called()
+        assert log_err.called is files_error
+        assert dbg.called is (not files_error)
+
     def test_logs_error_when_flow_incomplete_for_generated_edition(self):
         from cqc_lem.app.engagement.newsletter import NewsletterPublishIncomplete, auto_publish_newsletter_edition
         edition = {"title": "5 Levers", "subtitle": "S", "body": "B"}
