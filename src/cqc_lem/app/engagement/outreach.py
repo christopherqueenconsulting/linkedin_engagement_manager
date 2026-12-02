@@ -141,6 +141,7 @@ from cqc_lem.utilities.db import (
     SCHEDULED_DM_SOURCE_PROFILE_VIEWER,
     CatchupTouchStatus,
     ConnectionRequestStatus,
+    CreatedVia,
     EngagementSuggestionKind,
     FollowupStatus,
     LeadSignalChannel,
@@ -4212,7 +4213,8 @@ def scan_outreach_funnel_targets(self, user_id: int, max_new: int = None):
                                            draft_text=(draft or None), stage=stage,
                                            status=(ConnectionRequestStatus.PENDING
                                                    if brand_held and stage != OutreachStage.COMMENT
-                                                   else status))
+                                                   else status),
+                                           created_via=CreatedVia.PIPELINE)
         if not target_id:
             continue
         filed += 1
@@ -5066,7 +5068,8 @@ def _route_replied_catchup_to_funnel(user_id: int, followup: dict) -> None:
         target = {"target_name": followup.get("first_name"), "target_profile_url": profile_url}
         insert_outreach_target(user_id, profile_url, target_name=followup.get("first_name"),
                                draft_text=_draft_funnel_stage(user_id, OutreachStage.DM, target),
-                               stage=OutreachStage.DM, status=OutreachStatus.PENDING)
+                               stage=OutreachStage.DM, status=OutreachStatus.PENDING,
+                               created_via=CreatedVia.PIPELINE)
         log_info("Routed replying catch-up prospect into the outreach funnel", user_id=user_id,
                  action_type="catchup")
     except Exception as e:

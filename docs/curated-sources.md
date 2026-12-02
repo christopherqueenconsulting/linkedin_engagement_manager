@@ -43,7 +43,10 @@ owner**, and only an approval a human made can publish it.
    (`record_linkedin_candidate`, home feed only, never group feeds). Every candidate goes through
    `screen_candidate` and is stored `new` or `blocked` with its reason — a blocked row is kept as
    evidence the filter ran, and the `(user_id, url_hash)` key stops a re-collected URL being offered
-   again.
+   again. Each row records who created it in `created_via` (#2691, `CreatedVia`): `pipeline` for a
+   collector, `ui` for a URL pasted in the SPA, `agent` for one an agent/operator seat queued
+   (`mcp` if an MCP seat ever reaches the route). NULL is unknown, every row written before the
+   column existed; it is never backfilled. `platform` is a different fact: where the content lives.
 2. **Draft.** `create_content` asks `curated_content_for_slot` before writing a TEXT post. It claims
    the slot only when the flag is on, the slot is `value`/`authority`, and no curated post sits within
    two posts either side (`get_curated_neighbors` + `ceiling_allows`). It re-runs the block gate,

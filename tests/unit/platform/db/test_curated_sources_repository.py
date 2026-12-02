@@ -45,8 +45,26 @@ class TestInsert:
         assert len(params[9]) == 512
         assert params[12] == "unknown"
         assert params[14].tzinfo is None
-        assert params[15:] == ("blocked", "paywall")
+        assert params[15:] == ("blocked", "paywall", None)
         conn.commit.assert_called_once()
+
+    @pytest.mark.parametrize("via,stored", [("ui", "ui"), ("pipeline", "pipeline"),
+                                            ("mcp", "mcp"), (None, None)])
+    def test_created_via_is_written_and_none_stays_null(self, fake_cursor, via, stored):
+        from cqc_lem.utilities.db import CreatedVia
+
+        conn, cur = fake_cursor(rowcount=1, lastrowid=3)
+        value = CreatedVia(via) if via else None
+        with patch(_CONN, return_value=conn):
+            assert repo.insert_curated_source(1, {"url": "https://a.b"}, created_via=value) == 3
+        sql, params = cur.execute.call_args.args
+        assert "created_via) VALUES" in sql
+        assert sql.count("%s") == len(params)
+        assert params[-1] == stored
+        assert params[-1] is None or type(params[-1]) is str
+
+    def test_the_readers_select_created_via(self):
+        assert "created_via" in [c.strip() for c in repo._SOURCE_COLUMNS.split(",")]
 
     def test_duplicate_empty_and_error(self, fake_cursor):
         conn, _ = fake_cursor(rowcount=0)

@@ -932,6 +932,7 @@ class TestRouteRepliedCatchupToFunnel:
         assert ins.call_args.kwargs["stage"] == OutreachStage.DM
         assert ins.call_args.kwargs["status"] == OutreachStatus.PENDING
         assert ins.call_args.kwargs["draft_text"] == "draft dm"
+        assert ins.call_args.kwargs["created_via"] == "pipeline"  # #2691
 
     def test_low_value_event_is_not_routed(self):
         from cqc_lem.app.engagement.outreach import _route_replied_catchup_to_funnel

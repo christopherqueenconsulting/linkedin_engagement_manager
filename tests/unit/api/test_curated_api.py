@@ -90,6 +90,31 @@ class TestAgentScope:
         assert out.detail == {"source_id": 8, "status": "new", "block_reason": None}
 
 
+class TestCreatedVia:
+    """#2691: a pasted source records who pasted it; the list shows it back."""
+
+    @pytest.mark.parametrize("scope,expected", [("full", "ui"), ("agent", "agent"), (None, None)])
+    def test_a_pasted_source_records_the_callers_provenance(self, main_mod, scope, expected):
+        from cqc_lem.api.routers.curated import CuratedSourceRequest, create_curated_source
+
+        token = main_mod._request_session_scope.set(scope)
+        try:
+            with patch(f"{_MAIN}.get_session_user_id", return_value=SESSION_USER_ID), \
+                 patch(f"{_R}.record_candidate", return_value=(8, "new")) as record, \
+                 patch(f"{_R}.get_curated_source", return_value={"block_reason": None}):
+                create_curated_source(CuratedSourceRequest(session_token="t",
+                                                           url="https://a.b/c"))
+        finally:
+            main_mod._request_session_scope.reset(token)
+        assert record.call_args.kwargs["created_via"] == expected
+
+    def test_the_list_shows_created_via_and_unknown_stays_none(self, api_client, signed_in):
+        rows = [{**SOURCE, "created_via": "pipeline"}, {**SOURCE, "id": 6}]
+        with patch(f"{_R}.get_curated_sources", return_value=rows):
+            resp = api_client.get("/api/curated/sources", params={"session_token": SESSION_TOKEN})
+        assert [r["created_via"] for r in resp.json()["detail"]["sources"]] == ["pipeline", None]
+
+
 class TestRoutes:
     def test_list(self, api_client, signed_in):
         with patch(f"{_R}.get_curated_sources", return_value=[SOURCE]) as read:

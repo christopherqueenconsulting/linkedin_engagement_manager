@@ -114,6 +114,7 @@ from cqc_lem.utilities.db import (
     AuthAuditEvent,
     CatchupTouchStatus,
     ConnectionRequestStatus,
+    CreatedVia,
     FeedbackSource,
     LeadSignalStatus,
     LeadStage,
@@ -1173,7 +1174,7 @@ _OBSERVER_ROW_FIELDS: Dict[str, frozenset] = {
         "has_recipient_email"}),
     "outreach_targets": frozenset({"id", "user_id", "target_profile_url", "target_name", "stage", "status",
                                    "context_url", "draft_text", "notes", "approved_by",
-                                   # 'mcp' when the user's coding agent added it (MCP W2)
+                                   # who added it: 'ui', 'agent', 'mcp' or 'pipeline' (#2691)
                                    "created_via", "created_at", "updated_at"}),
     "catchup_touches": frozenset({"id", "user_id", "profile_url", "person_name", "event_type",
                                   "event_detail", "event_period", "score", "message", "status",
@@ -3796,6 +3797,24 @@ def _edits_pending_only() -> bool:
 def _mcp_source() -> Optional[str]:
     """`'mcp'` for a row an MCP seat creates (W2), so the review rows can badge it; else None."""
     return MCP_ROW_SOURCE if _request_session_scope.get() in MCP_SESSION_SCOPES else None
+
+
+def _created_via() -> Optional[str]:
+    """The `created_via` provenance for a row THIS request creates (issue #2691, owner ruling O9).
+
+    Read off the scope `get_session_user_id` stamped, so call it after the caller is resolved. An
+    MCP seat is `'mcp'` (the same value `_mcp_source` gives, so the Agent-created badge and the
+    Daily-review sweep guard keep working); an `agent` or `operator` seat is `'agent'`; a person's
+    own session is `'ui'`. Any other scope, or none stamped, is None: unknown is never guessed.
+    """
+    scope = _request_session_scope.get()
+    if scope in MCP_SESSION_SCOPES:
+        return CreatedVia.MCP
+    if scope in (SESSION_SCOPE_AGENT, SESSION_SCOPE_OPERATOR):
+        return CreatedVia.AGENT
+    if scope in _UNRESTRICTED_SCOPES:
+        return CreatedVia.UI
+    return None
 
 
 def _pending_edit_or_raise(kind: str, row_id: int, user_id: int, fields: Dict[str, Any],
