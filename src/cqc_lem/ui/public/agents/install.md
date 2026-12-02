@@ -193,9 +193,8 @@ T3 Code runs a chosen agent (Claude Code, Codex, and so on) inside a thread. Ste
 which ends this thread, so before step 4 give the user steps 4 to 7 as one list with every value
 filled in. Do these steps in this order:
 
-1. Use `request_secret` with `delivery: "file"` to get the token from the user. The value never
-   enters the thread. Never print, cat or echo that file. Load it only by shell substitution or
-   redirection inside the one command that needs it, and do not copy it anywhere else.
+1. Do not collect the token in this thread. The user types it once, in step 6, so it never reaches
+   the chat or a file. If you already got it with `request_secret`, delete that file now.
 2. Claude Code: read your own config dir (`echo "$CLAUDE_CONFIG_DIR"`, or `$env:CLAUDE_CONFIG_DIR`
    in PowerShell) and give the user the exact value. If it is empty, the variable is unset: leave
    it unset in every command below. Do not set it to `~/.claude`. With the variable unset, Claude
@@ -226,7 +225,12 @@ filled in. Do these steps in this order:
    - macOS: have the user run
      `read -rs LEM_MCP_TOKEN && launchctl setenv LEM_MCP_TOKEN "$LEM_MCP_TOKEN" && unset LEM_MCP_TOKEN`
      themselves. Undo with `launchctl unsetenv LEM_MCP_TOKEN`.
-   - Linux or Windows: set it in the environment T3 Code is launched from.
+   - Linux: have the user run `read -rs LEM_MCP_TOKEN && export LEM_MCP_TOKEN` in a terminal and
+     start T3 Code from that same terminal. Undo: quit T3 Code; the variable lives only in that
+     terminal.
+   - Windows (PowerShell 7.1 or later): have the user run
+     `[Environment]::SetEnvironmentVariable('LEM_MCP_TOKEN', (Read-Host -MaskInput 'LEM token'), 'User')`.
+     Undo with `[Environment]::SetEnvironmentVariable('LEM_MCP_TOKEN', $null, 'User')`.
 7. Reopen T3 Code (on macOS, from the Dock or Spotlight). Claude Code: run the check below once
    before starting a new thread, then start one new thread, wait about 10 seconds, and run it
    again. The entry has been seen to vanish 1-2 s after a new thread started, so only the second
@@ -235,9 +239,17 @@ filled in. Do these steps in this order:
    - PowerShell: `$env:CLAUDE_CONFIG_DIR='<config dir>'; claude mcp get lem`
    - Config dir empty: `claude mcp get lem`, with the variable unset.
 
+   Success: the output shows the `lem` entry with its URL and the user scope. If it also shows a
+   connection or auth failure, that only means this terminal has no `LEM_MCP_TOKEN`; the entry is
+   still there. Only `No MCP server named "lem"` means the entry is gone.
+
 If either check says there is no such server, a Claude Code process that step 3 missed still holds
 an older copy and wrote it back. Find and close it (for example, list processes named `claude`),
 then repeat steps 4 to 7.
+
+To undo the whole setup, run `claude mcp remove lem --scope user` with the same config-dir form as
+in step 5 (`CLAUDE_CONFIG_DIR="<config dir>"` prefix, the PowerShell form, or no prefix when the
+config dir is empty), then remove the variable with the undo command from step 6.
 
 ### Generic (any Streamable HTTP client)
 
