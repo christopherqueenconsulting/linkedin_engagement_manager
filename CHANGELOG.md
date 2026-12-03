@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.231.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.230.0...v0.231.0) (2026-12-02)
+
+
+### Features
+
+* **mcp-oauth:** OAuth 2.1 authorization server, consent page and connector steps behind mcp-oauth (closes [#2692](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2692)) ([#2914](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2914)) ([9ca1a1f](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/9ca1a1f5bd0eecf89ef15017763efda668a38e65))
+
 ## [0.230.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.3...v0.230.0) (2026-12-02)
 
 
