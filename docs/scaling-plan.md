@@ -203,7 +203,7 @@ latency/cost, not the browser.
 ## 4. Per-user scaling math
 
 Each active user's engagement is largely **serialized on Selenium sessions behind a
-per-user residential proxy** (`resolve_proxy()`), so work does not parallelize
+per-user residential proxy** (the user's own, `proxy.require_user_proxy()`), so work does not parallelize
 *within* a user — it parallelizes *across* users, bounded by browser slots.
 
 **Selenium-minutes/user/day (rough, from loop durations in code):**
@@ -565,5 +565,5 @@ survey is kept in `docs/scaling-cost-options.md` as the evidence behind that cal
   `se_engage`, moved to the dedicated `se_prepost` lane by #553 (`run_scheduler.py`).
 - Golden-hour: single `13:00 UTC` crontab fans out one 15-min loop per active user
   onto `se_engage`.
-- 429 breaker: **global** Redis key by egress IP; per-user proxy resolution exists
-  (`resolve_proxy()`).
+- 429 breaker: **global** Redis key by egress IP; each user egresses through their
+  own proxy only (`proxy.require_user_proxy()`, `docs/PER_USER_PROXY.md`).

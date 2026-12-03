@@ -400,6 +400,63 @@ def send_session_revalidation_email(to_email: str, account_url: Optional[str] = 
         to_email, "⚠️ Action needed: reconnect your LinkedIn session", html, high_priority=True)
 
 
+def send_proxy_required_email(to_email: str, signup_url: str, provider_name: str,
+                              unreadable: bool = False,
+                              settings_url: Optional[str] = None) -> bool:
+    """Tell a user their LinkedIn browser automation is paused until they add their own proxy.
+
+    Sent by the weekly-throttled proxy nudge (per-user proxy plan, PR 4). The account has no static
+    residential proxy of its own, or the one it saved cannot be read, so every browser lane skips
+    it. The email links the provider and the Settings page where the proxy is entered. It never
+    carries a host, port or credential: the caller does not even read the stored URL.
+
+    Args:
+        to_email: The account owner's address.
+        signup_url: Where to buy a proxy (`PROXY_SIGNUP_URL`).
+        provider_name: The provider name shown next to that link (`PROXY_PROVIDER_NAME`).
+        unreadable: True when a proxy is saved but cannot be read, so the user is asked to save it
+            again rather than to buy one.
+        settings_url: The Settings page; defaults to the account's Setup section.
+
+    Returns:
+        True when the email was handed to a provider.
+    """
+    url = settings_url or f"{_account_url()}?section=setup"
+    safe_url = html_escape(url, quote=True)
+    safe_signup = html_escape(signup_url, quote=True)
+    safe_provider = html_escape(provider_name)
+    if unreadable:
+        headline = "We could not read the proxy saved for your account"
+        lead = ("The proxy saved for your account could not be read, so LinkedIn automation "
+                "(commenting, replies, messages and invites) is paused. Open Settings and save "
+                "your proxy details again.")
+        subject = "⚠️ Action needed: save your proxy again to resume LinkedIn automation"
+    else:
+        headline = "Add your proxy to resume LinkedIn automation"
+        lead = ("LinkedIn checks that an account's activity comes from where its owner lives. "
+                "Your account has no proxy of its own yet, so LinkedIn automation (commenting, "
+                "replies, messages and invites) is paused.")
+        subject = "⚠️ Action needed: add your proxy to resume LinkedIn automation"
+    html = f"""
+    <html><body style="font-family:Arial,Helvetica,sans-serif;color:#222;">
+    <h2>{headline}</h2>
+    <p>{lead}</p>
+    <ol>
+      <li>Buy a <strong>static residential</strong> proxy (not rotating, not datacenter) from
+      <a href="{safe_signup}">{safe_provider}</a>.</li>
+      <li>Pick the location that matches your city or state.</li>
+      <li>Open Settings and enter the host, port, username and password it gives you.</li>
+    </ol>
+    <p><a href="{safe_url}" style="background:#0a66c2;color:#fff;padding:10px 16px;border-radius:6px;
+    text-decoration:none;">Open Settings</a></p>
+    <p>Content drafting and posts published through LinkedIn's API keep running in the meantime.</p>
+    <p style="color:#888;font-size:12px;">If you have already added a working proxy, you can ignore
+    this email.</p>
+    </body></html>
+    """
+    return _dispatch_email(to_email, subject, html, high_priority=True)
+
+
 def send_egress_down_email(to_email: str, hours: float, failures: int,
                            failure_kind: Optional[str] = None, host_class: Optional[str] = None,
                            recovered: bool = False) -> bool:

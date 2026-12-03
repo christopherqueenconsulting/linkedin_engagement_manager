@@ -150,12 +150,11 @@ The app log is `/opt/lem/logs/cqc_lem_YYYY_MM_DD.log`, one file per UTC day
    grep 'LinkedIn browser egress has not reached linkedin.com' /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log
    ```
 
-   It is resolved by `utilities/proxy.py:resolve_proxy`, first match wins: the user's own
-   `users.proxy_url` (written by `update_user_proxy` in `platform/db/repositories/users.py`), else
-   `REGION_PROXIES` for their country, else `REGION_PROXIES["DEFAULT"]`, else `PROXY_URL`, else
-   direct egress (`docs/PER_USER_PROXY.md`). `REGION_PROXIES` and `PROXY_URL` are set in
-   `/opt/lem/.env`; they carry credentials, so never paste them into a ticket or chat. The same
-   file holds every production secret (`LEM_SECRET_KEY`, `ADMIN_SECRET`, `API_ACCESS_TOKENS` and
+   A user session egresses ONLY through that user's own `users.proxy_url` (written by
+   `update_user_proxy` in `platform/db/repositories/users.py`, sealed at rest). There is no
+   regional, global or direct fallback: an account with no usable proxy gets no browser session at
+   all (`utilities/proxy.py`, `docs/PER_USER_PROXY.md`). The proxy carries credentials, so never
+   paste it into a ticket or chat. `/opt/lem/.env` holds every production secret (`LEM_SECRET_KEY`, `ADMIN_SECRET`, `API_ACCESS_TOKENS` and
    more), so never `cat`, open or paste `/opt/lem/.env` whole: read or change one line at a time
    with the `grep` and `sed` commands under Rollback below.
 2. **Check it from the host,** without credentials. What to check depends on the label:
@@ -163,9 +162,9 @@ The app log is `/opt/lem/logs/cqc_lem_YYYY_MM_DD.log`, one file per UTC day
    | `egress=` | Meaning | Check |
    |---|---|---|
    | `<host>:<port>` or `<host>` | a proxy | `nc -vz <host> <port>` (a timeout is the proxy, a refusal is the port), then the provider's dashboard and status page |
-   | `DIRECT` | no proxy resolved for this user | the host network and DNS from the Selenium worker; there is no proxy to test |
-   | `invalid` | the resolved proxy URL has no parseable host | fix the value in `users.proxy_url`, `REGION_PROXIES` or `PROXY_URL` |
-   | `unknown` | resolving the user's egress raised an unexpected error (a MySQL error is not one: it reads as no override and falls through the order above) | the lookup logs nothing when it fails, so take the user's egress from their last session line, `grep "Selenium session '.*' egress=" /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log \| grep -w 'user_id=<user_id>' \| tail -1` (the pattern matches only the per-session line from `get_docker_driver` in `utilities/selenium_util.py`, not the escalation line, which also carries `egress=unknown`), and use the row for that label |
+   | `DIRECT` | the user has no proxy saved; their browser sessions are refused, so this label should not escalate | the user's Settings (Setup) proxy entry; there is no proxy to test |
+   | `invalid` | the saved proxy URL has no parseable host (the session is refused) | the user re-enters the proxy in Settings |
+   | `unknown` | the user's proxy could not be read (a database fault, or a value that will not decrypt) | the lookup logs nothing when it fails, so take the user's egress from their last session line, `grep "Selenium session '.*' egress=" /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log \| grep -w 'user_id=<user_id>' \| tail -1` (the pattern matches only the per-session line from `get_docker_driver` in `utilities/selenium_util.py`, not the escalation line, which also carries `egress=unknown`), and use the row for that label |
 
    `/health/deep`'s `egress` field, where deployed, gives the proxy's answer from inside the API
    container.

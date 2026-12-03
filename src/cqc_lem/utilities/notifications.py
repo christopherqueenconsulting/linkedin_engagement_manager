@@ -6,6 +6,7 @@ LINKEDIN_SESSION_EMAIL_THROTTLE_DAYS so users aren't spammed every automation cy
 """
 
 import os
+import time
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -116,7 +117,136 @@ def notify_linkedin_token_expiring(user_id: int, days_remaining: Optional[int] =
     return sent
 
 
-MEMBER_ANALYTICS_EMAIL_TIER_KEY = "lem:member_analytics_token_email:{user_id}:{tier}:{expires_on}"
+PROXY_REQUIRED_EMAIL_KEY = "lem:proxy_required_email:{user_id}"
+PROXY_UNREADABLE_SEEN_KEY = "lem:proxy_unreadable_first_seen:{user_id}"
+#: How long `unreadable` must have persisted before it is emailed: one earlier daily pass, with slack
+#: for beat jitter. A transient DB fault reads exactly like a proxy that will not decrypt.
+PROXY_UNREADABLE_CONFIRM_SECONDS = 20 * 3600
+#: Refreshed on every sighting, so it only lapses once `unreadable` has stopped being seen.
+PROXY_UNREADABLE_SEEN_TTL_SECONDS = 14 * 86400
+
+
+def _proxy_unreadable_persisted(user_id: int) -> bool:
+    """Record this `unreadable` sighting; True only once one was first seen a pass or more ago.
+
+    `read_user_proxy` answers `unreadable` for a database fault AND for a saved proxy that will not
+    decrypt, and nothing outside it can tell which. Only the decrypt failure persists, so the
+    "save your proxy again" email waits for a first-seen marker older than
+    `PROXY_UNREADABLE_CONFIRM_SECONDS`. Fails toward NOT emailing: no Redis, or a Redis fault, is
+    False — a wrong "save it again" email is worse than one sent a day late.
+    """
+    try:
+        from cqc_lem.utilities.linkedin.rate_limit import shared_redis_client
+        client = shared_redis_client()
+        if client is None:
+            return False
+        key = PROXY_UNREADABLE_SEEN_KEY.format(user_id=user_id)
+        now = int(time.time())
+        client.set(key, str(now), nx=True, ex=PROXY_UNREADABLE_SEEN_TTL_SECONDS)
+        client.expire(key, PROXY_UNREADABLE_SEEN_TTL_SECONDS)
+        first_seen = client.get(key)
+        if first_seen is None:
+            return False
+        if isinstance(first_seen, bytes):
+            first_seen = first_seen.decode()
+        return now - int(first_seen) >= PROXY_UNREADABLE_CONFIRM_SECONDS
+    except Exception as e:
+        log_debug("Proxy-unreadable marker unavailable — not emailing", exc=e, user_id=user_id,
+                  action_type="proxy_required")
+        return False
+
+
+def clear_proxy_unreadable_marker(user_id: int) -> None:
+    """Forget an `unreadable` sighting once the proxy reads as anything else.
+
+    Without this a DB blip today and another next week would read as one persisting fault.
+    """
+    try:
+        from cqc_lem.utilities.linkedin.rate_limit import shared_redis_client
+        client = shared_redis_client()
+        if client is not None:
+            client.delete(PROXY_UNREADABLE_SEEN_KEY.format(user_id=user_id))
+    except Exception as e:
+        log_debug("Could not clear proxy-unreadable marker", exc=e, user_id=user_id,
+                  action_type="proxy_required")
+
+
+def notify_proxy_required(user_id: int, state: str) -> bool:
+    """Email a user whose LinkedIn browser lanes are blocked because they have no usable proxy.
+
+    The weekly nudge of the per-user proxy plan (PR 4). Throttled per user to
+    `PROXY_REQUIRED_EMAIL_THROTTLE_DAYS` (default 7) through a Redis claim taken BEFORE the send, so
+    two workers never both email; a send that did not happen releases it so tomorrow's pass tries
+    again. A Redis outage fails open to at most one email a day, the same posture as
+    `notify_linkedin_token_expiring`: silence is the failure this email exists to prevent.
+
+    Never sent to a suggest-only account: its browser lanes are off for another reason, and the API
+    refuses to store a proxy for it. The body carries the provider link and the Settings link only;
+    nothing here reads the stored proxy URL.
+
+    Args:
+        user_id: The account.
+        state: The `proxy.proxy_readiness` answer: `missing`, or `unreadable` (a saved proxy that
+            cannot be read), which asks the user to save it again. `unreadable` is also what a DB
+            fault reads as, so it is emailed only once it has persisted across daily passes
+            (`_proxy_unreadable_persisted`); until then the skip is DEBUG.
+
+    Returns:
+        True only if an email was actually sent.
+    """
+    if not credential_collection_allowed(user_id):
+        log_debug("Proxy-required email skipped — suggest-only account", user_id=user_id,
+                  action_type="proxy_required")
+        return False
+    from cqc_lem.utilities.proxy import PROXY_UNREADABLE
+    if state == PROXY_UNREADABLE:
+        if not _proxy_unreadable_persisted(user_id):
+            log_debug("Proxy-required email skipped — unreadable proxy not yet confirmed",
+                      user_id=user_id, action_type="proxy_required")
+            return False
+    else:
+        clear_proxy_unreadable_marker(user_id)
+    throttle_days = int(os.getenv("PROXY_REQUIRED_EMAIL_THROTTLE_DAYS", "7"))
+    key = PROXY_REQUIRED_EMAIL_KEY.format(user_id=user_id)
+    claimed_client = None
+    if throttle_days > 0:
+        try:
+            from cqc_lem.utilities.linkedin.rate_limit import shared_redis_client
+            client = shared_redis_client()
+            if client is not None:
+                if not client.set(key, "1", nx=True, ex=throttle_days * 86400):
+                    log_debug("Proxy-required email throttled — sent within the week",
+                              user_id=user_id, action_type="proxy_required")
+                    return False
+                claimed_client = client
+        except Exception as e:
+            log_warning("Could not read proxy-required email throttle — sending anyway", exc=e,
+                        user_id=user_id, action_type="proxy_required")
+
+    sent = False
+    try:
+        email = get_user_email(user_id)
+        if email:
+            from cqc_lem.utilities.email import send_proxy_required_email
+            from cqc_lem.utilities.proxy_settings import proxy_provider_name, proxy_signup_url
+            sent = send_proxy_required_email(email, proxy_signup_url(), proxy_provider_name(),
+                                             unreadable=(state == PROXY_UNREADABLE))
+        if sent:
+            log_info("Sent proxy-required notice", user_id=user_id, action_type="proxy_required")
+    except Exception as e:
+        log_warning("Could not send proxy-required notice", exc=e, user_id=user_id,
+                    action_type="proxy_required")
+
+    if not sent and claimed_client is not None:
+        try:
+            claimed_client.delete(key)
+        except Exception as e:
+            log_warning("Could not release proxy-required email throttle after a failed send",
+                        exc=e, user_id=user_id, action_type="proxy_required")
+    return sent
+
+
+MEMBER_ANALYTICS_EMAIL_TIER_KEY ="lem:member_analytics_token_email:{user_id}:{tier}:{expires_on}"
 MEMBER_ANALYTICS_EMAIL_DAILY_KEY = "lem:member_analytics_token_email_daily:{user_id}"
 
 

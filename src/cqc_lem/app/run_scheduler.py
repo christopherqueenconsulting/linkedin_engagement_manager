@@ -2365,6 +2365,44 @@ def auto_notify_missing_linkedin_session():
 
 
 @shared_task.task
+def auto_notify_missing_proxy() -> str:
+    """Daily: email active users whose LinkedIn browser lanes are blocked for want of a proxy.
+
+    Per-user proxy plan, PR 4. An account with no static residential proxy of its own, or one whose
+    saved proxy cannot be read, gets no browser session (`proxy.proxy_readiness` fails closed), so
+    this tells the owner where to buy one and where to enter it. Throttled per user to once a week
+    inside `notify_proxy_required`, which also skips suggest-only accounts, so this runs daily
+    without spamming. Opens no browser.
+
+    `unreadable` is also what a database fault reads as, so it must hold on a second read in this
+    run, and `notify_proxy_required` emails it only once it has persisted across daily passes.
+
+    Returns:
+        A one-line summary for the Celery result.
+    """
+    from cqc_lem.utilities.notifications import clear_proxy_unreadable_marker, notify_proxy_required
+    from cqc_lem.utilities.proxy import PROXY_UNREADABLE
+
+    users = get_active_user_ids()
+    notified = 0
+    for user_id in users:
+        try:
+            state = proxy_readiness(user_id)
+            if state == PROXY_UNREADABLE:
+                state = proxy_readiness(user_id)
+            if state == PROXY_READY:
+                clear_proxy_unreadable_marker(user_id)
+            elif notify_proxy_required(user_id, state):
+                notified += 1
+        except Exception as e:
+            log_warning("Failed to notify missing proxy", exc=e, user_id=user_id,
+                        task_name="auto_notify_missing_proxy")
+    log_info(f"Proxy nudge: emailed {notified} of {len(users)} active user(s)",
+             task_name="auto_notify_missing_proxy")
+    return f"Notified {notified} of {len(users)} active user(s) missing a usable proxy"
+
+
+@shared_task.task
 def auto_refresh_linkedin_tokens():
     """Daily: renew every connected user's LinkedIn authorization BEFORE it lapses, and email the
     ones we cannot renew for them (issue #600).

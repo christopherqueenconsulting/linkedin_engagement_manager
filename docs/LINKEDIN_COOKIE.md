@@ -83,8 +83,9 @@ user. It is the user's own session, sent only to their own LEM instance over HTT
 stored in the same `cookies` table the automation already uses. Treat it accordingly;
 rotate by signing out of LinkedIn (which invalidates it) and reconnecting.
 
-## Combine with the proxy (optional)
+## Combine with the proxy (required for browser automation)
 
-Cookie reuse removes the *login* challenge. Pairing it with a stable per-user egress
-(`REGION_PROXIES`, see [`PER_USER_PROXY.md`](PER_USER_PROXY.md)) keeps the session's IP
-consistent too — but it's no longer required just to log in.
+Cookie reuse removes the *login* challenge. The user's own static residential proxy
+([`PER_USER_PROXY.md`](PER_USER_PROXY.md)) keeps the session's IP consistent and near home. It is
+required: an account with no usable proxy of its own gets no browser session at all, cookie or not.
+A cookie can still be saved before the proxy is, so setup order does not matter.

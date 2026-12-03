@@ -46,10 +46,10 @@ src/cqc_lem/
 │   ├── marketing/ video_tutorials.py — automated SPA tutorial videos
 │   ├── human_pacing.py  ONE cadence engine
 │   ├── db.py      DB facade — imports + `__all__` only; SQL lives in platform/db/
-│   ├── proxy.py   Per-user static residential proxy resolution
+│   ├── proxy.py   The user's OWN proxy or no browser session (proxy_readiness)
 │   ├── geocoding.py  Login Location city/state geocoding
 │   ├── logger.py  Structured logger — log_debug through log_critical
-│   └── selenium_util.py  get_docker_driver() + MV3 proxy-auth extension builder
+│   └── selenium_util.py  get_docker_driver() + apply_proxy()
 └── ui/            React SPA (Account.tsx holds engagement prefs)
 tests/
 ├── unit/          Fast tests — mock all I/O
@@ -195,7 +195,7 @@ How a session stays signed in and unflagged. One row per surface.
 
 | Surface | The ONE place | The invariant that bites | Doc |
 |---|---|---|---|
-| **Proxy + browser identity** | `utilities/proxy.py`, `utilities/proxy_forwarder.py` (#2620) | Chrome gets NO credentials: the forwarder adds them, one port per user, failing CLOSED. MV3 extension: rollback only | `docs/PER_USER_PROXY.md` |
+| **Proxy + browser identity** | `utilities/proxy.py`, `utilities/proxy_forwarder.py` (#2620) | No OWN proxy = no LinkedIn browser session, failing CLOSED; Chrome gets NO credentials (forwarder adds them per port) | `docs/PER_USER_PROXY.md` |
 | **Cookie + PIN login** | `linkedin/verification_pin.py` | `li_at` is the DEFAULT engagement login since #745, not a nicety — the password fallback is the path that draws a challenge | `docs/LINKEDIN_COOKIE.md` |
 | **Sign-in visibility** (#933) | `linkedin/login_status.py` | `_persist_session_cookies` is where both login paths meet, so it is where a sign-in is recorded. Fails open: `unknown` means nothing recorded, NOT a broken connection | `docs/linkedin-session-health.md` |
 | **OAuth renewal** (#600) | `resolve_token_status` in `linkedin/token_refresh.py` | The ONE place token state is decided. LinkedIn caps auth at 60 days, so the daily 08:30 beat is the only way a token outlives that. `days_remaining` is `None`, never 0, when unreadable | same |

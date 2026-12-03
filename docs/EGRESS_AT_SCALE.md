@@ -16,7 +16,7 @@
 
 2. **Unipile is actually the *cheapest* managed engagement API** (~$5/account/mo at scale). If its pricing already stings, the managed category as a whole is *pricier*, not cheaper — Linked API and HeyReach are **~$49–79 per account**. The only genuinely cheaper route is **DIY: your own Selenium + a per-user residential proxy (~$2–4/user/mo)** — where you pay in engineering and ops instead of per-seat fees.
 
-3. **For MVP: stay DIY and don't build scale infra yet.** You already have the seam (`users.proxy_url` → `resolve_proxy()`). Drop one static residential IP into your own account to unblock it, prove product value, and onboard the first design partners the same way (~$3/user). Revisit "buy Unipile" only when proxy ops actually hurt.
+3. **For MVP: stay DIY and don't build scale infra yet.** You already have the seam (`users.proxy_url` → `proxy.require_user_proxy()`; since the per-user proxy plan each user supplies their own and has no browser session without it, `docs/PER_USER_PROXY.md`). Drop one static residential IP into your own account to unblock it, prove product value, and onboard the first design partners the same way (~$3/user). Revisit "buy Unipile" only when proxy ops actually hurt.
 
 4. **The 2026 ban-risk reality argues for the DIY/local path over aggregators.** LinkedIn is actively terminating automation providers (**HeyReach terminated Mar 2026; Proxycurl shut down Jul 2025 and iScraper killed — both after LinkedIn lawsuits**). Cloud aggregator sessions are the *highest*-detection profile; a real per-user browser on a stable residential IP is the *lowest*. DIY keeps you off the "provider gets terminated and takes all your customers down at once" blast radius.
 
@@ -39,7 +39,7 @@ A residential proxy fixes **only the first axis**. You still need a capability l
 
 - **Posting:** official LinkedIn REST API (OAuth). ✅ Sanctioned, reliable, no ban risk. *Leave it.*
 - **Engagement (comment/reply/DM/feed):** own Selenium (`selenium/standalone-chrome`) driving a logged-in session via `li_at` cookie. ❌ Currently 429-blocked on the VPS datacenter IP.
-- **The seam already exists:** `users.proxy_url` (per-user override) → `get_user_proxy()` → `resolve_proxy(explicit, country)` → `apply_proxy()`, plus `REGION_PROXIES`/`PROXY_URL` globals. **This is exactly the abstraction the SaaS version needs** — every strategy below is "populate `users.proxy_url` (and/or swap the capability layer) per user." We're not re-architecting; we're choosing what feeds that seam.
+- **The seam already exists:** `users.proxy_url` (the user's own, sealed at rest) → `read_user_proxy()` → `proxy.require_user_proxy()` → `apply_proxy()`. The `REGION_PROXIES`/`PROXY_URL` globals are retired: no own proxy, no browser session. **This is exactly the abstraction the SaaS version needs** — every strategy below is "populate `users.proxy_url` (and/or swap the capability layer) per user." We're not re-architecting; we're choosing what feeds that seam.
 - **Just shipped:** a Redis 429 circuit breaker (#218) so workers stop re-hammering LinkedIn while blocked.
 
 ---

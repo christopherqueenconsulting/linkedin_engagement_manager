@@ -149,10 +149,10 @@ DB helpers (all DB access stays in `db.py` per `CLAUDE.md`):
 `accrue_monthly_fixed_costs(period)` (proxy + infra amortization).
 
 **(4) Proxy & infra accrual (new scheduled Celery task).**
-Monthly beat task walks users with an assigned proxy (`users.proxy_url` or regional match from
-`proxy.py`) and writes a `proxy` `cost_ledger` accrual; writes one `infra` accrual = total monthly
-fixed / active-user count. Rates come from env (`PROXY_COST_PER_USER_MONTH`,
-`INFRA_FIXED_MONTHLY`, `REGION_PROXY_COST`) so no secrets/prices are hardcoded.
+Monthly beat task walks users with their own proxy (`users.proxy_url`; the shared regional proxies
+and `REGION_PROXY_COST` are retired, `docs/PER_USER_PROXY.md`) and writes a `proxy` `cost_ledger`
+accrual; writes one `infra` accrual = total monthly fixed / active-user count. Rates come from env
+(`PROXY_COST_PER_USER_MONTH`, `INFRA_FIXED_MONTHLY`) so no secrets/prices are hardcoded.
 
 ### A.4 Gaps summary (what is NOT captured today)
 
@@ -250,7 +250,7 @@ this plan imports them and provides the cost/CM side. We do not duplicate CAC me
 | Model-cost optimization | ▲ margin | cost-aware down-routing + prompt compression + Ollama-Cloud-first tiers |
 | LLM cache/dedup | ▲ margin | Redis cache already ON; extend to comment/dedup paths |
 | Media reuse | ▲ margin | reuse generated assets across variants instead of re-rendering |
-| **Per-user residential proxy** | ▼ margin (risk) | **linear in users** — the main margin headwind at scale (mitigate via regional egress, `EGRESS_AT_SCALE.md`) |
+| **Per-user residential proxy** | ▼ margin (risk) | **linear in users**; now user-supplied (each user buys their own, `PER_USER_PROXY.md`), so it accrues only where LEM sets `PROXY_COST_PER_USER_MONTH` |
 | Media spikes | ▼ margin (variance) | video renders are spiky; premium video is credit-gated (already) — keep it credit-funded so it's revenue-neutral |
 
 ### C.3 Targets & levers
@@ -285,8 +285,8 @@ could degrade output quality is gated by the quality signals (engagement_rate,
    comment generation and batch newsletter research.
 4. **Prompt compression** — mine high-engagement outputs; shorten prompts to cut input tokens with
    held quality.
-5. **Proxy optimization** — prefer regional egress pools over per-user residential where LinkedIn
-   trust allows (biggest linear-cost lever).
+5. **Proxy optimization** — retired as a lever: regional egress pools do not place an account at its
+   owner's home, so each user now supplies their own proxy (`PER_USER_PROXY.md`).
 6. **Media reuse** — reuse/branch existing assets before paying for a new render.
 
 ### D.1.1 Cost-aware down-routing — how it actually works (shipped, issue #494)
@@ -472,7 +472,7 @@ Quality guardrail (must hold): cohort engagement_rate · median authenticity_sco
 |---|---|
 | **Unattributed / runaway LLM spend** | Serving-model attribution + unattributed-spend alert + per-user ceiling |
 | **Subscription traffic hides true unit cost** | `shadow_cost_usd` is tracked separately for Ollama Cloud models so the "what if we left?" decision has a number |
-| **Proxy cost linear in users** | Prefer regional egress pools (`EGRESS_AT_SCALE.md`); reserve per-user residential for users whose trust needs it; accrue + monitor |
+| **Proxy cost linear in users** | User-supplied since the per-user proxy plan (`PER_USER_PROXY.md`): no own proxy, no browser session; accrue + monitor any LEM pays for |
 | **Media cost spikes** | Keep premium video credit-gated (already, `video_credit_ledger`); media reuse; spike alert |
 | **PostHog ingestion cost** | Roll high-volume LLM events into daily `cost_ledger` rollups; sample verbose events; watch our own event count |
 | **Over-aggressive cost cutting degrades engagement** | Quality gate on every auto-change; `risk:product-decision` gate; cohort-scoped + auto-rollback |
