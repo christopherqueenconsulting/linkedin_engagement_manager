@@ -215,7 +215,8 @@ class TestGetPostsForEmail:
 class TestBulkUpdatePostsEndpoint:
 
     def test_returns_200_on_success(self, api_client, signed_in):
-        with patch(f"{_DB}.bulk_update_posts", return_value=True):
+        with patch(f"{_DB}.bulk_update_posts", return_value=True), \
+                patch(f"{_DB}.get_agent_created_post_ids", return_value=[]):
             resp = api_client.post(
                 "/api/posts/bulk_update/",
                 json={"session_token": SESSION_TOKEN, "post_ids": [1, 2], "status": "approved"},
@@ -231,7 +232,8 @@ class TestBulkUpdatePostsEndpoint:
         assert resp.status_code == 400
 
     def test_bulk_update_failure_returns_405(self, api_client, signed_in):
-        with patch(f"{_DB}.bulk_update_posts", return_value=False):
+        with patch(f"{_DB}.bulk_update_posts", return_value=False), \
+                patch(f"{_DB}.get_agent_created_post_ids", return_value=[]):
             resp = api_client.post(
                 "/api/posts/bulk_update/",
                 json={"session_token": SESSION_TOKEN, "post_ids": [1, 2], "status": "approved"},

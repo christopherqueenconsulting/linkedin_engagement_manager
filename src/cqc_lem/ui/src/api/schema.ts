@@ -7141,7 +7141,11 @@ export interface components {
             carousel_slides: string[] | null;
             /** Content */
             content: string;
+            /** Created Via */
+            created_via: string | null;
             curated: components["schemas"]["CuratedPostSummary"] | null;
+            /** Dwell Score */
+            dwell_score: number | null;
             /** Gate Reason */
             gate_reason: components["schemas"]["GateFinding"][];
             /** Image Url */

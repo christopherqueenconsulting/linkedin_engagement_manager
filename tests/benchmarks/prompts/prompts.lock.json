@@ -360,8 +360,8 @@
     "version": 1
   },
   "judge.authenticity": {
-    "changed_in": "contract-floor fix for #2397, #2302, #2303",
-    "content_hash": "sha256:542a984945b83a5f9e58d336013ea5f7c2b5a7553e0f659481aa987f0e2f355c",
+    "changed_in": null,
+    "content_hash": "sha256:e3c2d12df3040fd41c4e61b3b6f0286d3b885dc494524258ef1a7fbf3252d5ff",
     "dataset_hash": "sha256:3d17e4d0e0f1d2eadbeb8d175ba90b8850fa6099ced167731ea8f449cdf24bd9",
     "dataset_history": [],
     "dataset_version": 1,
@@ -370,10 +370,15 @@
         "hash": "sha256:3863b349bf730caaeea3c0da49c8e8c468ae4f038a8da6672cce3a1395ca819e",
         "retired": "2026-10-12",
         "version": 1
+      },
+      {
+        "hash": "sha256:542a984945b83a5f9e58d336013ea5f7c2b5a7553e0f659481aa987f0e2f355c",
+        "retired": "2026-12-04",
+        "version": 2
       }
     ],
-    "source_hash": "sha256:26e3c784ff476aed0133aa2279bdfaa33c17ea1d5fad5a52d07531b3915a842c",
-    "version": 2
+    "source_hash": "sha256:73d2614e2f4535ad1addf2dbeef680931b04b27a980e185eff8cd33f5b325edc",
+    "version": 3
   },
   "judge.comment_claims": {
     "changed_in": null,
