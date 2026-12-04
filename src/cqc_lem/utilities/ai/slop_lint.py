@@ -809,7 +809,7 @@ def _check_preference_banned(text: str, sents: list, ctx: dict) -> Optional[dict
 
 
 _HASHTAG_RE = re.compile(r"(?<![\w&/#])#[A-Za-z]\w*")
-_ANY_EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\U0001F000-\U0001F2FF☀-➿⬀-⯿]")
+_ANY_EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\U0001F000-\U0001F2FF☀-➿⬀-⯿]")
 
 
 def find_hashtags(text: Optional[str]) -> list:
