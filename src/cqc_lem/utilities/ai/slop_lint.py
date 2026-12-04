@@ -56,6 +56,7 @@ CHECK_SCAFFOLD = "canned_scaffold"
 CHECK_BLOG_ALIGNMENT = "blog_alignment"
 CHECK_SECOND_PERSON_AUTHOR = "second_person_author"
 CHECK_PREFERENCE_BANNED = "preference_banned_phrase"
+CHECK_PREFERENCE_FORMAT = "preference_format"
 CHECK_FOLD_JARGON = "fold_jargon"
 CHECK_STOCK_OPENER = "stock_opener"
 
@@ -90,6 +91,10 @@ DEFAULT_SEVERITIES: dict = {
     # `comment_style`, which is the user's guidance for COMMENTS, so no other surface is graded
     # against it.
     CHECK_PREFERENCE_BANNED: SEVERITY_OFF,
+    # OFF everywhere but the post surface, and there only when the caller asks for it
+    # (`lint_report(check_preferences=True)`): hashtags / emoji against the author's stored
+    # `use_hashtags` / `use_emojis` (issue #2922).
+    CHECK_PREFERENCE_FORMAT: SEVERITY_OFF,
     # Showcase round 4: engineering jargon above the '...more' fold of a post written for
     # small-business owners. HARD so the review gate spends its ONE editor repair on the opening,
     # but it only ever fires when the caller says the author's ICP is small-business
@@ -111,7 +116,9 @@ DEFAULT_SEVERITIES: dict = {
 # HARD violations only) and the reasons in the log, and never blocks a publish.
 SURFACE_SEVERITIES: dict = {
     "newsletter": {CHECK_SCAFFOLD: SEVERITY_HARD},
-    "post": {CHECK_STOCK_OPENER: SEVERITY_HARD},
+    "post": {CHECK_STOCK_OPENER: SEVERITY_HARD,
+             CHECK_PREFERENCE_FORMAT: SEVERITY_WARN,
+             CHECK_PREFERENCE_BANNED: SEVERITY_WARN},
     # The seed comment (#344) and second wave (#622) are the AUTHOR's own comments on the
     # author's own post. HARD rather than WARN because the failure is not a matter of taste:
     # it is factually wrong about who wrote the post, it lands in the first-comment slot —
@@ -801,6 +808,38 @@ def _check_preference_banned(text: str, sents: list, ctx: dict) -> Optional[dict
             "evidence": hits[:5], "score": float(len(hits)), "threshold": 0.0}
 
 
+_HASHTAG_RE = re.compile(r"(?<![\w&/#])#[A-Za-z]\w*")
+_ANY_EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\U0001F000-\U0001F2FF☀-➿⬀-⯿]")
+
+
+def find_hashtags(text: Optional[str]) -> list:
+    """The `#tags` in a post body, in order of appearance."""
+    return _HASHTAG_RE.findall(str(text or ""))
+
+
+def _check_preference_format(text: str, sents: list, ctx: dict) -> Optional[dict]:
+    from cqc_lem.utilities.ai.content_framework import HASHTAG_MAX
+    prefs = ctx.get("format_prefs")
+    if prefs is None:
+        return None
+    problems, evidence = [], []
+    tags = find_hashtags(text)
+    if tags and not prefs.get("use_hashtags"):
+        problems.append("hashtags while hashtags are off for this account")
+        evidence += tags
+    elif len(tags) > HASHTAG_MAX:
+        problems.append(f"{len(tags)} hashtags (at most {HASHTAG_MAX})")
+        evidence += tags
+    emojis = _ANY_EMOJI_RE.findall(text)
+    if emojis and not prefs.get("use_emojis"):
+        problems.append("emoji while emoji are off for this account")
+        evidence += emojis
+    if not problems:
+        return None
+    return {"detail": "; ".join(problems), "evidence": evidence[:5], "score": float(len(evidence)),
+            "threshold": 0.0}
+
+
 _CHECKS: tuple = (
     (CHECK_LEXICON, _check_lexicon),
     (CHECK_CONTRASTIVE, _check_contrastive),
@@ -817,13 +856,15 @@ _CHECKS: tuple = (
     (CHECK_PREFERENCE_BANNED, _check_preference_banned),
     (CHECK_FOLD_JARGON, _check_fold_jargon),
     (CHECK_STOCK_OPENER, _check_stock_opener),
+    (CHECK_PREFERENCE_FORMAT, _check_preference_format),
 )
 
 
 def lint_report(text: Optional[str], content_type: str = "post",
                 exempt_keyword: Optional[str] = None,
                 blog_content: Optional[str] = None,
-                prefs: Optional[dict] = None, plain_fold: bool = False) -> dict:
+                prefs: Optional[dict] = None, plain_fold: bool = False,
+                check_preferences: bool = False) -> dict:
     """Grade one finished draft against every slop check. Deterministic, no LLM, no I/O — the same
     draft always gets the same verdict.
 
@@ -840,7 +881,9 @@ def lint_report(text: Optional[str], content_type: str = "post",
     `prefs` are the author's engagement preferences; the phrases their `comment_style` bans by name
     are graded on the comment surfaces (`preference_banned_phrases`). `plain_fold` switches on
     the fold-jargon check, for an author whose readers are small-business owners
-    (`content_framework.smb_audience`).
+    (`content_framework.smb_audience`). `check_preferences` (issue #2922) grades a POST against
+    the author's stored format preferences (hashtags, emoji, banned phrases); off by default so
+    LEM's own pipeline lints exactly as before.
     """
     empty = {"passes": True, "violations": [], "hard": [], "warnings": [], "reasons": [],
              "checked": False}
@@ -851,9 +894,13 @@ def lint_report(text: Optional[str], content_type: str = "post",
 
     body = str(text)
     sents = sentences(body)
+    banned = preference_banned_phrases(prefs)
+    if content_type == "post" and not check_preferences:
+        banned = []
     ctx = {"exempt_keyword": exempt_keyword, "content_type": content_type,
-           "blog_content": blog_content, "preference_banned": preference_banned_phrases(prefs),
-           "plain_fold": plain_fold}
+           "blog_content": blog_content, "preference_banned": banned,
+           "plain_fold": plain_fold,
+           "format_prefs": (prefs or {}) if check_preferences and content_type == "post" else None}
     violations = []
     for name, fn in _CHECKS:
         severity = check_severity(name, content_type)

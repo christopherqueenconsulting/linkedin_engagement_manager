@@ -2070,14 +2070,16 @@ def humanize_title(title: Optional[str], content_type: str = "newsletter",
 
 @llm_step("authenticity")
 def score_authenticity(content: str, profile=None, profile_synthesis: Optional[str] = None,
-                       prefs: dict = None) -> dict:
+                       prefs: dict = None, strict: bool = False) -> Optional[dict]:
     """LLM-judge the authenticity / generic-AI risk of a finished post draft.
 
     Returns {"score": int 0-100, "reasons": list[str], "flagged": bool} where flagged means the score
     fell below authenticity_score_min(). Reuses lem-medium. FAILS OPEN — on any error (or empty input)
     it returns a passing, unflagged result so a judge hiccup never blocks publishing.
+    `strict=True` (issue #2922) returns None instead, so a review never shows or stores the
+    fail-open 100 as if it were a reading.
     """
-    passing = {"score": 100, "reasons": [], "flagged": False}
+    passing = None if strict else {"score": 100, "reasons": [], "flagged": False}
     if not content or not content.strip():
         return passing
     try:
