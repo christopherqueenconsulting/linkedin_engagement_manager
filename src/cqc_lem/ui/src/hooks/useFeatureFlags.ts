@@ -30,6 +30,9 @@ export const FLAGS = {
   mcpServer: 'mcp-server-enabled',
   // The in-app weekly report page (issue #2667); the API answers 404 behind it.
   weeklyReport: 'weekly-report-enabled',
+  // MCP OAuth (issue #2692): the consent page routes, the ChatGPT and claude.ai connector steps and
+  // the Connected apps card. Fallback FALSE: off, `/oauth/*` is an unknown route like any other.
+  mcpOauth: 'mcp-oauth',
 } as const
 
 export type FlagKey = (typeof FLAGS)[keyof typeof FLAGS]
@@ -58,6 +61,25 @@ export function useFeatureFlags() {
     staleTime: 30 * 1000,
     refetchOnWindowFocus: true,
     // An unreachable API must never turn a gated feature on. `fallback` below owns that decision.
+    retry: 1,
+  })
+}
+
+/**
+ * The flags as the server evaluates them for `system`, whoever is signed in: `/flags` with no
+ * session token. For a route whose server side reads a flag for `system` rather than per user, so
+ * the two cannot disagree. The MCP OAuth authorization server is one (issue #2692): it sends EVERY
+ * browser to `/oauth/consent` when `mcp-oauth` is on for `system`, so a signed-in user whose own
+ * value is off must still get the page (which then offers Deny only), and signing in mid-flow must
+ * not re-evaluate the route away. `enabled` false never fetches.
+ */
+export function useSystemFeatureFlags(enabled = true) {
+  return useQuery({
+    queryKey: ['feature-flags', 'system'],
+    queryFn: () => api.get('/flags').then((r) => r.data.detail as FlagBootstrap),
+    enabled,
+    staleTime: 30 * 1000,
+    refetchOnWindowFocus: true,
     retry: 1,
   })
 }

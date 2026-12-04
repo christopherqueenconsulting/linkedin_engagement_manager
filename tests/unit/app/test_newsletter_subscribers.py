@@ -115,6 +115,25 @@ class TestTrackNewsletterSubscribers:
         assert "No newsletter URL" in result
         gp.assert_not_called()
 
+    @pytest.mark.parametrize("message,expect_error", [
+        ("Finding Username Field", False),
+        ("Finding something else", True),
+    ])
+    def test_login_timeout_only_files_error_when_unwarned(self, message, expect_error):
+        """#2899: the login-form miss already warned in `login_to_linkedin`; other timeouts must not go quiet."""
+        from selenium.common.exceptions import TimeoutException
+
+        from cqc_lem.app.engagement.newsletter import track_newsletter_subscribers
+        settings = {"enabled": True, "newsletter_url": "https://li/newsletters/1"}
+        with patch(f"{_NL}.get_newsletter_settings", return_value=settings), \
+             patch(f"{_NL}.get_current_profile", side_effect=TimeoutException(message)), \
+             patch(f"{_NL}.log_error") as err, \
+             patch(f"{_NL}.log_debug") as dbg:
+            result = track_newsletter_subscribers.run(user_id=1)
+        assert result.startswith("Failed to start newsletter tracking")
+        assert err.called is expect_error
+        assert dbg.called is not expect_error
+
     def test_falls_back_to_freshest_published_edition_without_a_url(self):
         """#2228: with no `newsletter_url` on file, the tracker reads the freshest edition's page.
 

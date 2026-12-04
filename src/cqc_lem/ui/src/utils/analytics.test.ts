@@ -16,6 +16,7 @@ const ph = {
     return () => undefined
   }),
   startSessionRecording: vi.fn(),
+  stopSessionRecording: vi.fn(),
   sessionRecordingStarted: vi.fn(() => false),
   setPersonProperties: vi.fn(),
 }
@@ -419,6 +420,141 @@ describe('Agents tab events', () => {
       ['mcp_token_rotated', { scope: 'mcp' }],
       ['mcp_token_revoked', { scope: 'mcp' }],
       ['mcp_command_copied', { client: 'claude-code', variant: 'env' }],
+    ])
+    for (const [, props] of ph.capture.mock.calls) {
+      for (const value of Object.values(props as Record<string, unknown>)) expect(typeof value).toBe('string')
+    }
+  })
+})
+
+// MCP OAuth (issue #2692): `/oauth/*` carries a one-time request handle and shows which app is being
+// given access, so nothing about the page is recorded and no URL property keeps its query.
+describe('OAuth page privacy', () => {
+  const HANDLE = 'HANDLE_abcdefghijklmnopqrstuvwxyz012345'
+
+  afterEach(() => {
+    window.history.replaceState({}, '', '/')
+  })
+
+  it('a page load that starts on /oauth/* never records', async () => {
+    window.history.replaceState({}, '', `/oauth/consent?request=${HANDLE}`)
+    const a = await loadAnalytics('phc_test')
+    await a.initAnalytics()
+    expect(ph.init.mock.calls[0][1].disable_session_recording).toBe(true)
+  })
+
+  it('any other page load still records as before', async () => {
+    window.history.replaceState({}, '', '/content')
+    const a = await loadAnalytics('phc_test')
+    await a.initAnalytics()
+    expect(ph.init.mock.calls[0][1].disable_session_recording).toBe(false)
+    expect(ph.init.mock.calls[0][1].before_send).toBe(a.oauthPrivacyBeforeSend)
+  })
+
+  it('an exception on /oauth/* does not force a recording', async () => {
+    window.history.replaceState({}, '', '/content')
+    const a = await loadAnalytics('phc_test')
+    await a.initAnalytics()
+    window.history.replaceState({}, '', '/oauth/consent')
+    onEventCaptured!({ event: '$exception' })
+    a.ensureSessionRecorded()
+    await Promise.resolve()
+    expect(ph.startSessionRecording).not.toHaveBeenCalled()
+  })
+
+  it('suppressSessionRecording stops the recording', async () => {
+    const a = await loadAnalytics('phc_test')
+    await a.initAnalytics()
+    a.suppressSessionRecording()
+    await vi.waitFor(() => expect(ph.stopSessionRecording).toHaveBeenCalledTimes(1))
+  })
+
+  it('before_send drops autocapture, replay snapshots and copies on /oauth/*', async () => {
+    const a = await loadAnalytics('phc_test')
+    window.history.replaceState({}, '', '/oauth/consent')
+    for (const event of ['$autocapture', '$snapshot', '$rageclick', '$dead_click', '$copy_autocapture']) {
+      expect(a.oauthPrivacyBeforeSend({ uuid: 'u', event, properties: {} })).toBeNull()
+    }
+    // A named product event and the pageview still go, with the query stripped.
+    const pageview = a.oauthPrivacyBeforeSend({ uuid: 'u', event: '$pageview', properties: {
+      $current_url: `https://lem.example/oauth/consent?request=${HANDLE}`,
+      $referrer: `https://lem.example/oauth/consent?request=${HANDLE}#x`,
+    } })
+    expect(pageview?.properties.$current_url).toBe('https://lem.example/oauth/consent')
+    expect(pageview?.properties.$referrer).toBe('https://lem.example/oauth/consent')
+  })
+
+  it('before_send keeps autocapture elsewhere, and strips an OAuth URL wherever it appears', async () => {
+    const a = await loadAnalytics('phc_test')
+    window.history.replaceState({}, '', '/agents')
+    const click = a.oauthPrivacyBeforeSend({ uuid: 'u', event: '$autocapture', properties: {
+      $current_url: 'https://lem.example/agents?tab=x',
+    } })
+    expect(click?.properties.$current_url).toBe('https://lem.example/agents?tab=x')
+    const later = a.oauthPrivacyBeforeSend({ uuid: 'u', event: '$pageview',
+      properties: { $referrer: `https://lem.example/api/oauth/authorize?client_id=c&state=s` },
+      $set_once: { $initial_current_url: `https://lem.example/oauth/consent?request=${HANDLE}` } })
+    expect(later?.properties.$referrer).toBe('https://lem.example/api/oauth/authorize')
+    expect(later?.$set_once?.$initial_current_url).toBe('https://lem.example/oauth/consent')
+    expect(a.oauthPrivacyBeforeSend(null)).toBeNull()
+  })
+
+  it('before_send strips the session-entry URL and nested web-vitals URLs on every event', async () => {
+    // posthog-js copies the URL the session STARTED on into `$session_entry_url` on every later
+    // event, and nests the page URL inside web-vitals payloads.
+    const a = await loadAnalytics('phc_test')
+    window.history.replaceState({}, '', '/agents')
+    const consentUrl = `https://lem.example/oauth/consent?request=${HANDLE}`
+    const event = a.oauthPrivacyBeforeSend({ uuid: 'u', event: 'mcp_oauth_approved', properties: {
+      $session_entry_url: consentUrl,
+      $session_entry_referrer: `https://chatgpt.com/x?y=1`,
+      $web_vitals_LCP_event: { $current_url: consentUrl, navigationURL: consentUrl },
+      list: [consentUrl, 'plain text'],
+      scope: 'mcp',
+    } })
+    expect(JSON.stringify(event)).not.toContain(HANDLE)
+    expect(event?.properties.$session_entry_url).toBe('https://lem.example/oauth/consent')
+    expect(event?.properties.$session_entry_referrer).toBe('https://chatgpt.com/x?y=1')
+    expect(event?.properties.scope).toBe('mcp')
+    const vitals = a.oauthPrivacyBeforeSend({ uuid: 'u', event: '$web_vitals', properties: {
+      $web_vitals_LCP_event: { $current_url: consentUrl, attribution: { navigationURL: consentUrl } },
+    } })
+    expect(JSON.stringify(vitals)).not.toContain(HANDLE)
+  })
+
+  it('the router pageview never carries the handle', async () => {
+    window.history.replaceState({}, '', `/oauth/consent?request=${HANDLE}`)
+    const a = await loadAnalytics('phc_test')
+    a.capturePageview()
+    await vi.waitFor(() => expect(ph.capture).toHaveBeenCalled())
+    expect(JSON.stringify(ph.capture.mock.calls)).not.toContain(HANDLE)
+    expect(ph.capture.mock.calls[0][1].$current_url).toBe('http://localhost:3000/oauth/consent')
+  })
+
+  it('stripOAuthQuery leaves non-OAuth URLs and non-strings alone', async () => {
+    const a = await loadAnalytics()
+    expect(a.stripOAuthQuery('https://lem.example/content?tab=dms')).toBe('https://lem.example/content?tab=dms')
+    expect(a.stripOAuthQuery('/oauth/error?reason=expired')).toBe('/oauth/error')
+    expect(a.stripOAuthQuery(42)).toBe(42)
+    expect(a.stripOAuthQuery('')).toBe('')
+    expect(a.onOAuthPage('/oauth/consent')).toBe(true)
+    expect(a.onOAuthPage('/oauthy')).toBe(false)
+  })
+})
+
+describe('MCP OAuth events', () => {
+  it('send only string props, never a host, handle or code', async () => {
+    const a = await loadAnalytics('phc_test')
+    a.recordMcpOauthConsentShown('chatgpt')
+    a.recordMcpOauthApproved('mcp', 30, 'claude')
+    a.recordMcpOauthDenied('unknown')
+    a.recordMcpOauthGrantRevoked('mcp_outreach', 'chatgpt')
+    await vi.waitFor(() => expect(ph.capture).toHaveBeenCalledTimes(4))
+    expect(ph.capture.mock.calls).toEqual([
+      ['mcp_oauth_consent_shown', { destination: 'chatgpt' }],
+      ['mcp_oauth_approved', { scope: 'mcp', ttl_days: '30', destination: 'claude' }],
+      ['mcp_oauth_denied', { destination: 'unknown' }],
+      ['mcp_oauth_grant_revoked', { scope: 'mcp_outreach', destination: 'chatgpt' }],
     ])
     for (const [, props] of ph.capture.mock.calls) {
       for (const value of Object.values(props as Record<string, unknown>)) expect(typeof value).toBe('string')

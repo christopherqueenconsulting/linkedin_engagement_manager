@@ -535,6 +535,7 @@ _DELEGATES = {
 # billing and email jobs, and dispatchers that only enqueue the gated tasks above. Each says why.
 # A task that calls a gate is NOT listed here (the test fails if one is: exactly one classification).
 _NO_LINKEDIN_ACTION = {
+    "auto_oauth_housekeeping": "deletes spent MCP OAuth rows from the DB (#2692); no LinkedIn action",
     "test_task": "AWS smoke-test task: returns a string",
     "test_get_my_profile": "read-only profile fetch through get_driver_wait_pair(user_id), whose "
                            "get_docker_driver backstop refuses a sandbox account",
@@ -602,6 +603,8 @@ _NO_LINKEDIN_ACTION = {
     "auto_weekly_cost_routing": "internal analytics",
     "auto_produce_feature_tutorial": "renders our own SPA; DEMO_MODE-gated, no account",
     "auto_weekly_youtube_token_check": "YouTube token health check",
+    "auto_weekly_session_window_audit": "read-only report over stored logs and the persistent log "
+                                        "files; opens no browser, writes nothing",
     "auto_poll_calendly_bookings": "reads Calendly and labels leads; sends nothing",
     "ingest_call_transcript": "LLM extraction over an uploaded transcript; stores review candidates, sends nothing",
     "transcribe_call_audio": "Whisper transcription of an uploaded recording, then deletes the audio; no LinkedIn "

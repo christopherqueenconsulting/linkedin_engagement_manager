@@ -149,13 +149,25 @@ def test_summary_route(client):
 def test_review_paths_are_off_every_scoped_surface():
     """No scoped session (agent, operator, observer, ...) may reach /review/*.
 
-    One exception, owner-decided in #2635/#2647: the Assist scope posts the done receipt to
-    /review/comment-posted (POST only). It is the only /review path on any scoped surface.
+    Exceptions, each owner-decided: the Assist scope posts the done receipt to
+    /review/comment-posted (POST only, #2635/#2647), and the MCP read tool `lem_get_review_queue`
+    (#2690, plan §4) reads /review/summary (counts) on `mcp` and also /review/queue (items) on
+    `mcp_outreach`, GET only. No scoped session reaches /review/bulk, which approves.
     """
     from cqc_lem.api import main
+    allowed_by_scope = {
+        main.SESSION_SCOPE_ASSIST: {"/review/comment-posted"},
+        main.SESSION_SCOPE_MCP: {"/review/summary"},
+        main.SESSION_SCOPE_MCP_OUTREACH: {"/review/summary", "/review/queue"},
+    }
     for scope, surface in main._SCOPE_SURFACES.items():
-        allowed = {"/review/comment-posted"} if scope == main.SESSION_SCOPE_ASSIST else set()
+        allowed = allowed_by_scope.get(scope, set())
         assert {p for p in surface if p.startswith("/review")} <= allowed, scope
+    for scope in (main.SESSION_SCOPE_MCP, main.SESSION_SCOPE_MCP_OUTREACH):
+        for path in ("/review/summary", "/review/queue"):
+            if path in allowed_by_scope[scope]:
+                assert main._SCOPE_PATH_METHODS[scope][path] == frozenset({"GET"}), (scope, path)
+        assert not main._scope_allows(scope, "/api/review/bulk", "POST"), scope
 
 
 # --- digest beat ------------------------------------------------------------------------------

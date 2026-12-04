@@ -160,7 +160,7 @@ class TestAutomateProfileViewerEngagementLoginError:
         mock_log.assert_called_once()
 
     def test_returns_error_string_on_timeout_exception(self):
-        """automate_profile_viewer_engagement returns error string on TimeoutException."""
+        """Login-form TimeoutException returns the string without a second ERROR (#2906)."""
         with patch(_PATCH_GET_PROFILE, side_effect=_timeout_error()), \
              patch(_PATCH_LOG_ERROR) as mock_log:
             from cqc_lem.app.engagement.outreach import automate_profile_viewer_engagement
@@ -168,7 +168,7 @@ class TestAutomateProfileViewerEngagementLoginError:
             result = automate_profile_viewer_engagement.run(user_id=1)
 
         assert "Failed to start profile viewer engagement" in result
-        mock_log.assert_called_once()
+        mock_log.assert_not_called()
 
     def test_does_not_raise(self):
         """automate_profile_viewer_engagement must never raise — even on LinkedIn challenge."""

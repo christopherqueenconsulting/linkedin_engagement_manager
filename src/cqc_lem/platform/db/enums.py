@@ -179,6 +179,18 @@ class OutreachStatus(StrEnum):
     CANCELED = 'canceled'    # operator canceled the whole funnel for this target
 
 
+class CreatedVia(StrEnum):
+    """Who created a row: the `created_via` provenance column (issue #2691, owner ruling O9).
+
+    Stored in a NULLable VARCHAR on `outreach_funnel_targets` and `curated_sources`, never an ENUM,
+    so NULL stays "unknown" (every row written before the column existed) and is never backfilled.
+    """
+    UI = 'ui'              # a person's own signed-in session (the SPA)
+    MCP = 'mcp'            # the user's coding agent, through the MCP gate (an `mcp*` seat)
+    AGENT = 'agent'        # an `agent` or `operator` machine seat on the REST API
+    PIPELINE = 'pipeline'  # LEM itself: a collector, scan or follow-up task
+
+
 class LeadSignalSource(StrEnum):
     """Which existing read path caught an inbound buying signal (issue #483)."""
     POST_COMMENT = 'post_comment'    # a comment on the user's OWN post
@@ -406,6 +418,13 @@ class AuthAuditEvent(StrEnum):
     MCP_KILL_TOGGLED = "mcp_kill_toggled"
     # Fleet-wide "revoke all" (`revoke_sessions_by_scope`): one row per affected user.
     MCP_SESSIONS_REVOKED = "mcp_sessions_revoked"
+    # The MCP OAuth authorization server (#2692). `details` never holds a token, code, state, handle
+    # or full URI: ids, the redirect HOST, the scope and the reason only.
+    MCP_OAUTH_GRANTED = "mcp_oauth_granted"
+    MCP_OAUTH_DENIED = "mcp_oauth_denied"
+    MCP_OAUTH_REVOKED = "mcp_oauth_revoked"
+    MCP_OAUTH_REFRESH_REUSED = "mcp_oauth_refresh_reused"
+    MCP_OAUTH_CODE_REUSED = "mcp_oauth_code_reused"
     SESSIONS_REVOKED_ALL = "sessions_revoked_all"
     EMAIL_CHANGE_REQUESTED = "email_change_requested"
     EMAIL_CHANGED = "email_changed"

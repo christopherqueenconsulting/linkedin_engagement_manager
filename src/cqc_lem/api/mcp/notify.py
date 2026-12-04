@@ -18,7 +18,7 @@ def notify_token_event(user_id: int, kind: str, label: Optional[str] = None,
 
     Args:
         user_id: The account the token belongs to.
-        kind: `minted`, `rotated` or `exposed`.
+        kind: `minted`, `rotated`, `exposed`, or for an OAuth grant (#2692) `connected` or `replayed`.
         label: The token's label, when known.
         scope: The token's scope, when known.
 

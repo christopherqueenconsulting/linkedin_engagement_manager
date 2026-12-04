@@ -118,7 +118,7 @@ def create_outreach_target_endpoint(request: OutreachTargetRequest) -> ResponseM
     target_id = insert_outreach_target(user_id, target_profile_url,
                                        target_name=target_name, context_url=context_url,
                                        draft_text=request.draft_text, status=status,
-                                       created_via=_main._mcp_source())
+                                       created_via=_main._created_via())
     if not target_id:
         raise HTTPException(status_code=500, detail="Could not create outreach target")
     return ResponseModel(status_code=200, detail={"target_id": target_id})

@@ -484,6 +484,12 @@ app.conf.update(
             # then only re-films a flow whose UI actually changed.
             'schedule': crontab(hour='20', minute='0', day_of_week='wednesday')
         },
+        'session-window-audit': {
+            'task': 'cqc_lem.app.run_scheduler.auto_weekly_session_window_audit',
+            # Mondays 13:00 UTC (issue #2793): read-only enforce-readiness verdict per user, on the
+            # default non-Selenium queue. Warns only for enforce + FAIL.
+            'schedule': crontab(hour='13', minute='0', day_of_week='monday')
+        },
         'youtube-token-check': {
             'task': 'cqc_lem.app.run_scheduler.auto_weekly_youtube_token_check',
             # Wednesdays 19:30 UTC — 30 min BEFORE the tutorial run, so a dead grant is alerted on
@@ -497,6 +503,13 @@ app.conf.update(
             # Daily 14:30 UTC (issue #2643). Inert unless `impact-report-enabled` is on; a release
             # is reported once, 14 days after publish, and the monthly baseline on the 1st.
             'schedule': crontab(hour='14', minute='30')
+        },
+        'oauth-housekeeping': {
+            'task': 'cqc_lem.app.run_scheduler.auto_oauth_housekeeping',
+            # Daily 03:40 UTC (issue #2692): deletes spent OAuth requests, refresh rows, orphan
+            # access rows and long-idle clients. DB only and idempotent; runs whatever the
+            # `mcp-oauth` flag says, so a rollback still gets cleaned up.
+            'schedule': crontab(hour='3', minute='40')
         },
         'poll-calendly-bookings': {
             'task': 'cqc_lem.app.run_scheduler.auto_poll_calendly_bookings',
@@ -574,6 +587,13 @@ def configure_posthog_for_worker(**kwargs) -> None:
     # survive fork. Sync mode sends each capture immediately instead of queuing.
     import posthog as _posthog
     _posthog.sync_mode = True
+
+
+@worker_process_init.connect(weak=False)
+def log_session_window_mode(**kwargs) -> None:
+    """Record the effective SESSION_WINDOW_MODE once per worker process (issue #2793)."""
+    from cqc_lem.utilities.engagement_window import log_session_window_mode_once
+    log_session_window_mode_once()
 
 
 @task_prerun.connect(weak=False)

@@ -17,6 +17,20 @@ class TestOutreachFunnelDb:
         assert got == 42
         assert "INSERT INTO outreach_funnel_targets" in cur.execute.call_args[0][0]
 
+    @pytest.mark.parametrize("via,stored", [("ui", "ui"), ("agent", "agent"), ("mcp", "mcp"),
+                                            ("pipeline", "pipeline"), (None, None)])
+    def test_insert_writes_created_via_and_none_stays_null(self, fake_cursor, via, stored):
+        from cqc_lem.utilities.db import CreatedVia, insert_outreach_target
+
+        conn, cur = fake_cursor(lastrowid=42)
+        with patch("cqc_lem.platform.db.connection.get_db_connection", return_value=conn):
+            insert_outreach_target(1, "https://x/in/jane",
+                                   created_via=CreatedVia(via) if via else None)
+        sql, params = cur.execute.call_args.args
+        assert "created_via) VALUES" in sql
+        assert params[-1] == stored
+        assert params[-1] is None or type(params[-1]) is str
+
     def test_insert_error_returns_none(self, fake_cursor):
         import mysql.connector
         conn, cur = fake_cursor(lastrowid=7)

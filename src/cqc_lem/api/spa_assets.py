@@ -132,14 +132,28 @@ def register_spa_public_routes(app: Any, dist_dir: str) -> None:
             log_debug("No SPA public directory to serve", dist_dir=dist_dir, folder=folder)
 
 
-def spa_index_headers() -> Dict[str, str]:
+# The OAuth consent and error pages (#2692): never framed (clickjacking an approval), and the
+# one-time `?request=` handle in their URL never leaves as a Referer to a third party.
+OAUTH_PAGE_PREFIX = "oauth/"
+OAUTH_PAGE_HEADERS = {"Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+                      "Content-Security-Policy": "frame-ancestors 'none'"}
+
+
+def spa_index_headers(path: str = "") -> Dict[str, str]:
     """The response headers every serving of the HTML shell must carry.
 
     One place, because a shell served from cache is the failure this whole module exists to
     contain — see the note on NO_STORE_CACHE_CONTROL for why. `Pragma` is there for the
-    intermediaries that still only honour HTTP/1.0.
+    intermediaries that still only honour HTTP/1.0. A path under `/oauth/` also gets the frame and
+    referrer headers.
+
+    Args:
+        path: The requested path without its leading slash, as the catch-all receives it.
     """
-    return {"Cache-Control": NO_STORE_CACHE_CONTROL, "Pragma": "no-cache"}
+    headers = {"Cache-Control": NO_STORE_CACHE_CONTROL, "Pragma": "no-cache"}
+    if path.lstrip("/").startswith(OAUTH_PAGE_PREFIX):
+        headers.update(OAUTH_PAGE_HEADERS)
+    return headers
 
 
 def archive_dir() -> Optional[str]:

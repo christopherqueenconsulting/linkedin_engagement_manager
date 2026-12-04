@@ -1,5 +1,71 @@
 # Changelog
 
+## [0.231.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.230.0...v0.231.0) (2026-12-02)
+
+
+### Features
+
+* **mcp-oauth:** OAuth 2.1 authorization server, consent page and connector steps behind mcp-oauth (closes [#2692](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2692)) ([#2914](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2914)) ([9ca1a1f](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/9ca1a1f5bd0eecf89ef15017763efda668a38e65))
+
+## [0.230.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.3...v0.230.0) (2026-12-02)
+
+
+### Features
+
+* **mcp:** created_via on outreach targets and curated sources (P7, closes [#2691](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2691)) ([#2912](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2912)) ([fe5716a](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/fe5716ab519e2a74ee216bfb647858cd7bb40a59))
+* **mcp:** lem_get_review_queue on [#2653](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2653)'s route (closes [#2690](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2690)) ([#2911](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2911)) ([471831d](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/471831d79b5a9eff0c1a41cd6d64e2e8d80e1194))
+
+
+### Bug Fixes
+
+* **mcp:** smoke probes a cap raise, never a lowering ([#2845](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2845)) ([34e72a8](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/34e72a8e765cab1ee1f0f24fcde8ba74ceccf5bb))
+* **tests:** MCP write/read flake was a session-resolver mock leaked by the early-adopter test (closes [#2823](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2823)) ([#2913](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2913)) ([442bafc](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/442bafce058e5b879a13f47c711b395b7d9cb431))
+
+
+### Documentation
+
+* **mcp:** T3 Code install guide avoids the stale Claude config write-back ([#2910](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2910)) ([71f5658](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/71f56584d8b3fa9f052e4095f317e82ba0b3d3a6))
+
+## [0.229.3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.2...v0.229.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **errors:** newsletter edition login-form timeout is not an ERROR (closes [#2905](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2905)) ([#2908](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2908)) ([54c7302](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/54c730269a6882ff6d32feb1f5c7e863f1c4e7e0))
+* **errors:** profile viewer login-form timeout logs DEBUG, not ERROR (closes [#2906](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2906)) ([#2907](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2907)) ([5a68754](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/5a6875470018fa58e3d2d7881d4df4d3da7dfb57))
+
+## [0.229.2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.1...v0.229.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **errors:** warn, not error, when the DM Send button is not found (closes [#2850](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2850)) ([#2854](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2854)) ([65a526b](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/65a526b7949beac298ac75e0626d01ce516e7f00))
+
+## [0.229.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.229.0...v0.229.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **errors:** comment outcome sweep login-form timeout is not an ERROR (closes [#2898](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2898)) ([#2901](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2901)) ([db3d5af](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/db3d5af212e8abddb75012c860db59b3bead3703))
+* **newsletter:** downgrade login-form timeout in subscriber tracking to DEBUG (closes [#2899](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2899)) ([#2900](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2900)) ([429b3ef](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/429b3efdd3f44304932d6d36752253bdfda71086))
+
+## [0.229.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.228.0...v0.229.0) (2026-11-30)
+
+
+### Features
+
+* **engagement:** session window enforce-readiness audit + weekly verdict (closes [#2793](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2793)) ([#2808](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2808)) ([bb6c96c](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/bb6c96c64e51f7a85c562b1958fdfeaa09ee8345))
+* **proxy:** require the account's own proxy for every browser session (per-user proxy PR 3) ([#2894](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2894)) ([1f91dec](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/1f91decb058951fa046071042f68299947d05538))
+* **ui:** proxy card in Settings -&gt; Setup (per-user proxy, PR 2) ([#2893](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2893)) ([4fce449](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/4fce449e8d58cd11a6c8f5e03e41b5ba29726500))
+
+
+### Bug Fixes
+
+* **db:** retry deadlocks on dm_followups INSERT and scheduled_dms INSERT (closes [#2827](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2827)) ([2f5c472](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/2f5c472c1767256821af6945efbe006da6de2e14))
+* **db:** retry deadlocks on follow-up and scheduled-DM inserts (closes [#2827](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2827)) ([#2832](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2832)) ([2f5c472](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/2f5c472c1767256821af6945efbe006da6de2e14))
+* **reports:** impact beat pages releases, one report per ET day, excludes known outage (refs [#2643](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2643)) ([cdca9ae](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/cdca9aef6e13b0304b5200d836e894f69689722a))
+* **reports:** impact-report beat pages releases, one report per ET day, excludes outage (closes [#2816](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2816)) ([#2817](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2817)) ([cdca9ae](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/cdca9aef6e13b0304b5200d836e894f69689722a))
+
 ## [0.228.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.227.6...v0.228.0) (2026-11-30)
 
 

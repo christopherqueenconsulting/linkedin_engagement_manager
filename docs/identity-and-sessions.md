@@ -184,6 +184,19 @@ per-worker dispatch secret that makes an `mcp` token useless against raw `/api`,
 pins the carve-out (`test_mcp_identity_carveout.py`; `test_api_route_identity.py` skips public
 paths, so it cannot) are in [§ The `mcp` scopes](#the-mcp-scopes--the-users-own-coding-agent-behind-one-gate-epic-2682).
 
+### The MCP OAuth endpoints: a named carve-out (#2692)
+
+Four more exact public paths, for the same reason: `/api/oauth/authorize`, `/api/oauth/token`,
+`/api/oauth/register` and `/api/oauth/revoke`. Each authenticates its own caller (a public client
+id, a code with its PKCE verifier, a refresh token) and none resolves a session; with `mcp-oauth`
+off each is a JSON 404. `test_mcp_identity_carveout.py` pins the exact set.
+
+Consent is NOT a carve-out: `GET`/`POST /api/oauth/consent` resolve through `get_session_user_id()`
+and then require the resolved scope to be `full` (a recovery, enroll, machine or MCP session is
+403 `session_scope_forbidden`), plus the `lem_oauth_txn` cookie of the browser that started the
+flow. `/api/user/mcp-oauth/*` (connected apps) is `full`-only too. All three are in
+`FORBIDDEN_ROLE_ROUTES`.
+
 ## The `/api` bearer token is a non-browser credential (issue #950)
 
 #914 made the session the identity everywhere, which left `API_ACCESS_TOKENS` **still checked and
@@ -1023,8 +1036,10 @@ approval guard and the `auto_approve` downgrade), `_WARN_ON_REFUSAL_SCOPES` and 
 They are **never** in `_operator_may_approve`. `FORBIDDEN_ROLE_ROUTES` lists `/user/mcp-token`, its
 `rotate`, `/activity` and `info` and `/admin/mcp-kill`. Never reachable either: `/user/token_status`,
 `/user/security`, `/user/posthog-stats`, `/user/affiliate`, billing, every `/admin/*` route,
-`/posts/bulk_update`, `/review/*`, every DELETE, curated sources
-(`tests/unit/api/mcp/test_mcp_scope.py`). Since W2 both scopes are write-capable roles in
+`/posts/bulk_update`, `/review/bulk` and every other `/review/*` write, every DELETE, curated
+sources (`tests/unit/api/mcp/test_mcp_scope.py`). The one `/review/*` read is
+`lem_get_review_queue` (#2690): `GET /review/summary` (counts) on both scopes, and
+`GET /review/queue` (the items) on `mcp_outreach` only. Since W2 both scopes are write-capable roles in
 `test_role_surface_invariants.py`, so every approval-capable route they reach must refuse in its
 handler (`HANDLER_GUARDED_ROUTES`, which now also lists `schedule_post`, `update_post`,
 `update_scheduled_dm_endpoint` and `update_catchup_touch_endpoint`), and each role's reach of those

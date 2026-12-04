@@ -141,6 +141,7 @@ from cqc_lem.utilities.db import (
     SCHEDULED_DM_SOURCE_PROFILE_VIEWER,
     CatchupTouchStatus,
     ConnectionRequestStatus,
+    CreatedVia,
     EngagementSuggestionKind,
     FollowupStatus,
     LeadSignalChannel,
@@ -2370,6 +2371,17 @@ def automate_profile_viewer_engagement(self, user_id: int, loop_for_duration: in
         log_warning("Profile viewer engagement skipped — LinkedIn rate-limited or cooling down",
                     exc=e, user_id=user_id, task_name="automate_profile_viewer_engagement")
         return f"Skipped — rate limited: {e}"
+    except TimeoutException as e:
+        if "Finding Username Field" not in str(e):
+            log_error("Failed to get profile for profile viewer engagement", exc=e,
+                      user_id=user_id, task_name="automate_profile_viewer_engagement")
+        else:
+            # The login form never rendered; `login_to_linkedin` already warned with the page
+            # snippet (#1908). A second ERROR re-files the same event (#2885, #2906). The next
+            # run retries.
+            log_debug("Profile viewer engagement skipped — LinkedIn login did not complete",
+                      exc=e, user_id=user_id, task_name="automate_profile_viewer_engagement")
+        return f"Failed to start profile viewer engagement: {e}"
     except Exception as e:
         log_error(
             "Failed to get profile for profile viewer engagement",
@@ -3116,6 +3128,14 @@ def send_dm_now(user_id: int, profile_url: str, message: str, person_name: str =
         # TYPE, not the message, so this stays out of PostHog error tracking however often it fires.
         log_warning("DM send skipped — LinkedIn rate-limited or cooling down", exc=e,
                     user_id=user_id, action_type="dm")
+
+    except TimeoutException as e:
+        # The Send button never became findable/clickable after the text was typed (disabled, or the
+        # composer changed under us). Nothing was sent, the FAILURE row below is the durable record,
+        # and a later run retries — an expected best-effort miss, so one escalating warning rather than
+        # a `$exception` on every occurrence (issue #2850).
+        log_warning("DM send skipped — Send button not found", exc=e, user_id=user_id,
+                    action_type="dm")
 
     except Exception as e:
         # ERROR, not myprint: this lane failed silently for weeks because every send logged its
@@ -4193,7 +4213,8 @@ def scan_outreach_funnel_targets(self, user_id: int, max_new: int = None):
                                            draft_text=(draft or None), stage=stage,
                                            status=(ConnectionRequestStatus.PENDING
                                                    if brand_held and stage != OutreachStage.COMMENT
-                                                   else status))
+                                                   else status),
+                                           created_via=CreatedVia.PIPELINE)
         if not target_id:
             continue
         filed += 1
@@ -5047,7 +5068,8 @@ def _route_replied_catchup_to_funnel(user_id: int, followup: dict) -> None:
         target = {"target_name": followup.get("first_name"), "target_profile_url": profile_url}
         insert_outreach_target(user_id, profile_url, target_name=followup.get("first_name"),
                                draft_text=_draft_funnel_stage(user_id, OutreachStage.DM, target),
-                               stage=OutreachStage.DM, status=OutreachStatus.PENDING)
+                               stage=OutreachStage.DM, status=OutreachStatus.PENDING,
+                               created_via=CreatedVia.PIPELINE)
         log_info("Routed replying catch-up prospect into the outreach funnel", user_id=user_id,
                  action_type="catchup")
     except Exception as e:

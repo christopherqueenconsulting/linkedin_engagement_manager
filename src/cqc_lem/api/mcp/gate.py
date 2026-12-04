@@ -36,6 +36,13 @@ steps 1-6, with the kill switch split so every check that needs no I/O runs befo
 
 Steps 9-15 are the plan's §3.3 steps 7-13 (P2).
 
+With the `mcp-oauth` flag on (#2692) two things change, and nothing else: a 401 also names the
+RFC 9728 metadata (`WWW-Authenticate: Bearer resource_metadata="…", scope="mcp"`), and an OAuth
+access token (a session row carrying `oauth_grant_id`) is admitted, with its daily access row and
+activity counts kept per GRANT. With the flag off the 401 headers are byte-identical to before and an
+OAuth access token gets the same 401 as any invalid bearer. The flag is read from local evaluation
+in the thread pool, never a network call per request.
+
 Then the request goes to the SDK's session manager with the body the gate already read. Every
 blocking call (resolve, Redis, flag, audit) runs in the thread pool. Steps 12-15 and the SDK call
 sit inside ONE try/finally, so a slot is returned on every exit, a cancellation included.
@@ -83,7 +90,7 @@ from cqc_lem.utilities.db import (
     revoke_session_by_token,
 )
 from cqc_lem.utilities.env_constants import SESSION_COOKIE_NAME
-from cqc_lem.utilities.flags import MCP_SERVER, flag_enabled
+from cqc_lem.utilities.flags import MCP_OAUTH, MCP_SERVER, flag_enabled
 from cqc_lem.utilities.logger import log_debug, log_info, log_warning
 from cqc_lem.utilities.observability import track_mcp_auth_refused
 from cqc_lem.utilities.observer_access import claim_mcp_access
@@ -391,6 +398,25 @@ def _invalid_token(event_reason: str = "invalid") -> JSONResponse:
                     event_reason=event_reason)
 
 
+def _oauth_challenge(response: JSONResponse) -> None:
+    """Turn a 401's `WWW-Authenticate` into the OAuth challenge (#2692). Only with the flag on.
+
+    `missing_token`/`cookie_only` get `Bearer resource_metadata=…, scope="mcp"`; `invalid_token`
+    keeps its `error="invalid_token"` first. The base is the configured issuer, never the Host.
+    """
+    from cqc_lem.api.oauth.validation import issuer, resource_metadata_url
+
+    iss = issuer()
+    if iss is None:
+        return
+    params = f'resource_metadata="{resource_metadata_url(iss)}", scope="mcp"'
+    current = response.headers.get("www-authenticate", "Bearer")
+    if 'error="invalid_token"' in current:
+        response.headers["WWW-Authenticate"] = f'Bearer error="invalid_token", {params}'
+    else:
+        response.headers["WWW-Authenticate"] = f"Bearer {params}"
+
+
 def _unavailable() -> JSONResponse:
     return _refusal(503, "mcp_unavailable",
                     "The LEM MCP server is unavailable right now. Try again shortly.")
@@ -499,6 +525,8 @@ class McpPrincipal:
     scope: str
     expires_at: Optional[datetime]
     client_name: Optional[str]
+    # Set when the bearer is an OAuth access token (#2692): the grant it was issued under.
+    oauth_grant_id: Optional[int] = None
 
 
 @dataclass
@@ -535,11 +563,20 @@ def _record_access(principal: McpPrincipal, token: str, summary: RpcSummary) -> 
     """Step 15: the once-a-day `mcp_access` row and the Agents tab's activity counts. Never raises."""
     from cqc_lem.api.main import _record_daily_access  # lazy: main imports this module
 
-    _record_daily_access(AuthAuditEvent.MCP_ACCESS, principal.scope, claim_mcp_access,
+    claim = claim_mcp_access
+    grant_id = principal.oauth_grant_id
+    if grant_id is not None:
+        # An OAuth access token lives an hour, so a per-session claim would write up to 24 rows a
+        # day for one app. One row per GRANT per day instead, in its own key space.
+        def claim(_session_key: str) -> bool:
+            return claim_mcp_access(f"grant:{int(grant_id)}")
+
+    _record_daily_access(AuthAuditEvent.MCP_ACCESS, principal.scope, claim,
                          principal.user_id, token, MCP_PATH,
                          {"path": MCP_PATH, "tool": summary.first_tool or summary.first_method,
                           "client_name": principal.client_name})
-    record_activity(principal.session_id, principal.client_name, summary.tool_calls > 0)
+    record_activity(principal.session_id, principal.client_name, summary.tool_calls > 0,
+                    grant_id=grant_id)
 
 
 async def _authenticate(scope: Scope, headers: Headers, token: str,
@@ -584,6 +621,12 @@ async def _authenticate(scope: Scope, headers: Headers, token: str,
                     user_id=resolved.get("user_id"), scope=resolved.get("scope"))
         return None, _invalid_token("wrong_scope")
 
+    grant_id = resolved.get("oauth_grant_id")
+    if grant_id is not None and not await run_in_threadpool(flag_enabled, MCP_OAUTH):
+        # An OAuth access token while the authorization server is rolled back: the same 401 as
+        # any other bearer that is not admitted. Expected after a rollback, so DEBUG.
+        log_debug("MCP request refused: OAuth token while mcp-oauth is off")
+        return None, _invalid_token("oauth_off")
     user_id = int(resolved["user_id"])
     if not await run_in_threadpool(flag_enabled, MCP_SERVER, user_id):
         log_debug("MCP request refused: rollout flag off", user_id=user_id)
@@ -591,7 +634,8 @@ async def _authenticate(scope: Scope, headers: Headers, token: str,
                               "The LEM MCP server is not enabled for this account yet.")
     return McpPrincipal(user_id=user_id, session_id=resolved.get("session_id"),
                         scope=resolved["scope"], expires_at=resolved.get("expires_at"),
-                        client_name=_client_name(summary, headers)), None
+                        client_name=_client_name(summary, headers),
+                        oauth_grant_id=int(grant_id) if grant_id is not None else None), None
 
 
 def _busy_response(summary: RpcSummary) -> Optional[JSONResponse]:
@@ -729,6 +773,8 @@ class McpGate:
             principal, response = await _authenticate(scope, headers, token, summary)
         if response is not None or principal is None or token is None:
             response = response or _unavailable()
+            if response.status_code == 401 and await run_in_threadpool(flag_enabled, MCP_OAUTH):
+                _oauth_challenge(response)
             _report_refusal(response)
             await response(scope, receive, send)
             return

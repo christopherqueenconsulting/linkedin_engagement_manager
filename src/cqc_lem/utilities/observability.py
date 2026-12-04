@@ -578,6 +578,10 @@ EVENTS = {spec.event: spec for spec in (
         prop("latency_ms"), prop("inner_status"), prop("inner_calls"),
     ), DISTINCT_REQUIRED),
     EventSpec("mcp_auth_refused", (label("reason"),), DISTINCT_ANONYMOUS),
+    # The MCP OAuth authorization server (#2692): one row per protocol step. Never a token, code,
+    # state, handle or URI; `client_kind` is derived from the redirect host only.
+    EventSpec("mcp_oauth", (label("step"), label("outcome"), label("client_kind")),
+              DISTINCT_ANONYMOUS),
     EventSpec("inbound_parse_email", (
         label("verdict"), label("classification"), prop("user_id"),
     ), DISTINCT_ANONYMOUS),
@@ -2522,6 +2526,23 @@ def track_mcp_tool_call(user_id: int, tool: str, outcome: str, client_name: Opti
             "inner_calls": inner_calls})
     except Exception as e:  # noqa: BLE001 — telemetry never fails the call it reports.
         log_debug("Could not track MCP tool call", error_type=type(e).__name__)
+
+
+def track_mcp_oauth(step: str, outcome: str, client_kind: str = "unknown",
+                    user_id: Optional[int] = None) -> None:
+    """Emit `mcp_oauth`: one OAuth protocol step (#2692) and how it ended. Never raises.
+
+    Args:
+        step: register, authorize, consent, token_code, token_refresh or revoke.
+        outcome: A stable code (`ok`, `denied`, `invalid_grant`, `refresh_reused`, ...).
+        client_kind: chatgpt, claude or unknown, from the redirect host.
+        user_id: The account, when the step knows it.
+    """
+    try:
+        _emit(EVENTS["mcp_oauth"], {"step": step, "outcome": outcome,
+                                    "client_kind": client_kind, "user_id": user_id})
+    except Exception as e:  # noqa: BLE001 — telemetry never fails the step it reports.
+        log_debug("Could not track MCP OAuth step", error_type=type(e).__name__)
 
 
 def track_mcp_auth_refused(reason: str) -> None:
