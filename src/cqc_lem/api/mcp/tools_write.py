@@ -26,7 +26,6 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import Field, model_validator
 
 from cqc_lem.api.mcp.loopback import Loopback
-from cqc_lem.utilities.flags import MCP_POST_REVIEW, flag_enabled
 from cqc_lem.api.mcp.tools import (
     BOTH_SCOPES,
     OUTREACH_ONLY,
@@ -34,6 +33,7 @@ from cqc_lem.api.mcp.tools import (
     ToolSpec,
     _spa_url,
 )
+from cqc_lem.utilities.flags import MCP_POST_REVIEW, flag_enabled
 
 POST = "POST"
 PUT = "PUT"

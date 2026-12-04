@@ -49,7 +49,6 @@ from starlette.routing import Route
 from cqc_lem import assets_dir
 from cqc_lem.api.mcp.dispatch import DISPATCH_HEADER, dispatch_header_valid
 from cqc_lem.api.mcp.gate import McpGate
-from cqc_lem.api.oauth import metadata as _oauth_metadata
 from cqc_lem.api.mcp.lifespan import MCP_PATH, mcp_lifespan
 
 # Re-exported, not merely imported: 363 annotations in this file say `ResponseModel`, and every test
@@ -61,6 +60,7 @@ from cqc_lem.api.models import (
     SessionTokenField,
     error_responses,
 )
+from cqc_lem.api.oauth import metadata as _oauth_metadata
 from cqc_lem.api.response_schemas import (
     ActivityEntry,
     DashboardStats,
@@ -131,6 +131,7 @@ from cqc_lem.utilities.db import (
     count_hot_leads,
     count_new_lead_signals,
     extend_trial_for_user,
+    get_agent_created_post_ids,
     get_catchup_touch,
     get_catchup_touch_user_id,
     get_catchup_touches,
@@ -150,11 +151,10 @@ from cqc_lem.utilities.db import (
     get_linkedin_profile_url_by_user_id,
     get_member_analytics_token_info,
     get_passkey_by_credential_id,
-    get_agent_created_post_ids,
     get_placeholder_post_ids,
-    get_post_created_via,
     get_planned_tasks,
     get_post_content,
+    get_post_created_via,
     get_post_for_user,
     get_post_type,
     get_post_url_from_log_for_user,

@@ -6,8 +6,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from cqc_lem.app import run_content_plan as rcp
 from cqc_lem.api.mcp.limits import KillState, LimitsUnavailable
+from cqc_lem.app import run_content_plan as rcp
 from cqc_lem.utilities.ai_spend_cap import DailyAICapReached
 
 BAD = ("We shipped a faster deploy pipeline this week.\n\n"
@@ -24,8 +24,8 @@ def _row(content: str = BAD, status: str = "pending", created_via: str = "mcp") 
             "created_via": created_via}
 
 
-def _run(*, row=None, sha=None, judge=None, claim=True, cap_raises=False, persisted=True, flag=True, killed=False, recent=None,
-         similar=False):
+def _run(*, row=None, sha=None, judge=None, claim=True, cap_raises=False, persisted=True, flag=True,
+         killed=False, recent=None, similar=False):
     """Run the grade with every collaborator stubbed; returns (result, mocks)."""
     row = row if row is not None else _row()
     sha = sha if sha is not None else _sha(row["content"])
