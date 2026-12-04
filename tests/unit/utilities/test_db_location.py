@@ -75,6 +75,19 @@ class TestUpdateUserLocation:
         assert "America/New_York" in args[1]
         assert "ip_autocapture" in args[1]
 
+    def test_moved_location_clears_proxy_geo_judgement_first(self, mock_database_connection):
+        with patch(_GET_CONN, return_value=mock_database_connection["connection"]):
+            mock_database_connection["cursor"].rowcount = 1
+            from cqc_lem.utilities.db import update_user_location
+            assert update_user_location(3, 40.0, -73.0) is True
+        calls = mock_database_connection["cursor"].execute.call_args_list
+        assert len(calls) == 2
+        reset_sql, reset_params = calls[0][0]
+        assert "proxy_geo_state = NULL" in reset_sql
+        assert "NOT (latitude <=> ROUND(%s, 7) AND longitude <=> ROUND(%s, 7))" in reset_sql
+        assert reset_params == (3, 40.0, -73.0)
+        assert "latitude=%s" in calls[1][0][0]
+
     def test_returns_false_on_db_error(self, mock_database_connection):
         with patch(_GET_CONN, return_value=mock_database_connection["connection"]):
             mock_database_connection["cursor"].execute.side_effect = mysql.connector.Error("fail")
