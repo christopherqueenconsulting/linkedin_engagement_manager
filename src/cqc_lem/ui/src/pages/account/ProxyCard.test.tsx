@@ -135,6 +135,30 @@ describe('ProxyCard status', () => {
     expect(screen.getByText('Test connection')).toBeTruthy()
   })
 
+  it('says automation is paused, and where the proxy now exits, when it moved away from home', async () => {
+    serve({ ...VERIFIED, geo_state: 'far', exit_city: 'Boston', exit_km: 1783 })
+    harness()
+    await waitFor(() => expect(screen.getByTestId('proxy-status').textContent).toMatch(/Paused/))
+    expect(screen.getByTestId('proxy-status').textContent).toMatch(/in Boston, about 1,783 km/)
+    expect(screen.getByTestId('proxy-away-notice').textContent).toMatch(/Test connection/)
+    expect(screen.queryByTestId('proxy-paused-notice')).toBeNull()
+  })
+
+  it('says far from home when the check could not name the city or distance', async () => {
+    serve({ ...VERIFIED, geo_state: 'far', exit_city: null, exit_km: null })
+    harness()
+    await waitFor(() => expect(screen.getByTestId('proxy-away-notice')).toBeTruthy())
+    expect(screen.getByTestId('proxy-away-notice').textContent).toMatch(
+      /somewhere else far from your Login Location/)
+  })
+
+  it('shows no away notice for a proxy last located near home', async () => {
+    serve({ ...VERIFIED, geo_state: 'near', exit_city: 'Orlando', exit_km: 8 })
+    harness()
+    await waitFor(() => expect(screen.getByTestId('proxy-status').textContent).toMatch(/Connected/))
+    expect(screen.queryByTestId('proxy-away-notice')).toBeNull()
+  })
+
   it('shows Failing with the last check when the proxy refused the credentials', async () => {
     serve({ ...VERIFIED, verified_at: null, last_check: 'auth_failed' })
     harness()

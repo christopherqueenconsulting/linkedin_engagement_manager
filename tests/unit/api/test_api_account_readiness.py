@@ -15,6 +15,8 @@ def _patches(*, oauth, session, password, sub_status, lat, display_name="Jordan 
     from cqc_lem.utilities.db import ProxyRead
     return [
         patch(f"{_USER}.read_user_proxy", return_value=ProxyRead(state=proxy_state)),
+        patch(f"{_USER}.proxy_readiness",
+              return_value={"set": "ready"}.get(proxy_state, proxy_state)),
         patch(f"{_USER}.browser_automation_allowed", return_value=browser),
         patch(f"{_M}.get_session_user_id", return_value=42),
         patch(f"{_USER}.get_user_linkedin_display_name", return_value=display_name),
@@ -145,6 +147,15 @@ class TestProxyReadinessItem:
         assert item["required"] is True and item["ok"] is False
         assert d["ready"] is False
 
+    def test_a_proxy_that_moved_away_from_home_is_not_ready_and_says_why(self, api_client):
+        resp = _run(api_client, oauth=True, session=True, password=False, sub_status="active",
+                    lat=1.0, proxy_state="away")
+        d = resp.json()["detail"]
+        item = next(i for i in d["items"] if i["key"] == "proxy")
+        assert item["required"] is True and item["ok"] is False
+        assert "far from your Login Location" in item["hint"]
+        assert d["ready"] is False
+
     def test_set_proxy_clears_the_item(self, api_client):
         resp = _run(api_client, oauth=True, session=True, password=False, sub_status="active",
                     lat=1.0, proxy_state="set")
@@ -161,7 +172,7 @@ class TestProxyReadinessItem:
         try:
             body = api_client.get("/api/user/account-readiness?session_token=tok").text
         finally:
-            for c in ctxs:
+            for c in reversed(ctxs):  # two patches of read_user_proxy: unwind newest first
                 c.stop()
         for leaked in ("alice", "s3cret", "proxy.example.net", "8080"):
             assert leaked not in body

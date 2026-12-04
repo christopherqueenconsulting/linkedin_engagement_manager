@@ -133,6 +133,7 @@ from cqc_lem.utilities.db import (
     MCP_SESSION_SCOPES,
     POSTS_PER_WEEK_MAX,
     POSTS_PER_WEEK_MIN,
+    PROXY_GEO_FAR,
     PROXY_STATE_MISSING,
     PROXY_STATE_SET,
     ROSTER_FOLLOWS_PER_DAY_DEFAULT,
@@ -296,7 +297,7 @@ from cqc_lem.utilities.profile_refresh import (
     claim_profile_refresh,
     refresh_claimed_seconds,
 )
-from cqc_lem.utilities.proxy import PROXY_READY, proxy_readiness
+from cqc_lem.utilities.proxy import PROXY_AWAY, PROXY_READY, proxy_readiness, record_proxy_location
 from cqc_lem.utilities.proxy_settings import (
     ProxyInputError,
     assemble_proxy_url,
@@ -4875,6 +4876,10 @@ def _proxy_detail(user_id: int) -> dict[str, Any]:
         **parts,
         "verified_at": read.verified_at.isoformat() if read.verified_at else None,
         "last_check": read.last_check,
+        "geo_state": read.geo_state,
+        "exit_city": read.exit_city,
+        "exit_km": read.exit_km,
+        "geo_checked_at": read.geo_checked_at.isoformat() if read.geo_checked_at else None,
     }
 
 
@@ -4938,8 +4943,12 @@ def test_proxy_endpoint(request: SessionOnlyRequest) -> ResponseModel[dict[str, 
     """Test the caller's SAVED proxy: reachable, credentials accepted, and where its exit IP is.
 
     Rate-limited per user (`claim_proxy_test`, fails open). The exit location is compared with the
-    Login Location; a far exit is reported as `near_home: false`, a warning, never a block. The
-    outcome is stored as `last_check`, and a pass stamps `verified_at`.
+    Login Location and stored (`record_proxy_location`, the same writer as the daily watchdog): a far
+    exit (`near_home: false`) pauses the account's LinkedIn browser lanes, and a near one resumes
+    them, so testing a replacement proxy unpauses at once. The outcome is stored as `last_check`, and
+    a pass stamps `verified_at`. A newly far exit is confirmed with a second test before it pauses,
+    as the watchdog does; an exit the lookup cannot locate changes nothing, so it does not resume a
+    paused account either.
     """
     user_id = _main.get_session_user_id(request.session_token)
     if not user_id:
@@ -4961,9 +4970,13 @@ def test_proxy_endpoint(request: SessionOnlyRequest) -> ResponseModel[dict[str, 
             if geo.get("latitude") is not None and geo.get("longitude") is not None else None)
     try:
         result = run_proxy_test(read.url, home)
+        if result.get("near_home") is False and read.geo_state != PROXY_GEO_FAR:
+            result = run_proxy_test(read.url, home)  # the watchdog's rule: confirm before pausing
     except ProxyInputError as e:
         raise HTTPException(status_code=422, detail=str(e))
     record_proxy_check(user_id, result["state"], verified=result["state"] == EGRESS_OK)
+    # Not emailed: the user is looking at the result, and the card says the account is paused.
+    record_proxy_location(user_id, result, read)
     log_info("Proxy tested", user_id=user_id, task_name="test_proxy")
     return ResponseModel(status_code=200, detail=result)
 
@@ -5014,9 +5027,10 @@ def account_readiness_endpoint(session_token: str) -> ResponseModel[dict[str, An
     # user to finish setup for automation their account does not run.
     browser_needed = browser_automation_allowed(user_id)
     browser_only_hint = "Only used by browser automation, which this account does not run."
-    # The user's own static residential proxy (per-user proxy plan). Presence only: an unreadable
-    # proxy is not ready, and the hint never names the host or a credential.
-    has_proxy = read_user_proxy(user_id).state == PROXY_STATE_SET
+    # The user's own static residential proxy (per-user proxy plan): ready means saved, readable and
+    # not last located far from home. The hint never names the host or a credential.
+    proxy_state = proxy_readiness(user_id)
+    has_proxy = proxy_state == PROXY_READY
 
     items = [
         {"key": "email", "label": "Verified email", "ok": True, "required": True,
@@ -5034,7 +5048,10 @@ def account_readiness_endpoint(session_token: str) -> ResponseModel[dict[str, An
                   if browser_needed else browser_only_hint)},
         {"key": "proxy", "label": "Your own proxy (LinkedIn automation)", "ok": has_proxy,
          "required": browser_needed,
-         "hint": ("Add a static residential proxy near your Login Location in Settings."
+         "hint": (("Your proxy now exits far from your Login Location, so LinkedIn automation is "
+                   "paused. Replace it with one near you in Settings, then test it."
+                   if proxy_state == PROXY_AWAY
+                   else "Add a static residential proxy near your Login Location in Settings.")
                   if browser_needed else browser_only_hint)},
         {"key": "subscription", "label": "Active plan", "ok": sub_active, "required": True,
          "hint": "Start a plan or trial under Subscription."},

@@ -246,6 +246,69 @@ def notify_proxy_required(user_id: int, state: str) -> bool:
     return sent
 
 
+
+PROXY_AWAY_UNSENT_KEY = "lem:proxy_away_unsent:{user_id}"
+_PROXY_AWAY_UNSENT_TTL_SECONDS = 14 * 86400
+
+
+def notify_proxy_away(user_id: int, exit_city: Optional[str], exit_km: Optional[int],
+                      retry: bool = False) -> bool:
+    """Email a user whose browser lanes the proxy location watchdog paused.
+
+    Sent once per pause: the watchdog calls this on the check that flipped the account to `far`, and
+    the stored `proxy_geo_state` is the claim, so no throttle is needed. The pause is already stored
+    by then, so a send that fails leaves a Redis marker and the watchdog's next runs call again with
+    `retry=True` while the account stays far; a retry with no marker sends nothing. Never sent to a
+    suggest-only account, whose browser lanes are off for another reason.
+
+    Args:
+        user_id: The account.
+        exit_city: The city the proxy now exits in, or None.
+        exit_km: The distance from the Login Location, in whole kilometres, or None.
+        retry: True for a still-paused account: send only if an earlier send failed.
+
+    Returns:
+        True only if an email was actually sent.
+    """
+    from cqc_lem.utilities.linkedin.rate_limit import shared_redis_client
+
+    key = PROXY_AWAY_UNSENT_KEY.format(user_id=user_id)
+    client = None
+    try:
+        client = shared_redis_client()
+        if retry and (client is None or not client.exists(key)):
+            return False
+    except Exception as e:
+        log_debug(f"Proxy-away retry marker unreadable: {type(e).__name__}", user_id=user_id,
+                  action_type="proxy_location")
+        if retry:
+            return False
+    if not credential_collection_allowed(user_id):
+        log_debug("Proxy-away email skipped — suggest-only account", user_id=user_id,
+                  action_type="proxy_location")
+        return False
+    sent = False
+    try:
+        email = get_user_email(user_id)
+        if email:
+            from cqc_lem.utilities.email import send_proxy_away_email
+            sent = send_proxy_away_email(email, exit_city, exit_km)
+        if sent:
+            log_info("Sent proxy-away notice", user_id=user_id, action_type="proxy_location")
+    except Exception as e:
+        log_warning("Could not send proxy-away notice", exc=e, user_id=user_id,
+                    action_type="proxy_location")
+    if client is not None:
+        try:
+            if sent:
+                client.delete(key)
+            else:
+                client.set(key, "1", ex=_PROXY_AWAY_UNSENT_TTL_SECONDS)
+        except Exception as e:
+            log_debug(f"Proxy-away retry marker not updated: {type(e).__name__}", user_id=user_id,
+                      action_type="proxy_location")
+    return sent
+
 MEMBER_ANALYTICS_EMAIL_TIER_KEY ="lem:member_analytics_token_email:{user_id}:{tier}:{expires_on}"
 MEMBER_ANALYTICS_EMAIL_DAILY_KEY = "lem:member_analytics_token_email_daily:{user_id}"
 

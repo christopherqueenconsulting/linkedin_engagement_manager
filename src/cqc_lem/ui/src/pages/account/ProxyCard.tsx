@@ -20,6 +20,12 @@ export type ProxyDetail = {
   port: number | null
   verified_at: string | null
   last_check: string | null
+  // Where the last check located the exit: `far` pauses LinkedIn automation until a check reads
+  // `near`. Null when no check has located it (no Login Location, or the proxy was just saved).
+  geo_state?: 'near' | 'far' | null
+  exit_city?: string | null
+  exit_km?: number | null
+  geo_checked_at?: string | null
 }
 
 // `POST /user/proxy/test`. `state` is an egress_probe outcome; the geo fields are null when the
@@ -76,6 +82,15 @@ function errorText(e: unknown, fallback: string): string {
   return fallback
 }
 
+// "in Boston, about 1,783 km from your Login Location", with whichever parts the check located.
+function awayText(proxy: ProxyDetail): string {
+  const city = proxy.exit_city ? `in ${proxy.exit_city}` : 'somewhere else'
+  const km = typeof proxy.exit_km === 'number'
+    ? `, about ${proxy.exit_km.toLocaleString()} km from your Login Location`
+    : ' far from your Login Location'
+  return `${city}${km}`
+}
+
 function statusOf(proxy: ProxyDetail | undefined, loadFailed: boolean): { dot: string; text: string } {
   // A failed read is never "Checking…": that would wait forever on a request already answered.
   if (!proxy && loadFailed) {
@@ -87,6 +102,9 @@ function statusOf(proxy: ProxyDetail | undefined, loadFailed: boolean): { dot: s
     return { dot: 'bg-danger', text: 'Failing: your saved proxy could not be read. Enter it again.' }
   }
   const where = proxy.host ? `${proxy.host}:${proxy.port ?? ''} (${proxy.protocol ?? 'http'})` : 'Saved'
+  if (proxy.geo_state === 'far') {
+    return { dot: 'bg-danger', text: `Paused: ${where} now exits ${awayText(proxy)}.` }
+  }
   if (proxy.last_check === 'ok' && proxy.verified_at) {
     return { dot: 'bg-success', text: `Connected: ${where}, verified ${formatDate(proxy.verified_at)}` }
   }
@@ -312,6 +330,19 @@ export default function ProxyCard() {
         </div>
       )}
 
+      {proxy && configured && proxy.geo_state === 'far' && (
+        <div
+          role="alert"
+          data-testid="proxy-away-notice"
+          className={NOTICE_WARNING}
+        >
+          LinkedIn automation is paused: your proxy now exits {awayText(proxy)}. Get an address in
+          your city or state from your provider, save it here if the details changed, then click
+          Test connection. Automation resumes once a test locates your proxy near home; if the
+          test cannot read the location, the pause stays.
+        </div>
+      )}
+
       <div className="space-y-2 text-sm text-fg">
         <p>
           LinkedIn checks that your activity comes from where you live. Buy a{' '}
@@ -504,8 +535,8 @@ function TestResult({ result }: { result: ProxyTestResult }) {
           data-testid="proxy-far-warning"
           className={NOTICE_WARNING}
         >
-          This proxy exits far from your Login Location, so LinkedIn may see your account in a new
-          place. Choose a proxy in your city or state.
+          This proxy exits far from your Login Location, so LinkedIn automation is paused until it
+          exits near you. Choose a proxy in your city or state.
         </p>
       )}
       {ok && exit && result.distance_km === null && (

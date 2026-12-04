@@ -38,7 +38,8 @@ class TestGetProxy:
         assert resp.status_code == 200
         assert resp.json()["detail"] == {
             "state": "set", "configured": True, "protocol": "http", "host": "proxy.example.net",
-            "port": 8080, "verified_at": "2026-11-30T09:00:00", "last_check": "ok"}
+            "port": 8080, "verified_at": "2026-11-30T09:00:00", "last_check": "ok",
+            "geo_state": None, "exit_city": None, "exit_km": None, "geo_checked_at": None}
         _no_secret(resp.text)
 
     @pytest.mark.parametrize("state", ["missing", "unreadable"])
@@ -163,6 +164,32 @@ class TestTestProxy:
         run.assert_called_once_with(_URL, (30.2, -97.7))
         record.assert_called_once_with(signed_in, "ok", verified=True)
         _no_secret(resp.text)
+
+    def test_the_location_is_stored_through_the_watchdog_writer(self, api_client, signed_in):
+        away = ProxyRead(state="set", url=_URL, geo_state="far")
+        with patch(f"{_USER}.read_user_proxy", return_value=away), \
+             patch(f"{_USER}.claim_proxy_test", return_value=None), \
+             patch(f"{_USER}.get_user_geo", return_value={"latitude": 30.2, "longitude": -97.7}), \
+             patch(f"{_USER}.run_proxy_test", return_value=self._RESULT), \
+             patch(f"{_USER}.record_proxy_check", return_value=True), \
+             patch(f"{_USER}.record_proxy_location", return_value="near") as located:
+            resp = self._post(api_client)
+        assert resp.status_code == 200
+        # The tested read goes with it: its stored state is the "before", its sealed URL the guard.
+        located.assert_called_once_with(signed_in, self._RESULT, away)
+
+    def test_a_newly_far_exit_is_confirmed_before_it_is_stored(self, api_client, signed_in):
+        far = {**self._RESULT, "exit_city": "Boston", "distance_km": 1782.6, "near_home": False}
+        with patch(f"{_USER}.read_user_proxy", return_value=_SET), \
+             patch(f"{_USER}.claim_proxy_test", return_value=None), \
+             patch(f"{_USER}.get_user_geo", return_value={"latitude": 28.5, "longitude": -81.4}), \
+             patch(f"{_USER}.run_proxy_test", side_effect=[far, self._RESULT]) as run, \
+             patch(f"{_USER}.record_proxy_check", return_value=True), \
+             patch(f"{_USER}.record_proxy_location", return_value=None) as located:
+            resp = self._post(api_client)
+        assert run.call_count == 2
+        assert resp.json()["detail"] == self._RESULT  # the confirmation is what is shown and stored
+        located.assert_called_once_with(signed_in, self._RESULT, _SET)
 
     def test_failure_is_recorded_without_verifying(self, api_client, signed_in):
         failing = {**self._RESULT, "state": "auth_failed", "exit_city": None}
