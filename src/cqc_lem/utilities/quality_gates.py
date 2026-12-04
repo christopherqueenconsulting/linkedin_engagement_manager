@@ -41,6 +41,8 @@ GATE_FACT_CONSISTENCY = "fact_consistency"
 # `holdingFindings` read that flag as "this is why the draft is stuck", which these never are.
 GATE_PERSONAL_PROOF = "personal_proof"
 GATE_FABRICATION = "fabrication"
+# Hashtags / emoji / banned phrases against the author's stored preferences (issue #2922). Advisory.
+GATE_PREFERENCE_FORMAT = "preference_format"
 
 GATE_LABELS = {
     GATE_AUTHENTICITY: "Authenticity",
@@ -60,6 +62,7 @@ GATE_LABELS = {
     GATE_FACT_CONSISTENCY: "Impossible date or timeline",
     GATE_PERSONAL_PROOF: "Missing personal proof",
     GATE_FABRICATION: "Unsourced personal specifics",
+    GATE_PREFERENCE_FORMAT: "Against your account preferences",
 }
 
 # The user-tunable thresholds behind these gates, in the units the SPA edits them in. Bounds are
@@ -318,6 +321,21 @@ def slop_finding(hard_reasons: Optional[list] = None,
                      "invented specifics for what you cut."),
         score=float(len(hard)), threshold=0.0,
         details=hard[:10] + [f"(advisory) {w}" for w in warn[:5]])
+
+
+def preference_format_finding(reasons: Optional[list] = None) -> dict:
+    """Build the advisory finding for a post that breaks the author's format preferences.
+
+    Covers hashtags, emoji and banned phrases (issue #2922). ADVISORY (`demoted=False`): it
+    explains, and holds nothing by itself.
+    """
+    notes = [str(r).strip() for r in (reasons or []) if str(r).strip()]
+    return build_finding(
+        GATE_PREFERENCE_FORMAT,
+        explanation="This draft does not follow the formatting preferences set for your account.",
+        remediation=("Remove the flagged hashtags, emoji or phrases, or change the preference in "
+                     "your LEM settings."),
+        demoted=False, details=notes[:10])
 
 
 def slide_slop_finding(hard_reasons: Optional[list] = None,

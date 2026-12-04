@@ -78,6 +78,7 @@ from cqc_lem.utilities.ai.content_alignment import (
     replace_meeting_ask_cta,
     score_authenticity,
     should_include_lead_magnet_cta,
+    split_link_for_first_comment,
     topic_authority_min,
     topic_authority_score,
 )
@@ -283,6 +284,7 @@ from cqc_lem.utilities.quality_gates import (
     meeting_cta_finding,
     missing_asset_finding,
     parse_gate_findings,
+    preference_format_finding,
     promo_artifact_cta_finding,
     proof_finding,
     similarity_finding,
@@ -3626,7 +3628,7 @@ def _score_and_persist_authenticity(user_id: int, post_id: int, content: str,
                     user_id=user_id, post_id=post_id, task_name=task_name)
 
 
-def _is_affiliate_promo(content: str, post_id: Optional[int]) -> bool:
+def _is_affiliate_promo(content: str, post_id: Optional[int], user_id: Optional[int] = None) -> bool:
     """Whether this draft is affiliate promotion — scoped to the post's OWN author's referral code,
     the same way the publish gate grades it, so a post that quotes somebody else's link is not held
     as if it were this author's paid endorsement. Unreadable ownership reads as 'not affiliate': the
@@ -3635,7 +3637,8 @@ def _is_affiliate_promo(content: str, post_id: Optional[int]) -> bool:
     try:
         from cqc_lem.utilities.db import get_post_user_id
         from cqc_lem.utilities.marketing.affiliate import is_affiliate_content
-        owner = get_post_user_id(post_id) if post_id is not None else None
+        # A post row wins; a row-less review (issue #2922) names the author itself.
+        owner = get_post_user_id(post_id) if post_id is not None else user_id
         # An owner we could not resolve must NOT fall through to `user_id=None`, which matches ANY
         # member's referral code: that would hold somebody's post with "this is your paid
         # endorsement" over a link that is not theirs.
@@ -3662,7 +3665,8 @@ def evaluate_post_gates(post_id: int, content: str, post_type: Union[PostType, s
                         extra_fact_sources: Optional[list] = None,
                         previously_unverified: Optional[list] = None,
                         user_id: Optional[int] = None,
-                        content_mix: Optional[str] = None) -> list[dict]:
+                        content_mix: Optional[str] = None,
+                        preference_findings: bool = False) -> list[dict]:
     """Run the quality gates over a FINISHED post and return their structured findings (issue #421).
 
     One evaluator for both callers: the content-plan status-setter (which knows the freshly persisted
@@ -3670,6 +3674,10 @@ def evaluate_post_gates(post_id: int, content: str, post_type: Union[PostType, s
     and profile, so the near-duplicate and focus-alignment gates can run against an edited draft).
     A gate whose inputs are absent is skipped, never guessed. Every finding carries the score it
     failed on, the threshold it failed against, and what the user can do about it.
+
+    `preference_findings` (issue #2922) additionally grades the text against the author's stored
+    hashtag / emoji / banned-phrase preferences and adds an ADVISORY `preference_format` finding;
+    only the MCP review engine passes it, so LEM's own pipeline is unchanged.
     """
     findings = []
     prefs = engagement_prefs or {}
@@ -3701,7 +3709,7 @@ def evaluate_post_gates(post_id: int, content: str, post_type: Union[PostType, s
     # Affiliate promotion (issue #770): a paid endorsement under the author's name is never
     # auto-scheduled, however well it scores. Derived from the CONTENT (the referral link), not from
     # which generator wrote it, so a post the user pasted their own link into is held too.
-    if content and _is_affiliate_promo(content, post_id):
+    if content and _is_affiliate_promo(content, post_id, user_id):
         from cqc_lem.utilities.marketing.affiliate import disclosure_text
         findings.append(affiliate_promo_finding(disclosure_text()))
 
@@ -3709,10 +3717,23 @@ def evaluate_post_gates(post_id: int, content: str, post_type: Union[PostType, s
     # gets first crack at these; anything still standing here HOLDS the post, with the exact
     # constructions named. Warn-severity checks ride along as advisory detail and never demote.
     if content:
-        slop = slop_lint_report(content, "post", exempt_keyword=cta_keyword)
+        if preference_findings:
+            slop = slop_lint_report(content, "post", exempt_keyword=cta_keyword, prefs=prefs,
+                                    check_preferences=True)
+        else:
+            slop = slop_lint_report(content, "post", exempt_keyword=cta_keyword)
+        pref_checks = ("preference_format", "preference_banned_phrase")
+        warnings = [w for w in slop["warnings"] if w["check"] not in pref_checks] \
+            if preference_findings else slop["warnings"]
         if not slop["passes"]:
             findings.append(slop_finding(violation_reasons(slop["hard"]),
-                                         violation_reasons(slop["warnings"])))
+                                         violation_reasons(warnings)))
+        if preference_findings:
+            pref_notes = [w for w in slop["warnings"] if w["check"] in pref_checks]
+            if pref_notes:
+                findings.append(preference_format_finding(
+                    [f"{w['detail']}: {', '.join(map(str, w.get('evidence') or []))}"
+                     for w in pref_notes]))
 
     # A deck's slide-level findings, measured at generation and re-read here — the slide text no
     # longer exists by this point. The slop note (issue #1512) is advisory; the deck-vs-caption
@@ -4075,6 +4096,64 @@ def _engagement_prefs_or_empty(user_id: int) -> dict:
         log_warning("Could not load engagement preferences — the gates fall back to the deploy-wide "
                     "defaults", exc=e, user_id=user_id, task_name="create_content")
         return {}
+
+
+POST_CHAR_LIMIT = 3000
+_FOLD_CHARS = 210
+
+
+def review_post_text(user_id: int, content: str) -> dict:
+    """Grade a post text that has no row yet, with NOTHING written (issue #2922, deterministic tier).
+
+    The side-effect-free twin of the gate pass `rescore_post` runs: every input is settled through a
+    READ (stored preferences, the cached profile, the cached synthesis, the story-bank anchors, the
+    lead-magnet settings), and no LLM, embedding, browser, DB write or status change is made. Never
+    call `_resolve_user_profile` or `get_or_create_profile_synthesis` here — one opens a LinkedIn
+    session, the other can write.
+
+    Args:
+        user_id: The author whose preferences, voice and facts the text is graded against.
+        content: The post text as submitted.
+
+    Returns:
+        `{findings, dwell, publish_preview, not_applicable}`. `findings` are the structured gate
+        findings with `preference_format` included; `publish_preview` is what will publish (body
+        without a link carried to the first comment, that link list, the "...more" fold, length).
+    """
+    text = str(content or "")
+    prefs = get_engagement_preferences(user_id) or {}
+    profile = load_profile_for_user(user_id)
+    try:
+        stored = get_profile_synthesis(user_id)
+    except Exception as e:
+        log_debug("Profile synthesis unreadable for a post review", error=str(e), user_id=user_id,
+                  task_name="review_post_text")
+        stored = None
+    synthesis = stored[0] if stored else None
+
+    cta_keyword = None
+    try:
+        lead_magnet = get_lead_magnet_settings(user_id)
+        if lead_magnet_enabled(lead_magnet):
+            cta_keyword = str((lead_magnet or {}).get("keyword") or "").strip() or None
+    except Exception as e:
+        log_debug("Lead-magnet settings unreadable for a post review", error=str(e),
+                  user_id=user_id, task_name="review_post_text")
+
+    findings = evaluate_post_gates(
+        None, text, PostType.TEXT, None, engagement_prefs=prefs, recent_texts=None,
+        user_profile=profile, profile_synthesis=synthesis,
+        fact_anchors=_fact_anchors(user_id), cta_keyword=cta_keyword, user_id=user_id,
+        preference_findings=True)
+
+    body, links = split_link_for_first_comment(text, enabled=prefs.get("link_in_first_comment", True))
+    return {
+        "findings": findings,
+        "dwell": dwell_report(text),
+        "publish_preview": {"body": body, "first_comment": links, "fold": body[:_FOLD_CHARS],
+                            "chars": len(body), "over_limit": len(body) > POST_CHAR_LIMIT},
+        "not_applicable": ["promo_artifact: unclassified"],
+    }
 
 
 def rescore_post(post_id: int) -> dict:
