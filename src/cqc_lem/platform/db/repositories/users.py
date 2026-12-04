@@ -1932,9 +1932,20 @@ def update_user_location(user_id: int, latitude: float, longitude: float,
                          source: str = "manual") -> bool:
     """Persist the user's location. timezone is updated only when provided so the
     user's display-timezone preference is preserved unless autocapture supplies one.
+
+    A MOVED Login Location clears the stored proxy exit judgement (`proxy_geo_*`): `far` was
+    measured against the old home, and left standing it pauses every browser lane until the next
+    daily test. Cleared, the account reads as unjudged (not paused) until a test re-measures it.
+    An unchanged point (autocapture re-saving it) leaves a real `far` pause in place.
     """
     try:
         with db_cursor(commit=True) as cursor:
+            cursor.execute(
+                "UPDATE users SET proxy_geo_state = NULL, proxy_exit_city = NULL, "
+                "proxy_exit_km = NULL, proxy_geo_checked_at = NULL "
+                "WHERE id = %s AND NOT (latitude <=> %s AND longitude <=> %s)",
+                (user_id, latitude, longitude),
+            )
             if timezone:
                 cursor.execute(
                     "UPDATE users SET latitude=%s, longitude=%s, city=%s, country=%s, "
