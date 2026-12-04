@@ -84,7 +84,7 @@ class TestUpdateUserLocation:
         assert len(calls) == 2
         reset_sql, reset_params = calls[0][0]
         assert "proxy_geo_state = NULL" in reset_sql
-        assert "NOT (latitude <=> %s AND longitude <=> %s)" in reset_sql
+        assert "NOT (latitude <=> ROUND(%s, 7) AND longitude <=> ROUND(%s, 7))" in reset_sql
         assert reset_params == (3, 40.0, -73.0)
         assert "latitude=%s" in calls[1][0][0]
 

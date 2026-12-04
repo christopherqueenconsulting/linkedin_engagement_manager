@@ -1943,7 +1943,7 @@ def update_user_location(user_id: int, latitude: float, longitude: float,
             cursor.execute(
                 "UPDATE users SET proxy_geo_state = NULL, proxy_exit_city = NULL, "
                 "proxy_exit_km = NULL, proxy_geo_checked_at = NULL "
-                "WHERE id = %s AND NOT (latitude <=> %s AND longitude <=> %s)",
+                "WHERE id = %s AND NOT (latitude <=> ROUND(%s, 7) AND longitude <=> ROUND(%s, 7))",
                 (user_id, latitude, longitude),
             )
             if timezone:
