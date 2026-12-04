@@ -4,7 +4,7 @@ The router (`scripts/agent-pipeline/v2/lemd/route.py`) ships dark. This page is 
 
 ## Before shadow
 
-1. Run `scripts/agent-pipeline/v2/smoke_parity.sh <fresh worktree>` and keep the output. It proves, per harness, a graft index, one tool call, one graft MCP call, a terse caveman reply and valid JSON.
+1. Run `scripts/agent-pipeline/v2/smoke_parity.sh <fresh worktree>` and keep the output. It proves, per harness, a graft index, one tool call, one graft MCP call, a terse caveman reply and valid JSON. The invocation is unchanged and runs from a plain shell: it loads `config.env` and `secrets.env` itself (never printing a value), seeds the worktree's graft index when it has none, and prepares `codex-home` the way a real dispatch does. Run `install.sh --sync` first so the box has `config/codex-review.rules` and `config/codex-pipeline.config.toml`.
 2. Run the review replay and read the report from `v2/review_replay.py`. It states numbers only.
 
 ## Steps
