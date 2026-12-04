@@ -6401,6 +6401,17 @@
             "title": "Content",
             "type": "string"
           },
+          "created_via": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created Via"
+          },
           "curated": {
             "anyOf": [
               {
@@ -6410,6 +6421,17 @@
                 "type": "null"
               }
             ]
+          },
+          "dwell_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dwell Score"
           },
           "gate_reason": {
             "items": {
@@ -6491,6 +6513,8 @@
           "archetype",
           "authenticity_score",
           "gate_reason",
+          "dwell_score",
+          "created_via",
           "rejection_reason",
           "manual_publish",
           "curated"

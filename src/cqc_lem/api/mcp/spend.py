@@ -34,10 +34,13 @@ PLACEHOLDER_CONTENT = AGENT_POST_PLACEHOLDER
 SPEND_TEXT = "text"
 SPEND_IMAGE = "image"
 SPEND_VIDEO = "video"
+# Grade-on-save of an agent-written post (#2927, owner ruling D4): its own sub-cap, separate from
+# the text cap, because a grade is one embedding + one judge call, not a generation.
+SPEND_REVIEW = "review"
 
 ENV_SPEND = {SPEND_TEXT: "MCP_SPEND_TEXT", SPEND_IMAGE: "MCP_SPEND_IMAGE",
-             SPEND_VIDEO: "MCP_SPEND_VIDEO"}
-DEFAULT_SPEND = {SPEND_TEXT: 10, SPEND_IMAGE: 3, SPEND_VIDEO: 1}
+             SPEND_VIDEO: "MCP_SPEND_VIDEO", SPEND_REVIEW: "MCP_SPEND_REVIEW"}
+DEFAULT_SPEND = {SPEND_TEXT: 10, SPEND_IMAGE: 3, SPEND_VIDEO: 1, SPEND_REVIEW: 20}
 
 # A day's counter outlives its UTC day by an hour, so a claim made just before midnight is still
 # counted against the day it was made in; the key carries the day, so the next day starts at 0.

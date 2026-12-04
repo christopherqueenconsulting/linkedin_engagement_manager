@@ -459,7 +459,7 @@ def user_owns_posts(user_id: int, post_ids: list[int]) -> bool:
 # the list route build their rows from the same shape.
 _POST_ROW_COLUMNS = ("id, content, video_url, image_url, scheduled_time, post_type, status, "
                      "carousel_slides, authenticity_score, gate_reason, rejection_reason, archetype, "
-                     "manual_publish, curated_source_id, source_treatment")
+                     "manual_publish, curated_source_id, source_treatment, dwell_score, created_via")
 
 
 def get_post_for_user(user_id: int, post_id: int) -> Optional[dict]:
@@ -2477,10 +2477,12 @@ def insert_post_returning_id(email: str, content: str, scheduled_time: datetime,
                              video_quality: str = "standard",
                              status: PostStatus = PostStatus.PENDING,
                              use_avatar: Optional[bool] = None, image_url: Optional[str] = None,
-                             approved_by: Optional[str] = None) -> Optional[int]:
+                             approved_by: Optional[str] = None,
+                             created_via: Optional[str] = None) -> Optional[int]:
     """`insert_post`, answering the new row's id instead of a bool (MCP W1, issue #2684).
 
     `POST /schedule_post/` returns the id so a caller can name the draft it just queued.
+    `created_via` (issue #2927) is `'mcp'` when an MCP seat wrote the text, else NULL.
 
     Args:
         email: The account the post belongs to.
@@ -2494,6 +2496,7 @@ def insert_post_returning_id(email: str, content: str, scheduled_time: datetime,
         use_avatar: The three-valued compose-time avatar choice (issue #744).
         image_url: A validated compose-time image.
         approved_by: The actor recorded when `status` is APPROVED.
+        created_via: Who wrote the text; `'mcp'` marks an agent-created post.
 
     Returns:
         The new post's id, or None when nothing was written (unknown email, or a database error).
@@ -2524,12 +2527,12 @@ def insert_post_returning_id(email: str, content: str, scheduled_time: datetime,
             # use_avatar is deliberately three-valued: NULL = the user expressed no preference for this
             # post, so the per-user opt-ins decide (issue #744). 0/1 is an explicit compose-time choice.
             cursor.execute("""
-                INSERT INTO posts (content, scheduled_time, post_type, user_id, video_url, carousel_slides, video_quality, status, use_avatar, image_url, approved_by, approved_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                INSERT INTO posts (content, scheduled_time, post_type, user_id, video_url, carousel_slides, video_quality, status, use_avatar, image_url, approved_by, approved_at, created_via)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (content, scheduled_time, post_type.value, user_id, video_url, slides_json,
                   video_quality or "standard", status.value,
                   None if use_avatar is None else int(bool(use_avatar)), image_url,
-                  approver, approved_at))
+                  approver, approved_at, created_via))
 
             if cursor.rowcount == 1:
                 post_id = cursor.lastrowid
@@ -2729,7 +2732,7 @@ def get_posts(user_id: int, limit: int = 10, offset: int = 0,
         cursor.execute(
             f"SELECT id, content, video_url, image_url, scheduled_time, post_type, status, "
             f"carousel_slides, authenticity_score, gate_reason, rejection_reason, archetype, "
-            f"manual_publish, curated_source_id, source_treatment "
+            f"manual_publish, curated_source_id, source_treatment, dwell_score, created_via "
             f"FROM posts {where} ORDER BY {sort_col} {order}, id {order} LIMIT %s OFFSET %s",
             params + [limit, offset]
         )
@@ -2930,7 +2933,7 @@ def get_held_pending_posts(user_id: int) -> list[dict]:
         with db_cursor(dictionary=True) as cursor:
             cursor.execute(
                 "SELECT id, content, post_type, scheduled_time, gate_reason, ever_gate_demoted, "
-                "authenticity_score, updated_at FROM posts "
+                "authenticity_score, created_via, updated_at FROM posts "
                 "WHERE user_id = %s AND status = %s "
                 "AND (gate_reason IS NOT NULL OR ever_gate_demoted = 1) "
                 "ORDER BY updated_at ASC, id ASC", (user_id, str(PostStatus.PENDING)))
@@ -2981,6 +2984,74 @@ def write_agent_post_draft(post_id: int, user_id: int, content: str, placeholder
         "AND content = %s",
         (content, post_id, user_id, PostStatus.PENDING.value, placeholder),
         "write an agent post draft", post_id, user_id)
+
+
+def persist_agent_post_grade(post_id: int, user_id: int, content_sha256: str,
+                             gate_reason: Optional[list], authenticity_score: Optional[int],
+                             dwell_score: Optional[int]) -> bool:
+    """Record the grade of an MCP agent's post, only while it is still the text that was graded.
+
+    The WHERE clause is the whole guard: the row must be PENDING and its body must hash to
+    `content_sha256`, so a human edit, approve, reject or publish between enqueue and grade leaves
+    the row exactly as the human left it. It writes findings and scores, never the status.
+
+    Args:
+        post_id: The agent's post.
+        user_id: Its owner; a row of any other user is never touched.
+        content_sha256: Hex SHA-256 of the exact text that was graded.
+        gate_reason: The structured findings; empty or None clears the column.
+        authenticity_score: The judge's 0-100 score, or None when unscored (never the fail-open 100).
+        dwell_score: The deterministic dwell proxy.
+
+    Returns:
+        True when exactly one row was updated.
+    """
+    return _guarded_update(
+        "UPDATE posts SET gate_reason = %s, authenticity_score = %s, dwell_score = %s "
+        "WHERE id = %s AND user_id = %s AND status = %s AND SHA2(content, 256) = %s",
+        (json.dumps(gate_reason) if gate_reason else None, authenticity_score, dwell_score,
+         post_id, user_id, PostStatus.PENDING.value, content_sha256),
+        "record an agent post grade", post_id, user_id)
+
+
+def get_post_created_via(post_id: int) -> Optional[str]:
+    """Who wrote a post's text (`'mcp'` for an agent), or None when unknown or a person's own.
+
+    Raises:
+        OwnershipUnprovable: The read failed or the post does not exist, so a caller deciding to
+            publish can fail closed rather than read "unknown" as "a person's own".
+    """
+    try:
+        with db_cursor() as cursor:
+            cursor.execute("SELECT created_via FROM posts WHERE id = %s", (post_id,))
+            row = cursor.fetchone()
+    except mysql.connector.Error as err:
+        log_error("Could not read post provenance", exc=err, post_id=post_id)
+        raise OwnershipUnprovable(str(err)) from err
+    if row is None:
+        raise OwnershipUnprovable(f"post {post_id} not found")
+    return row[0]
+
+
+def get_agent_created_post_ids(user_id: int, post_ids: list[int]) -> list[int]:
+    """Which of these posts of `user_id` an MCP agent created. A database error RAISES.
+
+    Raises:
+        OwnershipUnprovable: The read failed; a bulk approve must refuse rather than guess.
+    """
+    if not user_id or not post_ids:
+        return []
+    marks = ", ".join(["%s"] * len(post_ids))
+    try:
+        with db_cursor() as cursor:
+            cursor.execute(
+                f"SELECT id FROM posts WHERE user_id = %s AND id IN ({marks}) "
+                "AND created_via = 'mcp' ORDER BY id",
+                (user_id, *post_ids))
+            return [int(row[0]) for row in cursor.fetchall() or []]
+    except mysql.connector.Error as err:
+        log_error("Could not read agent-created posts", exc=err, user_id=user_id)
+        raise OwnershipUnprovable(str(err)) from err
 
 
 def fail_agent_post_placeholder(post_id: int, user_id: int, placeholder: str) -> bool:

@@ -672,6 +672,8 @@ class PostSummary(BaseModel):
     archetype: Optional[str]
     authenticity_score: Optional[int]
     gate_reason: List[GateFinding]
+    dwell_score: Optional[int]
+    created_via: Optional[str]
     rejection_reason: Optional[str]
     manual_publish: bool
     curated: Optional[CuratedPostSummary]
