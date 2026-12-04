@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.232.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.231.0...v0.232.0) (2026-12-04)
+
+
+### Features
+
+* **proxy:** daily location watchdog pauses an account whose proxy left home ([#2904](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2904)) ([48e3ba1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/48e3ba1a046eaf88d280bffaf2cd43ffc765307d))
+* **proxy:** weekly add-your-proxy nudge + required-proxy docs (per-user proxy PR 4) ([#2895](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2895)) ([9852669](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/985266905fd9f3f05255a1c1c2513754a877f8bd))
+
 ## [0.231.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.230.0...v0.231.0) (2026-12-02)
 
 
