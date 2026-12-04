@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.233.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.232.0...v0.233.0) (2026-12-04)
+
+
+### Features
+
+* **content-core:** side-effect-free post review engine + preference check ([#2922](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2922) phase 1) ([#2924](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2924)) ([22e8286](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/22e828661b2cb8a7bd24954f2c94705b3b71a587))
+
 ## [0.232.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.231.0...v0.232.0) (2026-12-04)
 
 
