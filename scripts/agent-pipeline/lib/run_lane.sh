@@ -312,6 +312,12 @@ _install_codex_config() {
   return 0
 }
 
+# _install_codex_rules <codex-home> -> puts the exec-policy rules where Codex loads them. Shared with
+# v2/smoke_parity.sh so the smoke prepares codex-home exactly as a real dispatch does (#2795).
+_install_codex_rules() {
+  mkdir -p "$1/rules" && cp "$BASE/config/codex-review.rules" "$1/rules/default.rules"
+}
+
 # _codex_fallback <wt> <prompt> <hint> <class> -> pauses Codex and re-runs on the next provider.
 _codex_fallback() {
   local wt="$1" prompt="$2" hint="$3" cls="$4" rc
@@ -361,7 +367,7 @@ _run_codex_lane() {
     return "$CODEX_REFUSED"
   fi
   home="${CODEX_HOME_DIR:-$BASE/codex-home}"
-  mkdir -p "$home/rules" && cp "$rules" "$home/rules/default.rules" || {
+  _install_codex_rules "$home" || {
     log "run_lane: REFUSING to dispatch to Codex — cannot install the rules under '$home'. NOT a lane failure."
     return "$CODEX_REFUSED"; }
 
