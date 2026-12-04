@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.234.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.233.0...v0.234.0) (2026-12-04)
+
+
+### Features
+
+* **content-core:** post review calibration script and fixtures ([#2929](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2929)) ([fb46d14](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/fb46d14921d23ccdd6c3f5e9ffacb04cc8a45a5d))
+* **content-core:** post review calibration script and fixtures (closes [#2929](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2929)) ([#2932](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2932)) ([fb46d14](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/fb46d14921d23ccdd6c3f5e9ffacb04cc8a45a5d))
+
+
+### Bug Fixes
+
+* **feed-commenting:** clear stale proxy far verdict when Login Location moves (closes [#2918](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2918)) ([#2934](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2934)) ([029f5da](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/029f5da1871c660e702024fd5a26e891c41d929b))
+
 ## [0.233.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.232.0...v0.233.0) (2026-12-04)
 
 
