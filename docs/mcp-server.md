@@ -888,6 +888,30 @@ Or have
 each user disconnect. To stop new connections while existing ones keep working, use the kill
 switch: it stops register, authorize, consent approval and token, and never revoke.
 
+## Elicitation capability findings (#2928, phase 5 of #2923)
+
+Measured on mcp SDK 2.3.0 with `stateless_http=True, json_response=True`, by
+`tests/unit/api/mcp/test_mcp_elicitation_capabilities.py`. Phases 6 and 7 cite this section.
+
+1. **Version and capabilities on a stateless request.** A 2025-11-25 client's protocol version is
+   only the `MCP-Protocol-Version` header (SDK default when absent), and `client_capabilities`
+   is `None`: an `initialize` sent earlier is on a different request and is not carried over. Only a
+   2026-07-28 client declares capabilities, per request, in the `_meta` envelope; then
+   `ctx.session.client_capabilities.elicitation.form` / `.url` are readable. `check_client_capability`
+   cannot tell form from URL (it only tests that `elicitation` was declared), so read `.form` and `.url`
+   directly. `can_send_request` is `False` in every case: the server can never ask mid-request.
+2. **`MCPError(-32042)`.** Raised at the `_handle_call_tool` layer it reaches the client as a JSON-RPC
+   error with its `elicitations` data. Raised from inside a tool it does NOT: `calls.call_tool`
+   catches every exception and answers an `isError` result with code `upstream_error`.
+3. **`InputRequiredResult`.** For a 2026-07-28 client it passes through `_handle_call_tool` as a
+   normal result (`resultType: input_required`, `inputRequests` intact), except that the SDK seals
+   `requestState`, so it is not byte-identical. For a 2025-11-25 client the SDK refuses it with
+   JSON-RPC `-32603` "Handler returned an invalid result".
+
+Consequence: form elicitation (Phase 7) works only for 2026-07-28 clients that declare it; URL-mode
+(Phase 6) via `-32042` needs `call_tool` to re-raise it, and 2025-11-25 clients cannot be asked at
+all. The agent-attested path with `review_url` still covers every client.
+
 ## Flags
 
 `mcp-oauth` (`MCP_OAUTH_ENABLED`, #2692) gates the OAuth authorization server above.
