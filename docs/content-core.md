@@ -1127,3 +1127,20 @@ both edition paths in `run_scheduler`) pass its return value straight into the g
 - **A fetch that threw** — already warned where it was detected; `_from_blog` / `_from_sitemap`
   return a `reported` flag so `_resolve` never restates it. ONE unreadable source = ONE warning.
 - **One dead page out of a sitemap** — routine, `log_debug`, try the next of the three.
+
+## Calibration (issue #2929, Phase 0 of #2923)
+
+`scripts/post_review_calibration.py` measures the post review checks on synthetic fixtures before
+the Phase 3 brand/audience-fit judge is built. For each post it runs `evaluate_post_gates` (with
+the preference check on), `score_authenticity(strict=True)` and `dwell_report`, and prints one table
+(fixture, set, label, checks fired, authenticity, dwell) plus a summary per set and per failure
+type (`preference_violation`, `ai_reader_framing`, `off_icp`). The expected reading: the bad fixtures
+score high on the existing judge, which is the gap the fit judge closes.
+
+- Fixtures: `tests/benchmarks/prompts/rubrics/post_review.calibration_set.jsonl` (fix the threshold
+  here) and `post_review.held_out_set.jsonl` (measure it here). Synthetic only: each file holds
+  `account` records (preferences, ICP, goals, tone, audience mix) and `post` records naming one.
+  Never commit real post text; the repo is public.
+- Run, from the dev checkout that has `.env`: `poetry run python scripts/post_review_calibration.py`.
+  `--dry-run` lists the fixtures and makes no call; `--deterministic-only` skips the judge. No DB
+  write, no browser; the judge goes through `AttributedOpenAI` (the LiteLLM proxy).
