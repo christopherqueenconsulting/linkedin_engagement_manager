@@ -2893,7 +2893,8 @@ def get_impact_hourly_counts(user_id: int, start: datetime, end: datetime) -> Op
             cursor.execute(
                 "SELECT DATE_FORMAT(created_at, '%%Y-%%m-%%d %%H') AS hour, "
                 "COALESCE(manual_stage, stage) AS stage, COUNT(*) AS n FROM leads "
-                "WHERE user_id=%s AND created_at >= %s AND created_at < %s GROUP BY hour, stage",
+                "WHERE user_id=%s AND created_at >= %s AND created_at < %s "
+                "GROUP BY hour, COALESCE(manual_stage, stage)",
                 (user_id, lo, hi))
             leads = cursor.fetchall() or []
         return {"logs": logs, "leads": leads}
