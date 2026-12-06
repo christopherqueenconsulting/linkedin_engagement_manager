@@ -90,6 +90,22 @@ class TestGetCurrentProfile:
         assert warn.call_args.kwargs.get("exc") is crash
         err.assert_not_called()
 
+    def test_proxy_tunnel_failure_on_login_logs_warning_not_error(self):
+        # Issue #2937 (regression of #2605): this shared helper logged ERROR before re-raising,
+        # so the caller-side downgrade never stopped the `$exception`. Warn where detected.
+        p = _patches()
+        tunnel = WebDriverException("unknown error: net::ERR_TUNNEL_CONNECTION_FAILED")
+        with p["get_user_password_pair_by_id"], p["get_driver_wait_pair"], p["quit_gracefully"], \
+             patch(f"{_SESSION}.login_to_linkedin", side_effect=tunnel), \
+             patch(f"{_SESSION}.log_warning") as warn, \
+             patch(f"{_SESSION}.log_error") as err:
+            from cqc_lem.utilities.linkedin.session import get_current_profile
+            with pytest.raises(WebDriverException):
+                get_current_profile(user_id=1)
+        warn.assert_called_once()
+        assert warn.call_args.kwargs.get("exc") is tunnel
+        err.assert_not_called()
+
     def test_login_timeout_logs_debug_not_error(self):
         # Issue #1919: PostHog grouped 22 occurrences/24h of `TimeoutException: Finding Username
         # Field` off this exact call site. `login_to_linkedin` already logs the unrecognized

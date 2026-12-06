@@ -333,6 +333,25 @@ class TestProcessUserFollowups:
         warn.assert_not_called()
         err.assert_not_called()
 
+    def test_proxy_tunnel_failure_getting_profile_warns_not_error(self):
+        # Issue #2937 (regression of #2605): the proxy could not open its tunnel on the login
+        # navigation — transient, so a WARNING that escalates only on recurrence, never an ERROR.
+        from selenium.common.exceptions import WebDriverException
+
+        from cqc_lem.app.engagement.outreach import process_user_followups
+        tunnel = WebDriverException("unknown error: net::ERR_TUNNEL_CONNECTION_FAILED")
+        with patch(f"{_OUT}.get_due_followups", return_value=[_due()]), \
+             patch(f"{_OUT}.get_current_profile", side_effect=tunnel), \
+             patch(f"{_OUT}.log_debug") as dbg, \
+             patch(f"{_OUT}.log_warning") as warn, \
+             patch(f"{_OUT}.log_error") as err:
+            result = process_user_followups.run(user_id=1)
+        assert "Failed to start follow-ups" in result
+        dbg.assert_called_once()
+        assert dbg.call_args.kwargs.get("exc") is tunnel
+        warn.assert_not_called()
+        err.assert_not_called()
+
     def test_other_profile_failures_still_log_error(self):
         from cqc_lem.app.engagement.outreach import process_user_followups
         with patch(f"{_OUT}.get_due_followups", return_value=[_due()]), \

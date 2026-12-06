@@ -29,7 +29,12 @@ from cqc_lem.utilities.linkedin.helper import get_my_profile, load_profile_for_u
 from cqc_lem.utilities.linkedin.profile import LinkedInProfile
 from cqc_lem.utilities.linkedin.rate_limit import LinkedInEgressUnreachable, LinkedInRateLimited
 from cqc_lem.utilities.logger import log_debug, log_error, log_info, log_warning
-from cqc_lem.utilities.selenium_util import get_driver_wait_pair, is_tab_crashed, quit_gracefully
+from cqc_lem.utilities.selenium_util import (
+    get_driver_wait_pair,
+    is_proxy_tunnel_failure,
+    is_tab_crashed,
+    quit_gracefully,
+)
 
 
 class ProfileUnavailableError(RuntimeError):
@@ -112,6 +117,12 @@ def get_current_profile(user_id: int, session_name: str = "Get Current Profile",
             # quits the session the same as any other login failure; only the severity changes, to
             # a warning that escalates if it starts recurring (issue #1749).
             log_warning("Browser tab crashed on the first login navigation", exc=e, user_id=user_id)
+        elif is_proxy_tunnel_failure(e):
+            # The proxy could not open its tunnel on the login navigation (#2937, regression of
+            # #2605): transient, nothing reached LinkedIn. WARN once here, where it is detected —
+            # recurrence escalates; every caller re-reports it at DEBUG.
+            log_warning("LinkedIn login failed — proxy tunnel could not be opened", exc=e,
+                        user_id=user_id)
         elif isinstance(e, TimeoutException):
             # The login form never rendered — `login_to_linkedin` already logged the page it
             # actually saw at WARNING before re-raising (issue #1908). This is the ONE place every

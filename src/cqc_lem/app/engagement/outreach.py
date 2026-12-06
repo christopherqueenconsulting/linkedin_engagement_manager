@@ -1691,6 +1691,12 @@ def process_user_followups(self, user_id: int, max_per_run: int = 20):
             # utilities/CLAUDE.md — DEBUG, not another WARNING.
             log_debug("Browser tab crashed while starting follow-ups", exc=e, user_id=user_id,
                       task_name="process_user_followups")
+        elif is_proxy_tunnel_failure(e):
+            # The proxy could not open its tunnel on the login navigation (#2587, #2937):
+            # transient, nothing reached LinkedIn, the next dispatch retries. get_current_profile
+            # already warned where it detected this — DEBUG, not a second fingerprint.
+            log_debug("Follow-ups skipped — proxy tunnel failed", exc=e, user_id=user_id,
+                      task_name="process_user_followups")
         elif isinstance(e, TimeoutException):
             # A Selenium selector miss during login — e.g. an unrecognized challenge/checkpoint
             # page LinkedIn served instead of the expected form (#1908). `get_current_profile`
