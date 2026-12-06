@@ -333,10 +333,26 @@ class TestJob:
     def test_unreadable_inputs_release_claim(self):
         redis = MagicMock(**{"set.return_value": True})
         with patch.object(job, "load_impact_report", side_effect=ir.ImpactReadError("x")), \
+             patch.object(job, "log_warning") as warn, \
              patch("cqc_lem.utilities.email.send_impact_report_email") as send:
             assert job._send(1, "k", "l", self.NOW, 14, "o@x.test", redis) == "unread"
         redis.delete.assert_called_once()
+        assert warn.called
         assert not send.called
+
+    def test_sweep_stops_after_first_unread_report(self):
+        first = datetime(2026, 12, 1, 14, 30, tzinfo=timezone.utc)
+        rels = [{"tag_name": "v1.0.0", "published_at": "2026-11-16T10:00:00Z"}]
+        with patch.object(job, "_send", return_value="unread") as send, \
+             patch("cqc_lem.utilities.flags.flag_enabled", return_value=True), \
+             patch.object(job, "_recipient", return_value="o@x.test"), \
+             patch("cqc_lem.utilities.linkedin.rate_limit.shared_redis_client", return_value=object()), \
+             patch("cqc_lem.utilities.feedback.issue_service.github_request", return_value=rels), \
+             patch("cqc_lem.utilities.feedback.issue_service.comment_on_issue") as comment:
+            result = job.run_impact_report_sweep(first)
+        assert send.call_count == 1
+        assert set(result["results"].values()) == {"unread"}
+        assert not comment.called
 
     def test_no_redis_sends_nothing(self):
         with patch("cqc_lem.utilities.flags.flag_enabled", return_value=True), \

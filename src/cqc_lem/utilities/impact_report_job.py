@@ -25,7 +25,7 @@ from cqc_lem.utilities.impact_report import (
     release_note,
     render_impact_text,
 )
-from cqc_lem.utilities.logger import log_debug, log_error, log_info, log_warning
+from cqc_lem.utilities.logger import log_debug, log_info, log_warning
 
 TASK_NAME = "auto_impact_report"
 # A beat that missed a day still catches a release this many days late.
@@ -131,7 +131,9 @@ def _send(user_id: int, key: str, label: str, change_at: datetime, days: int,
         report = load_impact_report(user_id, change_at, days, exclude_days)
     except ImpactReadError as exc:
         _unclaim(client, key)
-        log_error("Impact report inputs unreadable", exc=exc, user_id=user_id, task_name=TASK_NAME)
+        # A transient DB read fault: the claim is released and the next beat retries, so it is a
+        # degraded path, not a defect. The sweep also stops after the first one (see below).
+        log_warning("Impact report inputs unreadable", exc=exc, user_id=user_id, task_name=TASK_NAME)
         return "unread"
     except Exception:
         _unclaim(client, key)  # an unexpected fault must not hold the claim for 90 days
@@ -181,6 +183,10 @@ def run_impact_report_sweep(now: Optional[datetime] = None) -> dict[str, Any]:
         outcome = _send(user_id, key, label, change_at, DEFAULT_DAYS, to_email, client,
                         KNOWN_OUTAGE_DAYS)
         results[key] = outcome
+        if outcome == "unread":
+            # Every report reads the same tables: one unreadable window means the rest would
+            # fail the same way and re-emit the warning. Next beat retries all of them.
+            return {"action": "ran", "results": results}
         note = release_note(last_tag)
         if outcome == "sent" and note:
             comment_on_issue(int(IMPACT_REPORT_ISSUE), note)
