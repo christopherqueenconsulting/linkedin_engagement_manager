@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.234.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.0...v0.234.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **errors:** group impact leads count by COALESCE expression (closes [#2936](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2936)) ([#2939](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2939)) ([d163996](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/d1639964bf0b3b35786c3a01df19d0ee53c2c6ce))
+* **errors:** warn on proxy tunnel failure when follow-ups start (closes [#2937](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2937)) ([#2938](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2938)) ([5927436](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/5927436a4d97e6682662de4d5189fcf08b3e1e55))
+* **impact-report:** warn on unreadable input, stop sweep (closes [#2935](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2935)) ([#2940](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2940)) ([9e5137b](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/9e5137bf2acaab76a089fd0717f882ae0e8140e4))
+* **impact-report:** warn, not error, on an unreadable input and stop the sweep (closes [#2935](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2935)) ([9e5137b](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/9e5137bf2acaab76a089fd0717f882ae0e8140e4))
+
 ## [0.234.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.233.0...v0.234.0) (2026-12-04)
 
 
