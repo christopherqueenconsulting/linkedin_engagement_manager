@@ -65,8 +65,9 @@ Profile refresh checks the proxy BEFORE it claims the user's one daily refresh, 
   suggest-only account. A `socks5` proxy is accepted only without credentials: Chrome cannot
   authenticate to SOCKS and the forwarder carries HTTP(S) only.
 - `POST /user/proxy/test` runs `egress_probe.probe_proxy` (reachable, credentials accepted), then
-  one request through the proxy to `PROXY_GEO_LOOKUP_URL` to read the exit IP's city, and compares
-  it to the user's Login Location. The answer is stored by `record_proxy_location`, the same writer
+  reads the exit IP's city with a request through the proxy to a free geolocation endpoint
+  (`lookup_exit_geo`, see "Exit-geo providers" below), and compares it to the user's Login Location.
+  The answer is stored by `record_proxy_location`, the same writer
   as the daily watchdog below: a far exit pauses the account (`away`), a near one resumes it, and an
   unknown one changes nothing. Rate-limited per user (`claim_proxy_test`).
 - The provider the SPA links to is env-configurable and read per request: `PROXY_SIGNUP_URL`
@@ -114,6 +115,59 @@ active account with a readable proxy and a Login Location, and stores the answer
 Saving a new proxy clears all four columns, so a new proxy is never paused for where the old one
 exited. The Settings card, the readiness item and its MCP mirror all say the account is paused and
 where the proxy now exits.
+
+### Exit-geo providers (#2948)
+
+`proxy_settings.lookup_exit_geo` is how both of the above read the exit city, and one free endpoint
+was a single point of failure: ipapi.co answers 429 after about 1,000 requests a day per IP, and a
+shared residential exit can be limited by other callers, which read as "unable to verify".
+**`utilities/proxy_geo.py` is the ONE place** that rotates across `PROVIDERS`, ten keyless endpoints
+that return the caller's own location (the request goes THROUGH the proxy, so no IP is in the URL).
+Each has a normalizer onto `ExitGeo(city, country, latitude, longitude)`:
+
+| Provider | URL | Shape the normalizer reads |
+|---|---|---|
+| ipapi.co | `https://ipapi.co/json/` | `city`, `country_code`, `latitude`, `longitude`; `error` = failed |
+| ip-api.com | `http://ip-api.com/json/` | `city`, `countryCode`, `lat`, `lon`; `status != success` = failed. HTTP only on the free tier |
+| ipinfo.io | `https://ipinfo.io/json` | `city`, `country`, `loc` as `"lat,lon"` |
+| ipwho.is | `https://ipwho.is/` | `city`, `country_code`, `latitude`, `longitude`; `success: false` = failed |
+| freeipapi.com | `https://free.freeipapi.com/api/v1/json` | `cityName`, `countryCode`, `latitude`, `longitude`. The documented `freeipapi.com/api/json` 307s here, and redirects are not followed |
+| geojs.io | `https://get.geojs.io/v1/ip/geo.json` | `city`, `country_code`, `latitude`/`longitude` as strings |
+| ip.guide | `https://ip.guide/` | `location.city`, `location.country` (a name), `location.latitude`/`longitude` |
+| ipapi.is | `https://api.ipapi.is/` | `city`, `country` (a name), `lat`, `lon`; an `error` key = failed |
+| ip.sb | `https://api.ip.sb/geoip` | `city`, `country_code`, `latitude`, `longitude` |
+| geoiplookup.io | `https://json.geoiplookup.io/` | `city`, `country_code`, `latitude`, `longitude`; `success: false` = failed |
+
+Checked 2026-12-07 by curl from the VPS directly, never through a user proxy. Rejected on the same
+check: ipwhois.app (429 on every try), reallyfreegeoip.org (Cloudflare challenge), geoplugin.net (paid
+only now), ifconfig.co (no city, and it placed a US exit in Cyprus), db-ip.com free (blocked as
+abusive). Re-run those curls before adding or trusting a provider: free tiers die without notice.
+
+- **Rotation.** A Redis counter (`proxy_geo:cursor`, via `shared_redis_client()`) makes each lookup
+  start one provider along, so none is exhausted. Without Redis, or on a Redis error, it rotates
+  in-process and never raises.
+- **Cooldown.** A 429 parks that provider for its `Retry-After` seconds (default 15 minutes, capped at
+  6 hours) in `proxy_geo:cooldown:<provider>`. A provider that ANSWERS with something unusable three
+  times in 10 minutes is parked for 5. A transport error (timeout, refused connection, bad proxy) is
+  never a strike: it is as likely the user's proxy as the provider, and one bad proxy must not park a
+  provider for every other user. A cooldown is per provider, not per exit IP, so one user's 429 parks
+  it for all until it ends.
+- **Bounds.** At most 4 requests per lookup, each `PROXY_GEO_TIMEOUT_SECONDS` (default 5), and no new
+  attempt once 4 x that has elapsed. A parked provider costs nothing and does not count.
+- **Override.** `PROXY_GEO_LOOKUP_URL`, when set, is tried FIRST, then the rotation backs it up. It
+  is read with the ipapi.co / ip-api.com field names, or as that provider when it is one of the URLs
+  above. Leave it unset to rotate evenly: an override that is a registry URL still goes first on every
+  lookup. There is no list variant.
+- **Logging.** Each failed attempt is a DEBUG line with the provider and the HTTP status or the
+  exception class, never its text, which can carry the proxy URL. When every attempt fails there is
+  ONE INFO line listing each provider and why. Never `log_warning`: an unreadable exit is an expected
+  unknown, and a repeated warning would file a defect for it. An override is named by host only,
+  because its query string may carry a key.
+- **Privacy.** The only thing a third party receives is a GET from the exit IP, with a generic
+  User-Agent. No user data, user id or credential.
+
+The other caller of a geolocation endpoint, `autocapture_user_location_endpoint`
+(`api/routers/user.py`), is not on this rotation.
 
 ### Not supported
 
