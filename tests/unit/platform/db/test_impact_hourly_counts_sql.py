@@ -26,3 +26,22 @@ def test_leads_query_groups_by_the_selected_expression():
     assert out == {"logs": [], "leads": []}
     leads_sql = cur.execute.call_args_list[1].args[0]
     assert "GROUP BY hour, COALESCE(manual_stage, stage)" in leads_sql
+
+
+def test_hour_bucket_sql_has_no_percent_specifiers():
+    """#2942: `%%` reaching MySQL unescaped made the bucket the literal '%Y-%m-%d %H'."""
+    cur = MagicMock()
+    cur.fetchall.return_value = []
+
+    @contextmanager
+    def _ctx(**_kw):
+        yield cur
+
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    with patch.object(repo, "db_cursor", _ctx):
+        repo.get_impact_hourly_counts(1, start, start)
+
+    for call in cur.execute.call_args_list:
+        sql = call.args[0]
+        assert "DATE_FORMAT" not in sql
+        assert sql.count("%") == sql.count("%s")
