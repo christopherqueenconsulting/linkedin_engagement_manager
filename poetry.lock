@@ -326,18 +326,18 @@ css = ["tinycss2 (>=1.1.0)"]
 
 [[package]]
 name = "boto3"
-version = "1.44.12"
+version = "1.44.18"
 description = "The AWS SDK for Python (Boto3)"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "boto3-1.44.12-py3-none-any.whl", hash = "sha256:9f1cf241303edb523af912ebdc001e0563301d9ba8eef076d25fe9a8bfb6efaf"},
-    {file = "boto3-1.44.12.tar.gz", hash = "sha256:7459cd7a476eef9a5a8044f5cd6b2dfa47cef0fcb74aefa951e154c5102b1199"},
+    {file = "boto3-1.44.18-py3-none-any.whl", hash = "sha256:f5a718e7a500dbbaa4a229d64f60f3251f66b1d7923eafc7943ac35ffd156797"},
+    {file = "boto3-1.44.18.tar.gz", hash = "sha256:232b51762ec4dc19e3d309f06494b5107101fd487aac9a976f7dfab2a2277304"},
 ]
 
 [package.dependencies]
-botocore = ">=1.44.12,<1.45.0"
+botocore = ">=1.44.18,<1.45.0"
 jmespath = ">=0.7.1,<2.0.0"
 s3transfer = ">=0.19.0,<0.20.0"
 
@@ -346,14 +346,14 @@ crt = ["botocore[crt] (>=1.21.0,<2.0a0)"]
 
 [[package]]
 name = "botocore"
-version = "1.44.15"
+version = "1.44.19"
 description = "Low-level, data-driven core of boto 3."
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "botocore-1.44.15-py3-none-any.whl", hash = "sha256:60fb3d91996cce855ef9c5ae9615151cd4c674f12fae33ccc7cfe72b36abcb3d"},
-    {file = "botocore-1.44.15.tar.gz", hash = "sha256:60a9b482f0a4ba662fb9f33fd5ace3e59ef3ae6046fd6020250837554e3dbafa"},
+    {file = "botocore-1.44.19-py3-none-any.whl", hash = "sha256:9988f00452e58376f2836b27af8572747f14ac00a873b3f4132efeac9c0a12a0"},
+    {file = "botocore-1.44.19.tar.gz", hash = "sha256:52d58a57c30c460fd167c6548327636cb1c9f03e99a0a9194827589d5e843a57"},
 ]
 
 [package.dependencies]
@@ -366,20 +366,20 @@ crt = ["awscrt (==0.38.0)"]
 
 [[package]]
 name = "c2pa-python"
-version = "0.39.0"
+version = "0.39.1"
 description = "Python bindings for the C2PA Content Authenticity Initiative (CAI) library"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "c2pa_python-0.39.0-py3-none-macosx_10_9_universal2.whl", hash = "sha256:b8f7e262f7254def87d54187a1783ff707e7e488b08c7e28d2876e2edc7f1558"},
-    {file = "c2pa_python-0.39.0-py3-none-macosx_10_9_x86_64.whl", hash = "sha256:ca17147e208724713dc844305f1cdfc43e160a70671277bceefdb2799e533372"},
-    {file = "c2pa_python-0.39.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:aecb8093b4d3095f67d42d2f8c30874160d1259afad28ab6313e9a443c3ff03e"},
-    {file = "c2pa_python-0.39.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:4d07cd700b43589637eade7835cca1346ae16769910bbc638a3a59feb28f5815"},
-    {file = "c2pa_python-0.39.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:eed28b6bd96a2fb7de151ecc4578334fab121610ef9571227801c794448d7c7c"},
-    {file = "c2pa_python-0.39.0-py3-none-win_amd64.whl", hash = "sha256:2f6f888afcd30c2303ec8d25406d3135e17900e809e7c825c50e270c6c475ce2"},
-    {file = "c2pa_python-0.39.0-py3-none-win_arm64.whl", hash = "sha256:feb8e38d4147e102daf8cb08cc374ea182bee72a87c77b885a6db14a7415ca8f"},
-    {file = "c2pa_python-0.39.0.tar.gz", hash = "sha256:8876a953fd0850b3333b1e668b309b780078c8b622743edd6c1b1a258e5a9886"},
+    {file = "c2pa_python-0.39.1-py3-none-macosx_10_9_universal2.whl", hash = "sha256:279f26fecc8f472afecd7be8c35fe6209c791167635dd6938097e3e6f4bc41ca"},
+    {file = "c2pa_python-0.39.1-py3-none-macosx_10_9_x86_64.whl", hash = "sha256:9a7534d2b6e6febad2c08ac17ae151ccaa612d69044c9bdfb90069473857d8b0"},
+    {file = "c2pa_python-0.39.1-py3-none-macosx_11_0_arm64.whl", hash = "sha256:0a10ef685952865a6343952248ef5ad6e2f37f1f6a1bde89fb118b6411f0398e"},
+    {file = "c2pa_python-0.39.1-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:8bc7bad392fdb855cfab5591a800e07499675bfde1c7cdf2b886bb4cc4614139"},
+    {file = "c2pa_python-0.39.1-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:cd1c1ae6ab38c4085428c5f5ad4fdf6b7ec87324bdadba2b3c68a1ef4aa21170"},
+    {file = "c2pa_python-0.39.1-py3-none-win_amd64.whl", hash = "sha256:0d251b0c1da1a7770b545cf2be2f2f9bb93cd1bfc7e6972eae53974b550b3807"},
+    {file = "c2pa_python-0.39.1-py3-none-win_arm64.whl", hash = "sha256:972a77b7e2fc430cfc05becb9a605f34524ceb355ba52d780abaa81c954fac7f"},
+    {file = "c2pa_python-0.39.1.tar.gz", hash = "sha256:01400fb3bb6ad76e0873c7b6d0465c9bce76d6d9829b062915ddeba5f12ec96d"},
 ]
 
 [package.dependencies]
@@ -1624,15 +1624,15 @@ trio = ["trio (>=0.22.0,<1.0)"]
 
 [[package]]
 name = "httpcore2"
-version = "2.16.2"
+version = "2.17.2"
 description = "A minimal low-level HTTP client."
 optional = false
 python-versions = ">=3.11"
 groups = ["main", "mcp"]
 markers = "sys_platform != \"emscripten\""
 files = [
-    {file = "httpcore2-2.16.2-py3-none-any.whl", hash = "sha256:16051ae2a42f776007543f32de9349a317b23d2cbb4e1456b4bac0e88b87419a"},
-    {file = "httpcore2-2.16.2.tar.gz", hash = "sha256:6c519d0f7b44f7269fa9bbb4d2763db395a4a2370f046d8e8e0a4b38227815d2"},
+    {file = "httpcore2-2.17.2-py3-none-any.whl", hash = "sha256:81d3a964bb5c1c8dd4a27d018d860a28b96819ab938fb70b5f4ddf02b5f79cb1"},
+    {file = "httpcore2-2.17.2.tar.gz", hash = "sha256:95c217c000b88ad2fa1082bd04524dad983ca8114737be2be668a3f0ac73fe59"},
 ]
 
 [package.dependencies]
@@ -1672,19 +1672,19 @@ zstd = ["zstandard (>=0.18.0)"]
 
 [[package]]
 name = "httpx2"
-version = "2.16.2"
+version = "2.17.2"
 description = "The next generation HTTP client."
 optional = false
 python-versions = ">=3.11"
 groups = ["main", "mcp"]
 files = [
-    {file = "httpx2-2.16.2-py3-none-any.whl", hash = "sha256:f05c13aade4c45dbf1c9060647a1058f0acad62398fad96e741269edb33d46f5"},
-    {file = "httpx2-2.16.2.tar.gz", hash = "sha256:748b615678f07d8e3b183efe81ad13b655ca88bfc56ce4589219b2d442860574"},
+    {file = "httpx2-2.17.2-py3-none-any.whl", hash = "sha256:6e9ce99d01da9509f02e04a4a7faf5f553a1977a4d5b75a981e9e79e63a0a0f8"},
+    {file = "httpx2-2.17.2.tar.gz", hash = "sha256:6688af4095a9b8237f543c2e0afd03b4daf5df8ba5e84d8b4446b95a30e7d649"},
 ]
 
 [package.dependencies]
 anyio = {version = ">=4.10", markers = "sys_platform != \"emscripten\""}
-httpcore2 = {version = "2.16.2", markers = "sys_platform != \"emscripten\""}
+httpcore2 = {version = "2.17.2", markers = "sys_platform != \"emscripten\""}
 httpx2-jsfetch = {version = "*", markers = "sys_platform == \"emscripten\" and python_version >= \"3.12\""}
 idna = ">=3.18"
 truststore = {version = ">=0.10", markers = "sys_platform != \"emscripten\""}
@@ -3337,14 +3337,14 @@ files = [
 
 [[package]]
 name = "openai"
-version = "3.60.0"
+version = "3.63.0"
 description = "The official Python library for the openai API"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "openai-3.60.0-py3-none-any.whl", hash = "sha256:476e79f256a4ce74848b7abae9f074352a69dca6e7e8987d565ee883a3b7e496"},
-    {file = "openai-3.60.0.tar.gz", hash = "sha256:077657587f7d2d55b943a135c3e183f87cf7dc66644caa3c0bbc2bde1fe65de9"},
+    {file = "openai-3.63.0-py3-none-any.whl", hash = "sha256:51dbe5be02a11eb18b8ac35f2e89bdfbed42b40516f371648197bf7c4e721625"},
+    {file = "openai-3.63.0.tar.gz", hash = "sha256:d97e2cc745641c855140205671aea7b5d262219764340916ee4d96b94c806ce4"},
 ]
 
 [package.dependencies]
@@ -3354,13 +3354,13 @@ jiter = ">=0.16.0,<1"
 pydantic = ">=1.10.13,<2.0 || >=2.4.dev0,<3"
 sniffio = "*"
 typing-extensions = ">=4.14,<5"
-websockets = {version = ">=13,<16", optional = true, markers = "extra == \"realtime\""}
+websockets = {version = ">=13,<18", optional = true, markers = "extra == \"realtime\""}
 
 [package.extras]
 aiohttp = ["aiohttp (>=3.14.4)", "multidict (>=6.9.1)", "yarl (>=1.25.1)"]
 bedrock = ["botocore (>=1.40.0,<2)", "urllib3 (>=2.7.0,<3)"]
 datalib = ["numpy (>=1)", "pandas (>=1.2.3)"]
-realtime = ["websockets (>=13,<16)"]
+realtime = ["websockets (>=13,<18)"]
 vertex = ["google-auth[requests] (>=2.36,<3)"]
 voice-helpers = ["numpy (>=2.0.2)", "sounddevice (>=0.5.1)"]
 
@@ -3757,14 +3757,14 @@ testing = ["coverage", "pytest", "pytest-benchmark"]
 
 [[package]]
 name = "posthog"
-version = "8.4.0"
+version = "8.11.1"
 description = "Integrate PostHog into any python application."
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "posthog-8.4.0-py3-none-any.whl", hash = "sha256:49ef27ecdb05fead3a5ab99ee05a3d69954704574c59df10417db19d5a51d904"},
-    {file = "posthog-8.4.0.tar.gz", hash = "sha256:9e92f721796e28aa0f5048e35acb4934b3f27ae1f343960675668fcd84992938"},
+    {file = "posthog-8.11.1-py3-none-any.whl", hash = "sha256:7667fd64e925e3201dfe2898f317d09e7983f404bcac21c7863d73ea9d33ac22"},
+    {file = "posthog-8.11.1.tar.gz", hash = "sha256:a776f6ca8fb9e1bbaaa6791d701e093ccb9ee13d3eae9194de115c8ab347d642"},
 ]
 
 [package.dependencies]
@@ -3778,7 +3778,7 @@ dev = ["django-stubs", "griffe", "griffe2md", "lxml", "mypy", "mypy-baseline", "
 langchain = ["langchain (>=1.3.9)"]
 metrics = ["opentelemetry-exporter-otlp-proto-http (>=1.39.0)", "opentelemetry-instrumentation (>=0.60b0)", "opentelemetry-instrumentation-system-metrics (>=0.60b0)", "opentelemetry-sdk (>=1.39.0)"]
 otel = ["opentelemetry-exporter-otlp-proto-http (>=1.20.0)", "opentelemetry-sdk (>=1.20.0)"]
-test = ["anthropic (>=0.72)", "celery (>=5.3,<6)", "claude-agent-sdk", "coverage", "django (>=5.2.15,<6.0)", "djangorestframework (>=3.15,<4)", "fastapi (>=0.115,<1)", "fastmcp (>=2.0)", "flask (>=2.2)", "freezegun (==1.5.1)", "gevent (>=25.4.1) ; implementation_name == \"cpython\"", "google-genai", "griffe", "griffe2md", "jsonschema (>=4.0)", "langchain (>=1.3.9)", "langchain-anthropic (>=1.0)", "langchain-community (>=0.4)", "langchain-core (>=1.0)", "langchain-openai (>=1.1.14)", "langgraph (>=1.0)", "langgraph-checkpoint (>=4.1.1)", "mcp (>=1.28.1,<2)", "openai-agents (>=0.18)", "opentelemetry-exporter-otlp-proto-http (>=1.20.0)", "opentelemetry-instrumentation (>=0.60b0)", "opentelemetry-instrumentation-aiohttp-client (>=0.60b0)", "opentelemetry-instrumentation-celery (>=0.41b0)", "opentelemetry-instrumentation-django (>=0.60b0)", "opentelemetry-instrumentation-flask (>=0.60b0)", "opentelemetry-instrumentation-httpx (>=0.60b0)", "opentelemetry-instrumentation-requests (>=0.60b0)", "opentelemetry-instrumentation-sqlite3 (>=0.60b0)", "opentelemetry-instrumentation-system-metrics (>=0.60b0)", "opentelemetry-instrumentation-wsgi (>=0.60b0)", "opentelemetry-sdk (>=1.20.0)", "parameterized (>=0.8.1)", "pydantic (>=2.12.0)", "pytest", "pytest-asyncio", "pytest-bdd (>=8.1.0)", "pytest-timeout", "python-dateutil (>=2.9.0.post0)", "tiktoken (>=0.12.0)", "tzdata", "zstandard (>=0.23.0)"]
+test = ["anthropic (>=0.72)", "celery (>=5.3,<6)", "claude-agent-sdk", "coverage", "django (>=5.2.15,<6.0)", "djangorestframework (>=3.15,<4)", "fastapi (>=0.115,<1)", "fastmcp (>=2.0)", "flask (>=2.2)", "freezegun (==1.5.1)", "gevent (>=25.4.1) ; implementation_name == \"cpython\"", "google-genai", "griffe", "griffe2md", "jsonschema (>=4.18.0)", "langchain (>=1.3.9)", "langchain-anthropic (>=1.0)", "langchain-community (>=0.4)", "langchain-core (>=1.0)", "langchain-openai (>=1.1.14)", "langgraph (>=1.0)", "langgraph-checkpoint (>=4.1.1)", "mcp (>=1.28.1,<2)", "openai-agents (>=0.18)", "opentelemetry-exporter-otlp-proto-http (>=1.20.0)", "opentelemetry-instrumentation (>=0.60b0)", "opentelemetry-instrumentation-aiohttp-client (>=0.60b0)", "opentelemetry-instrumentation-celery (>=0.41b0)", "opentelemetry-instrumentation-django (>=0.60b0)", "opentelemetry-instrumentation-flask (>=0.60b0)", "opentelemetry-instrumentation-httpx (>=0.60b0)", "opentelemetry-instrumentation-requests (>=0.60b0)", "opentelemetry-instrumentation-sqlite3 (>=0.60b0)", "opentelemetry-instrumentation-system-metrics (>=0.60b0)", "opentelemetry-instrumentation-wsgi (>=0.60b0)", "opentelemetry-sdk (>=1.20.0)", "parameterized (>=0.8.1)", "pydantic (>=2.12.0)", "pytest", "pytest-asyncio", "pytest-bdd (>=8.1.0)", "pytest-timeout", "python-dateutil (>=2.9.0.post0)", "tiktoken (>=0.12.0)", "tzdata", "zstandard (>=0.23.0)"]
 zstd = ["zstandard (>=0.23.0)"]
 
 [[package]]
@@ -4191,14 +4191,14 @@ test = ["pretend", "pytest (>=3.0.1)", "pytest-rerunfailures"]
 
 [[package]]
 name = "pyotp"
-version = "2.12.2"
+version = "2.12.4"
 description = "Python One Time Password Library"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "pyotp-2.12.2-py3-none-any.whl", hash = "sha256:1ab818c7b7c2d736af87e617fde7b83851b8e895d242c869db80ee96e98d5b81"},
-    {file = "pyotp-2.12.2.tar.gz", hash = "sha256:6d581512da252dfda3e9099b8d870469f181e736c2f6320d5253eb00d334dc09"},
+    {file = "pyotp-2.12.4-py3-none-any.whl", hash = "sha256:1b7e4acda5f95b0bec4909fa0e49312f794f43578ff7ba91a930e63ad3a113e0"},
+    {file = "pyotp-2.12.4.tar.gz", hash = "sha256:3ec3b8eca50dbd6d62318f12449ea27fb289c6f38dc4b9f69e2eaaee17b7e215"},
 ]
 
 [package.extras]
@@ -5181,14 +5181,14 @@ files = [
 
 [[package]]
 name = "runwayml"
-version = "5.29.0"
+version = "5.30.0"
 description = "The official Python library for the runwayml API"
 optional = false
 python-versions = ">=3.9"
 groups = ["main"]
 files = [
-    {file = "runwayml-5.29.0-py3-none-any.whl", hash = "sha256:ef967ad2082a6f9947fce5415cba3d4d6da8288128735c57b628f290f0019aad"},
-    {file = "runwayml-5.29.0.tar.gz", hash = "sha256:8aae1c31ab3001a3cd9900b4a912760928d7a6765038dddf1b3c9286bf8067ba"},
+    {file = "runwayml-5.30.0-py3-none-any.whl", hash = "sha256:7cabb789ff66c3a49ee475a80854dcf5392bfc4c1a0e79dd6b27e344a0a95ba2"},
+    {file = "runwayml-5.30.0.tar.gz", hash = "sha256:8cf6372efd8d5716c09b123e2677bc3d879646f10a2266b683911dd06019f0fc"},
 ]
 
 [package.dependencies]
@@ -5851,14 +5851,14 @@ zstd = ["backports-zstd (>=1.0.0) ; python_version < \"3.14\""]
 
 [[package]]
 name = "uvicorn"
-version = "0.54.0"
+version = "0.55.0"
 description = "The lightning-fast ASGI server."
 optional = false
-python-versions = ">=3.10"
+python-versions = ">=3.11"
 groups = ["main", "mcp"]
 files = [
-    {file = "uvicorn-0.54.0-py3-none-any.whl", hash = "sha256:505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf"},
-    {file = "uvicorn-0.54.0.tar.gz", hash = "sha256:a2e33cbfaa0306f8e6b0c13e0cb89d7d7a2da3e62b90c66e18c33d9807b28620"},
+    {file = "uvicorn-0.55.0-py3-none-any.whl", hash = "sha256:bee604c5af6e15fb0584913c632b222c09db1048c26fc05053203207c4b9e37d"},
+    {file = "uvicorn-0.55.0.tar.gz", hash = "sha256:b65ae5f0f30cdcbc26a104b93d7d19723aa5f46fec3915a6c247d5795449331c"},
 ]
 markers = {mcp = "sys_platform != \"emscripten\""}
 
@@ -6260,4 +6260,4 @@ type = ["pytest-mypy (>=1.0.1) ; platform_python_implementation != \"PyPy\""]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "302f77da56b17035ceac50257fd1305a7c85eff72327288c05e2a2648b041a0f"
+content-hash = "1f351c1e1ce0cafc92b631a37a813e7b8efc6ce18fcc78b77cb834e0432962b3"
