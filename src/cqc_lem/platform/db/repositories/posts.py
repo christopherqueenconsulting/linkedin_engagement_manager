@@ -2878,7 +2878,9 @@ def get_impact_hourly_counts(user_id: int, start: datetime, end: datetime) -> Op
     """Hour-bucketed event counts in [start, end) for the impact report (#2643).
 
     Hourly, not daily, so the caller folds them into ITS day boundary (America/New_York) without
-    the database needing timezone tables. Returns `{"logs": [...], "leads": [...]}`: `logs` rows
+    the database needing timezone tables. The bucket is built without `%` format specifiers: a
+    `%%` that reaches MySQL unescaped returns the literal format string (#2942).
+    Returns `{"logs": [...], "leads": [...]}`: `logs` rows
     are (hour, action_type, result, n); `leads` rows are (hour, stage, n) by creation. None on a
     database fault: an unread window must never read as zero events.
     """
@@ -2886,12 +2888,13 @@ def get_impact_hourly_counts(user_id: int, start: datetime, end: datetime) -> Op
     try:
         with db_cursor(dictionary=True) as cursor:
             cursor.execute(
-                "SELECT DATE_FORMAT(created_at, '%%Y-%%m-%%d %%H') AS hour, action_type, result, "
+                "SELECT CONCAT(DATE(created_at), ' ', LPAD(HOUR(created_at), 2, '0')) AS hour, "
+                "action_type, result, "
                 "COUNT(*) AS n FROM logs WHERE user_id=%s AND created_at >= %s AND created_at < %s "
                 "GROUP BY hour, action_type, result", (user_id, lo, hi))
             logs = cursor.fetchall() or []
             cursor.execute(
-                "SELECT DATE_FORMAT(created_at, '%%Y-%%m-%%d %%H') AS hour, "
+                "SELECT CONCAT(DATE(created_at), ' ', LPAD(HOUR(created_at), 2, '0')) AS hour, "
                 "COALESCE(manual_stage, stage) AS stage, COUNT(*) AS n FROM leads "
                 "WHERE user_id=%s AND created_at >= %s AND created_at < %s "
                 "GROUP BY hour, COALESCE(manual_stage, stage)",
