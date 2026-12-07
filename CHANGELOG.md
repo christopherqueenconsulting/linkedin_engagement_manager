@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.234.2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.1...v0.234.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **errors:** build impact hour bucket without % specifiers (closes [#2942](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2942)) ([#2943](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2943)) ([07889c2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/07889c233361000bc05d1cf6b9a7e420ee828a07))
+
 ## [0.234.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.0...v0.234.1) (2026-12-06)
 
 
