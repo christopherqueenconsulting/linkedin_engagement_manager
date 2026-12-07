@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any, Optional, Tuple
 
-import httpx
+import httpx2
 from openai import APIConnectionError, OpenAI
 
 from cqc_lem.utilities.logger import log_debug, log_info, log_warning
@@ -130,7 +130,7 @@ def _proxy_unreachable(exc: BaseException) -> bool:
     `ConnectError` for exactly that case; a timeout or a read/write error mid-request may already
     have reached a provider, and a 4xx/5xx is the proxy answering, so none of those are retried.
     """
-    return isinstance(exc, APIConnectionError) and isinstance(exc.__cause__, httpx.ConnectError)
+    return isinstance(exc, APIConnectionError) and isinstance(exc.__cause__, httpx2.ConnectError)
 
 
 def current_attribution() -> Tuple[Optional[Any], Optional[str]]:
@@ -425,7 +425,7 @@ class AttributedOpenAI(OpenAI):
     them.
     """
 
-    def _build_request(self, options: Any, **kwargs: Any) -> httpx.Request:
+    def _build_request(self, options: Any, **kwargs: Any) -> httpx2.Request:
         # Independently guarded: attribution failing must not also cost the trace, or vice versa.
         # Order matters once — prompt logging reads the metadata attribution just wrote.
         for hook in (_attach_attribution, _attach_trace, _attach_prompt_logging):
@@ -496,7 +496,7 @@ class AttributedOpenAI(OpenAI):
 # ABOVE the proxy's own longest `request_timeout` (300s in .litellm/config.yaml) so LiteLLM is always
 # the one that decides a slow generation has failed, and this is only the backstop for a proxy that
 # answered the connection and then went silent.
-_REQUEST_TIMEOUT = httpx.Timeout(connect=5.0, read=330.0, write=30.0, pool=5.0)
+_REQUEST_TIMEOUT = httpx2.Timeout(connect=5.0, read=330.0, write=30.0, pool=5.0)
 
 client = AttributedOpenAI(
     api_key=os.getenv("LITELLM_MASTER_KEY", os.getenv("OPENAI_API_KEY")),
