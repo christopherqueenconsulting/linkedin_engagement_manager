@@ -157,6 +157,33 @@ class TestApprovalChallenge:
         status_marks["timed_out"].assert_not_called()
 
 
+class TestFeedTitleTimeout:
+    def test_title_wait_timeout_returns_false_without_raising(self, status_marks):
+        """The Feed-title wait is best-effort: a miss warns and the URL check decides (#2950)."""
+        from selenium.common.exceptions import TimeoutException
+
+        from cqc_lem.utilities.linkedin.helper import login_to_linkedin
+
+        driver = _make_driver("https://www.linkedin.com/login")
+        driver.find_element.return_value.text = ""
+        wait = MagicMock()
+
+        def _until(condition, message=""):
+            if message == "Waiting for Feed to load after login":
+                raise TimeoutException(message)
+            return MagicMock()
+
+        wait.until.side_effect = _until
+        with patch(f"{_MODULE}.get_cookies", return_value=None), \
+             patch(f"{_MODULE}.get_visible_element_wait_retry", return_value=MagicMock()), \
+             patch(f"{_MODULE}.log_warning") as warn, \
+             patch(f"{_MODULE}.log_error"):
+            assert login_to_linkedin(driver, wait, "user@e.com", "pw") is False
+
+        assert any("Feed title did not appear" in c.args[0] for c in warn.call_args_list)
+        status_marks["signed_in"].assert_not_called()
+
+
 class TestUserIdLookup:
     def test_lookup_failure_never_raises_into_login(self):
         from cqc_lem.utilities.linkedin.helper import _user_id_for_email

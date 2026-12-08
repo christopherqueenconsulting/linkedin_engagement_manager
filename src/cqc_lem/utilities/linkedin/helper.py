@@ -643,8 +643,9 @@ def login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, u
 
     Returns:
         bool: True when the session is authenticated and cookies were persisted; False only when
-            the credential flow completed without reaching a signed-in state. Every other failure
-            path raises, so a False return is unambiguous.
+            the credential flow completed without reaching a signed-in state (including a Feed
+            title that never appeared while the URL is not a signed-in one). Every other failure
+            path raises.
 
     Raises:
         LinkedInRateLimited: automation paused, breaker open, a genuine 429, a transient
@@ -1033,7 +1034,15 @@ def login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, u
             "LinkedIn is rate-limiting this session (HTTP 429) even after a fresh login. "
             "Backing off — reduce automation frequency and retry later.")
 
-    wait.until(EC.title_contains("Feed"), "Waiting for Feed to load after login")
+    try:
+        wait.until(EC.title_contains("Feed"), "Waiting for Feed to load after login")
+    except TimeoutException:
+        # The title never read "Feed" — the URL check below is the real verdict, and a failed
+        # login already ends in the loud log_error + `return False` every caller handles. Raising
+        # here filed a grouped $exception per run for a best-effort wait (issue #2950).
+        log_warning(
+            "Feed title did not appear after login", action_type="login",
+            url=driver.current_url, page_snippet=_page_body(driver)[:300])
 
     if _is_logged_in(driver.current_url):
         log_info("Login successful!")
