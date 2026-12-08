@@ -1415,3 +1415,43 @@ class TestEgressHelpers:
         from cqc_lem.utilities.linkedin.helper import _clear_egress_streak
         with patch(f"{_MODULE}.clear_egress_failures", side_effect=RuntimeError("redis")):
             _clear_egress_streak(7)
+
+
+@pytest.mark.unit
+class TestFeedNeverLoadsAfterLogin:
+    """The post-submit feed wait warns once, then re-raises (issue #2951)."""
+
+    @pytest.mark.parametrize("message,expected", [
+        ("Message: Finding Username Field", True),
+        ("Message: Waiting for Feed to load after login", True),
+        ("Message: Finding Password Field", False),
+    ])
+    def test_is_login_timeout_markers(self, message, expected):
+        from selenium.common import TimeoutException
+
+        from cqc_lem.utilities.linkedin.helper import is_login_timeout
+        assert is_login_timeout(TimeoutException(message)) is expected
+
+    def test_feed_timeout_warns_and_reraises(self):
+        from selenium.common import TimeoutException
+
+        from cqc_lem.utilities.linkedin.helper import login_to_linkedin
+        driver = MagicMock()
+        driver.current_url = "https://www.linkedin.com/login"
+        driver.find_element.return_value.text = "Welcome back"
+        wait = _make_wait()
+
+        def until(_cond, message=""):
+            if "Feed to load" in message:
+                raise TimeoutException(f"Message: {message}")
+            return MagicMock()
+
+        wait.until.side_effect = until
+        with patch(f"{_MODULE}.get_cookies", return_value=None), \
+             patch(f"{_MODULE}.load_cookies"), \
+             patch(f"{_MODULE}.get_visible_element_wait_retry", return_value=MagicMock()), \
+             patch(f"{_MODULE}.time.sleep"), \
+             patch(f"{_MODULE}.log_warning") as warn:
+            with pytest.raises(TimeoutException):
+                login_to_linkedin(driver, wait, "user@e.com", "pw")
+        assert any("Feed never loaded after login submit" in c.args[0] for c in warn.call_args_list)

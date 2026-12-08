@@ -109,6 +109,7 @@ class TestCleanStaleInvites:
 
     @pytest.mark.parametrize("message,expect_error", [
         ("Message: Finding Username Field", False),
+        ("Message: Waiting for Feed to load after login", False),
         ("Message: Finding Password Field", True),
     ])
     def test_login_form_timeout_is_debug_other_timeouts_still_error(self, message, expect_error):
