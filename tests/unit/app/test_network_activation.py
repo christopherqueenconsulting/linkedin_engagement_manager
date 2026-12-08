@@ -448,6 +448,27 @@ class TestEmptyFunnelScanIsNotAWarning:
                    for call in warn.call_args_list)
 
 
+class TestFeedTimeoutAfterLoginIsNotASecondWarning:
+    """`login_to_linkedin` warns where it detects the feed miss (#2952); this lane stays quiet."""
+
+    def test_feed_timeout_after_login_is_debug_and_engagers_still_file(self):
+        from selenium.common.exceptions import TimeoutException
+        with patch(f"{_OUT}.log_warning") as warn, \
+             patch(f"{_OUT}.track_outreach_funnel_scan"):
+            _out, insert = _scan_funnel(
+                roster=[_roster()], engagers=[_engager(degree="2nd")],
+                profile_exc=TimeoutException("Message: Waiting for Feed to load after login"))
+        warn.assert_not_called()
+        assert insert.call_count == 1
+
+    def test_other_timeouts_still_warn(self):
+        from selenium.common.exceptions import TimeoutException
+        with patch(f"{_OUT}.log_warning") as warn, \
+             patch(f"{_OUT}.track_outreach_funnel_scan"):
+            _scan_funnel(roster=[_roster()], profile_exc=TimeoutException("Message: other"))
+        assert warn.call_count == 1
+
+
 class TestTabCrashEndsTheRosterWalk:
     """A crashed tab ends the roster walk on ONE warning (issue #2321).
 

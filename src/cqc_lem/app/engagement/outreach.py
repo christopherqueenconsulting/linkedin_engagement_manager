@@ -264,6 +264,7 @@ from cqc_lem.utilities.linkedin.helper import (
     clean_person_name,
     get_linkedin_profile_from_url,
     is_first_degree,
+    is_login_timeout,
     load_profile_for_user,
     login_to_linkedin,
 )
@@ -4146,6 +4147,12 @@ def scan_outreach_funnel_targets(self, user_id: int, max_new: int = None):
                 # navigation); a second warning here double-files the same occurrence (issue #2321,
                 # same rule as process_user_followups' tab-crash branch).
                 log_debug("Browser tab crashed while starting outreach funnel sourcing; using post "
+                          "engagers only", exc=e, user_id=user_id,
+                          task_name="scan_outreach_funnel_targets", action_type="outreach_funnel")
+            elif is_login_timeout(e):
+                # login_to_linkedin already warned with the page snippet where it detected the
+                # miss; a second warning here re-files the same event.
+                log_debug("Roster sourcing skipped — feed did not load after login; using post "
                           "engagers only", exc=e, user_id=user_id,
                           task_name="scan_outreach_funnel_targets", action_type="outreach_funnel")
             else:
