@@ -84,7 +84,11 @@ from cqc_lem.utilities.linkedin.company_page_inviter import (
     automate_invitations,
     plan_daily_invites,
 )
-from cqc_lem.utilities.linkedin.helper import is_first_degree, login_to_linkedin
+from cqc_lem.utilities.linkedin.helper import (
+    is_first_degree,
+    is_login_timeout,
+    login_to_linkedin,
+)
 from cqc_lem.utilities.linkedin.rate_limit import (
     INVITE_HOLD_DEFAULT_SECONDS,
     LinkedInChallengeUnsolved,
@@ -182,9 +186,9 @@ def clean_stale_invites(self, user_id: int):
                   "withdrawn_today": plan["withdrawn_today"],
                   "threshold_days": plan["threshold_days"]}
     except TimeoutException as e:
-        if "Finding Username Field" not in str(e):
-            # Only the login-form miss has already warned (helper.login_to_linkedin, #1908); any
-            # other timeout is unwarned, so it must still file an error.
+        if not is_login_timeout(e):
+            # Only the login-form / post-login feed misses have already warned
+            # (helper.login_to_linkedin); any other timeout is unwarned, so it must still file an error.
             log_error("Error while withdrawing stale invites", exc=e, user_id=user_id,
                       task_name=task_name, action_type="invite")
         else:
@@ -2102,10 +2106,10 @@ def automate_invites_to_company_page_for_user(self, user_id: int):
         report = {"status": INVITE_STATUS_RATE_LIMITED, "cap": plan["cap"],
                   "sent_today": plan["sent_today"]}
     except TimeoutException as e:
-        if "Finding Username Field" not in str(e):
-            # Only the login-form miss has already warned (helper.login_to_linkedin, #1908); any
-            # other timeout (password field, credits counter, invite modal) is unwarned, so it
-            # must still file an error.
+        if not is_login_timeout(e):
+            # Only the login-form / post-login feed misses have already warned
+            # (helper.login_to_linkedin); any other timeout (password field, credits counter,
+            # invite modal) is unwarned, so it must still file an error.
             log_error("Error while inviting to company page", exc=e, user_id=user_id,
                       task_name=task_name, action_type="company_invite")
         else:
