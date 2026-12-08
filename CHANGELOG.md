@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.234.3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.2...v0.234.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* **errors:** Feed-load timeout after login warns at source, DEBUG in callers (closes [#2953](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2953)) ([#2954](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2954)) ([87955c1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/87955c15ff2bfda121ed396a2caf78850d639c2e))
+* **errors:** warn at source when Feed never loads after login, DEBUG in callers (closes [#2953](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2953)) ([87955c1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/87955c15ff2bfda121ed396a2caf78850d639c2e))
+* **errors:** warn once when feed never loads after login (closes [#2951](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2951)) ([#2956](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2956)) ([e6e00eb](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/e6e00eb0cb367e0158402b96aa55ec2c05b5c683))
+* **errors:** warn once when feed never loads after login, defer stale-invite lanes (closes [#2951](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2951)) ([e6e00eb](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/e6e00eb0cb367e0158402b96aa55ec2c05b5c683))
+* **errors:** warn once where post-login Feed wait times out (closes [#2952](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2952)) ([#2955](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2955)) ([8eac425](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/8eac4252c90fd1fab2478fd0463213fcfdbce529))
+* **errors:** warn once where the post-login Feed wait times out (closes [#2952](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2952)) ([8eac425](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/8eac4252c90fd1fab2478fd0463213fcfdbce529))
+* **proxy:** rotate exit-geo lookup across free providers (closes [#2948](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2948)) ([#2949](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2949)) ([46c7399](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/46c7399e2d56714032dbc234b6a4acfc97d02f33))
+
 ## [0.234.2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.1...v0.234.2) (2026-12-07)
 
 
