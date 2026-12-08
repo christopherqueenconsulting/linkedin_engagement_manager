@@ -215,6 +215,13 @@ class TestLoginFormTimeout:
         err.assert_not_called()
         dbg.assert_called_once()
 
+    def test_feed_timeout_after_login_is_debug_not_error(self):
+        """#2953: the Feed wait after submit is warned at the source too."""
+        from selenium.common.exceptions import TimeoutException
+        err, dbg = self._run(TimeoutException("Message: Waiting for Feed to load after login"))
+        err.assert_not_called()
+        dbg.assert_called_once()
+
     def test_other_timeout_still_errors(self):
         from selenium.common.exceptions import TimeoutException
         err, dbg = self._run(TimeoutException("Finding Password Field"))

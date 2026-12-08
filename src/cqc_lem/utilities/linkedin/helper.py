@@ -622,6 +622,20 @@ def _persist_session_cookies(driver: WebDriver, user_email: str) -> bool:
     return True
 
 
+LOGIN_FEED_TIMEOUT_MESSAGE = "Waiting for Feed to load after login"
+
+
+def is_login_timeout(exc: BaseException) -> bool:
+    """True for a login timeout `login_to_linkedin` already warned about where it happened.
+
+    Covers the login form never rendering and the Feed never loading after submit.
+    """
+    if not isinstance(exc, TimeoutException):
+        return False
+    text = str(exc)
+    return "Finding Username Field" in text or LOGIN_FEED_TIMEOUT_MESSAGE in text
+
+
 def login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, user_password: str,
                       measurement_only: bool = False) -> bool:
     """Sign `driver` in — stored cookies first, a credential login only if they no longer authenticate.
@@ -1033,7 +1047,14 @@ def login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, u
             "LinkedIn is rate-limiting this session (HTTP 429) even after a fresh login. "
             "Backing off — reduce automation frequency and retry later.")
 
-    wait.until(EC.title_contains("Feed"), "Waiting for Feed to load after login")
+    try:
+        wait.until(EC.title_contains("Feed"), LOGIN_FEED_TIMEOUT_MESSAGE)
+    except TimeoutException:
+        # Warn where it is detected, with what was on screen; callers re-report at DEBUG
+        # (`is_login_timeout`) so one failed login files ONE grouped issue (#2953).
+        log_warning("Feed never loaded after login submit",
+                    action_type="login", url=driver.current_url, page_snippet=_page_body(driver)[:300])
+        raise
 
     if _is_logged_in(driver.current_url):
         log_info("Login successful!")

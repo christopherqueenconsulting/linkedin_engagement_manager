@@ -405,6 +405,41 @@ class TestLoginToLinkedinCookiePath:
         assert kwargs.get("url") == "https://www.linkedin.com/login"
         assert "security check" in kwargs.get("page_snippet", "")
 
+    def test_feed_timeout_after_login_warns_and_reraises(self):
+        """#2953: Feed title never appears after submit — warn once with the page, re-raise."""
+        from selenium.common.exceptions import TimeoutException
+
+        from cqc_lem.utilities.linkedin.helper import is_login_timeout, login_to_linkedin
+
+        driver = _make_driver("https://www.linkedin.com/login")
+        driver.find_element.return_value.text = "Something odd"
+        wait = _make_wait()
+
+        def _until(cond, message=""):
+            if "Feed" in message:
+                raise TimeoutException(message)
+
+        wait.until.side_effect = _until
+
+        with patch(f"{_MODULE}.get_cookies", return_value=None), \
+             patch(f"{_MODULE}.load_cookies"), \
+             patch(f"{_MODULE}.store_cookies"), \
+             patch(f"{_MODULE}.time.sleep"), \
+             patch(f"{_MODULE}.get_visible_element_wait_retry"), \
+             patch(f"{_MODULE}.log_warning") as mock_warn, \
+             pytest.raises(TimeoutException) as ei:
+            login_to_linkedin(driver, wait, "user@e.com", "pw")
+
+        assert is_login_timeout(ei.value)
+        assert any("Feed never loaded" in c.args[0] for c in mock_warn.call_args_list)
+
+    def test_is_login_timeout_rejects_other_errors(self):
+        from selenium.common.exceptions import TimeoutException
+
+        from cqc_lem.utilities.linkedin.helper import is_login_timeout
+        assert not is_login_timeout(TimeoutException("Finding Password Field"))
+        assert not is_login_timeout(ValueError("Finding Username Field"))
+
 
 @pytest.mark.unit
 class TestSolveArkoseChallenge:
