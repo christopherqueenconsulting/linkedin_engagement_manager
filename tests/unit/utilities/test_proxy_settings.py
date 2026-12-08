@@ -4,7 +4,6 @@ import socket
 from unittest.mock import MagicMock, patch
 
 import pytest
-import requests
 
 from cqc_lem.utilities import proxy_settings as ps
 
@@ -135,65 +134,30 @@ class TestHaversine:
         assert 285 < ps.haversine_km(30.2672, -97.7431, 32.7767, -96.7970) < 300
 
 
-def _response(status=200, payload=None, json_error=None):
-    resp = MagicMock()
-    resp.status_code = status
-    if json_error:
-        resp.json.side_effect = json_error
-    else:
-        resp.json.return_value = payload
-    return resp
-
-
 class TestLookupExitGeo:
-    def test_ipapi_shape_through_the_proxy(self, monkeypatch):
+    """`lookup_exit_geo` only reads the environment; the rotation itself is `test_proxy_geo.py`."""
+
+    _GEO = ps.ExitGeo(city="Austin", country="US", latitude=30.2, longitude=-97.7)
+
+    def test_defaults_and_return_value(self, monkeypatch):
         monkeypatch.delenv("PROXY_GEO_LOOKUP_URL", raising=False)
-        payload = {"city": "Austin", "country_code": "US", "country": "US",
-                   "latitude": 30.2, "longitude": -97.7}
-        with patch.object(ps.requests, "get", return_value=_response(payload=payload)) as get:
-            geo = ps.lookup_exit_geo(_URL)
-        assert geo == ps.ExitGeo(city="Austin", country="US", latitude=30.2, longitude=-97.7)
-        args, kwargs = get.call_args
-        assert args[0] == "https://ipapi.co/json/"
-        assert kwargs["proxies"] == {"http": _URL, "https": _URL}
-        assert kwargs["timeout"] == 5.0 and kwargs["allow_redirects"] is False
+        monkeypatch.delenv("PROXY_GEO_TIMEOUT_SECONDS", raising=False)
+        with patch.object(ps.proxy_geo, "lookup", return_value=self._GEO) as lookup:
+            assert ps.lookup_exit_geo(_URL) == self._GEO
+        lookup.assert_called_once_with(_URL, timeout=5.0, override_url=None)
 
-    def test_ip_api_shape_and_configured_endpoint(self, monkeypatch):
-        monkeypatch.setenv("PROXY_GEO_LOOKUP_URL", "http://ip-api.com/json")
+    def test_override_and_timeout_are_read_at_call_time(self, monkeypatch):
+        monkeypatch.setenv("PROXY_GEO_LOOKUP_URL", "  http://ip-api.com/json  ")
         monkeypatch.setenv("PROXY_GEO_TIMEOUT_SECONDS", "2.5")
-        payload = {"city": "Leeds", "countryCode": "GB", "lat": "53.8", "lon": "-1.5"}
-        with patch.object(ps.requests, "get", return_value=_response(payload=payload)) as get:
-            geo = ps.lookup_exit_geo(_URL)
-        assert geo == ps.ExitGeo(city="Leeds", country="GB", latitude=53.8, longitude=-1.5)
-        assert get.call_args[0][0] == "http://ip-api.com/json"
-        assert get.call_args[1]["timeout"] == 2.5
-
-    def test_socks5_resolves_dns_at_the_exit(self):
-        url = "socks5://u:p@proxy.example.net:1080"
-        with patch.object(ps.requests, "get", return_value=_response(payload={})) as get:
-            ps.lookup_exit_geo(url)
-        assert get.call_args[1]["proxies"]["https"] == "socks5h://u:p@proxy.example.net:1080"
-
-    @pytest.mark.parametrize("response", [
-        _response(status=429, payload={}),
-        _response(payload={"error": True, "reason": "RateLimited"}),
-        _response(payload=["not", "a", "dict"]),
-        _response(payload={"ip": "1.2.3.4"}),
-        _response(json_error=ValueError("not json")),
-    ])
-    def test_unreadable_answer_is_unknown(self, response):
-        with patch.object(ps.requests, "get", return_value=response):
+        with patch.object(ps.proxy_geo, "lookup", return_value=None) as lookup:
             assert ps.lookup_exit_geo(_URL) is None
+        lookup.assert_called_once_with(_URL, timeout=2.5, override_url="http://ip-api.com/json")
 
-    def test_network_failure_is_unknown(self):
-        with patch.object(ps.requests, "get", side_effect=requests.ConnectionError(_URL)):
-            assert ps.lookup_exit_geo(_URL) is None
-
-    def test_non_numeric_coordinates_are_dropped(self):
-        payload = {"city": "Austin", "country_code": "US", "latitude": "nan", "longitude": "x"}
-        with patch.object(ps.requests, "get", return_value=_response(payload=payload)):
-            geo = ps.lookup_exit_geo(_URL)
-        assert geo.city == "Austin" and geo.latitude is None and geo.longitude is None
+    def test_a_blank_override_is_no_override(self, monkeypatch):
+        monkeypatch.setenv("PROXY_GEO_LOOKUP_URL", "   ")
+        with patch.object(ps.proxy_geo, "lookup", return_value=None) as lookup:
+            ps.lookup_exit_geo(_URL)
+        assert lookup.call_args.kwargs["override_url"] is None
 
 
 class TestRunProxyTest:

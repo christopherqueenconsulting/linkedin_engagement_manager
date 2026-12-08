@@ -6,8 +6,8 @@ Three jobs, all for `/api/user/proxy*`:
   never hand-assembles one, and refuse anything that could not be a public proxy.
 * **Test** it: the existing `egress_probe.probe_proxy` proves the proxy is reachable and accepts the
   credentials, then ONE small request through the proxy to an IP-geolocation endpoint
-  (`PROXY_GEO_LOOKUP_URL`, never LinkedIn) reads where the exit IP is. The geo half fails OPEN to
-  unknown: a far or unknown exit is a warning for the user, never a block.
+  (rotated across free providers by `proxy_geo`, never LinkedIn) reads where the exit IP is. The
+  geo half fails OPEN to unknown: a far or unknown exit is a warning for the user, never a block.
 * **Bound** how often a user may run that test (`claim_proxy_test`, Redis, fails open).
 
 Nothing here returns a username or password. The provider shown in the SPA is read from the
@@ -19,13 +19,12 @@ import math
 import os
 import re
 import socket
-from dataclasses import dataclass
 from typing import Optional
 from urllib.parse import quote, urlparse
 
-import requests
-
+from cqc_lem.utilities import proxy_geo
 from cqc_lem.utilities.logger import log_debug, log_warning
+from cqc_lem.utilities.proxy_geo import ExitGeo
 
 PROXY_PROTOCOLS = ("http", "https", "socks5")
 # The encrypted envelope of a URL this long still fits users.proxy_url (VARCHAR(500)):
@@ -36,7 +35,6 @@ _LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
 DEFAULT_PROXY_SIGNUP_URL = "https://bestproxy.com/"
 DEFAULT_PROXY_PROVIDER_NAME = "BestProxy"
-DEFAULT_GEO_LOOKUP_URL = "https://ipapi.co/json/"
 DEFAULT_NEAR_HOME_KM = 150.0
 DEFAULT_GEO_TIMEOUT_SECONDS = 5.0
 DEFAULT_TEST_MAX_PER_HOUR = 6
@@ -46,16 +44,6 @@ _EARTH_RADIUS_KM = 6371.0088
 
 class ProxyInputError(ValueError):
     """The proxy fields cannot make a usable public proxy URL. The message is safe to show."""
-
-
-@dataclass(frozen=True)
-class ExitGeo:
-    """Where a proxy's exit IP is, as the geolocation endpoint reported it."""
-
-    city: Optional[str]
-    country: Optional[str]
-    latitude: Optional[float]
-    longitude: Optional[float]
 
 
 def proxy_signup_url() -> str:
@@ -178,25 +166,13 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * _EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(a)))
 
 
-def _as_float(value: object) -> Optional[float]:
-    try:
-        number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
-
-
-def _requests_proxy_url(proxy_url: str) -> str:
-    """socks5 resolves the lookup host at the proxy (`socks5h`), so DNS leaves from the exit too."""
-    return "socks5h" + proxy_url[len("socks5"):] if proxy_url.startswith("socks5://") else proxy_url
-
-
 def lookup_exit_geo(proxy_url: str) -> Optional[ExitGeo]:
-    """Ask the IP-geolocation endpoint, THROUGH the proxy, where the proxy's exit IP is.
+    """Ask a free IP-geolocation endpoint, THROUGH the proxy, where the proxy's exit IP is.
 
-    One GET to `PROXY_GEO_LOOKUP_URL` (default ipapi.co JSON), bounded by
-    `PROXY_GEO_TIMEOUT_SECONDS`, never to LinkedIn. Understands ipapi.co (`latitude`/`country_code`)
-    and ip-api.com (`lat`/`countryCode`) field names.
+    Rotates across the keyless providers in `proxy_geo.PROVIDERS` so no single one is exhausted,
+    skipping any that is cooling down after a 429. `PROXY_GEO_LOOKUP_URL`, when set, is tried
+    FIRST. Each attempt is bounded by `PROXY_GEO_TIMEOUT_SECONDS`, and a lookup makes at most
+    `proxy_geo.MAX_ATTEMPTS` of them. Never to LinkedIn.
 
     Args:
         proxy_url: The user's decrypted proxy URL.
@@ -204,34 +180,11 @@ def lookup_exit_geo(proxy_url: str) -> Optional[ExitGeo]:
     Returns:
         The exit location, or None when it cannot be read: unknown is the answer, not an error.
     """
-    endpoint = (os.getenv("PROXY_GEO_LOOKUP_URL") or "").strip() or DEFAULT_GEO_LOOKUP_URL
-    timeout = _env_float("PROXY_GEO_TIMEOUT_SECONDS", DEFAULT_GEO_TIMEOUT_SECONDS)
-    route = _requests_proxy_url(proxy_url)
-    try:
-        response = requests.get(endpoint, proxies={"http": route, "https": route}, timeout=timeout,
-                                allow_redirects=False,
-                                headers={"Accept": "application/json", "User-Agent": "lem-proxy-check"})
-        if response.status_code != 200:
-            log_debug("Proxy exit geo lookup answered non-200", http_status=response.status_code)
-            return None
-        data = response.json()
-    except Exception as e:
-        # The probe already proved the proxy works; an unreadable exit location is unknown, and
-        # the class name is all that is logged because the exception text can carry the proxy URL.
-        log_debug(f"Proxy exit geo lookup failed: {type(e).__name__}")
-        return None
-    if not isinstance(data, dict) or data.get("error"):
-        return None
-    country = data.get("country_code") or data.get("countryCode") or data.get("country")
-    geo = ExitGeo(
-        city=str(data["city"])[:100] if data.get("city") else None,
-        country=str(country)[:64] if country else None,
-        latitude=_as_float(data.get("latitude", data.get("lat"))),
-        longitude=_as_float(data.get("longitude", data.get("lon"))),
+    return proxy_geo.lookup(
+        proxy_url,
+        timeout=_env_float("PROXY_GEO_TIMEOUT_SECONDS", DEFAULT_GEO_TIMEOUT_SECONDS),
+        override_url=(os.getenv("PROXY_GEO_LOOKUP_URL") or "").strip() or None,
     )
-    if geo.city is None and geo.country is None and geo.latitude is None:
-        return None
-    return geo
 
 
 def run_proxy_test(proxy_url: str, home: Optional[tuple]) -> dict:
