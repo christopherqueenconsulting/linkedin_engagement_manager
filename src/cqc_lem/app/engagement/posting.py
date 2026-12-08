@@ -195,7 +195,7 @@ from cqc_lem.utilities.linkedin.composer import (
     _type_and_submit_reply,
     comment_author_identity,
 )
-from cqc_lem.utilities.linkedin.helper import can_open_dm_thread, is_first_degree
+from cqc_lem.utilities.linkedin.helper import can_open_dm_thread, is_first_degree, is_login_timeout
 from cqc_lem.utilities.linkedin.member_post_analytics import (
     fetch_member_post_analytics,
     get_member_post_analytics_access_token,
@@ -657,7 +657,7 @@ def auto_scrape_post_stats(self, user_id: int) -> str:
             return lane_result(landed_or_no_op(api_captured),
                                "Skipped browser fallback — proxy tunnel failed" if api_captured else
                                "Skipped — proxy tunnel failed")
-        if isinstance(e, TimeoutException) and "Finding Username Field" in str(e):
+        if is_login_timeout(e):
             # DEBUG: `login_to_linkedin` already warned with the page it saw; an ERROR here filed a
             # second `$exception` for the same event, and the next beat retries (#2877).
             log_debug("Post stats scrape skipped — LinkedIn login did not complete", exc=e,
@@ -2592,7 +2592,7 @@ def _run_comment_outcomes_sweep(user_id: int) -> str:
     except Exception as e:
         # A tab that crashed on the first login navigation was already warned about by
         # `get_current_profile`; this wrapper only notes it, as the follow-up sweep does (#2393).
-        if isinstance(e, TimeoutException) and "Finding Username Field" in str(e):
+        if is_login_timeout(e):
             # `login_to_linkedin` already warned where the login form never rendered; an ERROR here
             # files a second ungrouped `$exception`, and the next beat retries (#2898).
             log_debug("Comment outcome sweep skipped — LinkedIn login did not complete",
