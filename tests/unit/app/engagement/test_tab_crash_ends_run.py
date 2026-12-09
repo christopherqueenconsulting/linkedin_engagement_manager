@@ -427,6 +427,17 @@ class TestAppreciationDms:
         assert "login did not complete" in debug.call_args.args[0]
         self.lane_error.assert_not_called()
 
+    def test_a_proxy_auth_failure_at_login_warns_once_not_errors(self):
+        exc = WebDriverException("Message: unknown error: net::ERR_PROXY_AUTH_UNSUPPORTED")
+        with ExitStack() as es:
+            warn = es.enter_context(patch(f"{_OUT}.log_warning"))
+            result = self._run(es, login={"side_effect": exc})
+        assert result["status"] == "error"
+        assert "proxy failure" in result["message"]
+        warn.assert_called_once()
+        self.lane_error.assert_not_called()
+        self.quit.assert_called_once()
+
     def test_a_mid_scan_timeout_is_still_an_error(self):
         from selenium.common.exceptions import TimeoutException
 

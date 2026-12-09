@@ -2164,6 +2164,14 @@ def automate_appreciation_dms_for_user(self, user_id: int, loop_for_duration: in
         if note_tab_crash(e, task_name="automate_appreciation_dms_for_user", user_id=user_id,
                           action_type="dm"):
             message = "Appreciation DMs stopped — the browser tab crashed"
+        elif is_proxy_tunnel_failure(e):
+            # The proxy refused or could not tunnel the login navigation (#2587, #2962): transient,
+            # nothing reached LinkedIn, the next cycle retries. This task logs in directly, so
+            # nothing upstream has warned — once here, escalating only on repeat.
+            log_warning("Appreciation DMs skipped — proxy could not carry the session", exc=e,
+                        user_id=user_id, task_name="automate_appreciation_dms_for_user",
+                        action_type="dm")
+            message = f"Appreciation DMs skipped — proxy failure: {e}"
         elif isinstance(e, TimeoutException) and not login_done:
             # Login form never rendered; `login_to_linkedin` already warned with the page
             # snippet (#1908). A second warning/error re-files the same event (#2860). The
