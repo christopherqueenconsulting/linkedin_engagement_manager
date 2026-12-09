@@ -123,6 +123,7 @@ from cqc_lem.utilities.selenium_util import (
     find_deep_elements,
     find_first,
     get_driver_wait_pair,
+    is_proxy_tunnel_failure,
     quit_gracefully,
 )
 
@@ -1717,7 +1718,14 @@ def invite_to_connect_now(user_id: int, profile_url: str, message: str = None,
         # A DEMO_MODE refusal (#2372) likewise goes to the caller, which holds the row at 'pending'.
         raise
     except Exception as e:
-        log_error("Error while inviting to connect", exc=e, user_id=user_id, action_type="invite_connect")
+        if is_proxy_tunnel_failure(e):
+            # The proxy could not carry the navigation (#2587, #2960): transient, nothing reached
+            # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
+            log_warning("Error while inviting to connect — proxy failed", exc=e, user_id=user_id,
+                        action_type="invite_connect")
+        else:
+            log_error("Error while inviting to connect", exc=e, user_id=user_id,
+                      action_type="invite_connect")
         result = f"Error while inviting to connect: {e}"
         insert_new_log(user_id=user_id, action_type=LogActionType.INVITE,
                        result=LogResultType.FAILURE, post_url=profile_url, message=str(e))
