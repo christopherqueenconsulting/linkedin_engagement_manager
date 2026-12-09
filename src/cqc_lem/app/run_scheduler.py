@@ -1741,7 +1741,9 @@ def _reschedule_pending_editions_forward(user_id: int, editions: list, now: date
     slots = upcoming_publish_slots(settings.get("publish_day", 1), settings.get("publish_hour", 9),
                                    settings.get("cadence", "weekly"), now, tz, now, len(editions))
     moved = 0
-    for e, slot in zip(editions, slots):
+    # Latest first: shifting forward, an earlier edition's new slot is often a later edition's
+    # current one, and `uq_user_slot` (user_id, scheduled_for) rejects landing on it before it leaves.
+    for e, slot in reversed(list(zip(editions, slots))):
         if e.get("scheduled_for") != slot and update_newsletter_edition(
                 e["id"], user_id, scheduled_for=slot):
             moved += 1

@@ -113,6 +113,21 @@ class TestRescheduleForward:
         moves = {c.args[0]: c.kwargs["scheduled_for"] for c in upd.call_args_list}
         assert moves == {3: slots[0], 4: slots[1]}          # order preserved
 
+    def test_moves_latest_first_so_a_slot_is_vacated_before_it_is_taken(self):
+        from cqc_lem.app import run_scheduler as rs
+        # Edition 3 is due to land on the slot edition 4 still holds (uq_user_slot would reject it).
+        editions = [{"id": 3, "scheduled_for": datetime(2026, 7, 21, 13, 0)},
+                    {"id": 4, "scheduled_for": datetime(2026, 7, 30, 13, 0)}]
+        slots = [datetime(2026, 7, 30, 13, 0), datetime(2026, 8, 6, 13, 0)]
+        with patch(f"{_DB}.get_newsletter_settings",
+                   return_value={"publish_day": 1, "publish_hour": 9, "cadence": "weekly"}), \
+             patch(f"{_DB}.get_user_timezone", return_value="America/New_York"), \
+             patch(f"{_NL}.upcoming_publish_slots", return_value=slots), \
+             patch(f"{_DB}.update_newsletter_edition", return_value=True) as upd:
+            moved = rs._reschedule_pending_editions_forward(1, editions, datetime(2026, 7, 23, 3, 0))
+        assert moved == 2
+        assert [c.args[0] for c in upd.call_args_list] == [4, 3]
+
     def test_skips_editions_already_on_their_slot(self):
         from cqc_lem.app import run_scheduler as rs
         editions = [{"id": 3, "scheduled_for": datetime(2026, 7, 30, 13, 0)}]  # already == slot
