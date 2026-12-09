@@ -87,6 +87,7 @@ from cqc_lem.utilities.linkedin.company_page_inviter import (
 from cqc_lem.utilities.linkedin.helper import (
     is_first_degree,
     is_login_timeout,
+    is_proxy_transport_error,
     login_to_linkedin,
 )
 from cqc_lem.utilities.linkedin.rate_limit import (
@@ -2117,8 +2118,14 @@ def automate_invites_to_company_page_for_user(self, user_id: int):
                       user_id=user_id, task_name=task_name, action_type="company_invite")
         report = {"status": INVITE_STATUS_FAILED, "cap": plan["cap"], "sent_today": plan["sent_today"]}
     except Exception as e:
-        log_error("Error while inviting to company page", exc=e, user_id=user_id,
-                  task_name=task_name, action_type="company_invite")
+        if is_proxy_transport_error(e):
+            # The account's own proxy refused Chrome (#2963): the fix is on the proxy, not in code.
+            log_warning("Company page invites skipped — the browser could not use the account's "
+                        "proxy", exc=e, user_id=user_id, task_name=task_name,
+                        action_type="company_invite")
+        else:
+            log_error("Error while inviting to company page", exc=e, user_id=user_id,
+                      task_name=task_name, action_type="company_invite")
         report = {"status": INVITE_STATUS_FAILED, "cap": plan["cap"], "sent_today": plan["sent_today"]}
     finally:
         quit_gracefully(driver)
