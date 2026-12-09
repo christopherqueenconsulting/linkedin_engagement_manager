@@ -55,6 +55,7 @@ from cqc_lem.utilities.selenium_util import (
     find_first,
     get_elements_as_list_wait_stale,
     getText,
+    is_proxy_tunnel_failure,
     quit_gracefully,
 )
 
@@ -344,6 +345,11 @@ def auto_publish_edition(self, edition_id: int):
             # hourly beat retries it (#2905).
             log_debug(f"Newsletter edition {edition_id} publish skipped — LinkedIn login did not complete",
                       exc=e, user_id=user_id, task_name="auto_publish_edition", edition_id=edition_id)
+        elif is_proxy_tunnel_failure(e):
+            # `get_current_profile` already warned where it detected the proxy tunnel failure
+            # (#2937); the status is untouched so the next hourly beat retries (#2959).
+            log_debug(f"Newsletter edition {edition_id} publish skipped — proxy tunnel failed",
+                      exc=e, user_id=user_id, task_name="auto_publish_edition", edition_id=edition_id)
         else:
             log_error("Error getting profile for newsletter edition", exc=e, user_id=user_id,
                       task_name="auto_publish_edition")
@@ -375,7 +381,13 @@ def auto_publish_edition(self, edition_id: int):
                       failed_step=failed_step)
             mark_edition_failed(edition_id)
     except Exception as e:
-        log_error("Newsletter edition publish error", exc=e, user_id=user_id, task_name="auto_publish_edition")
+        if is_proxy_tunnel_failure(e):
+            # The account's proxy dropped mid-publish (#2959): a proxy fact, not a code defect.
+            log_warning("Newsletter edition publish interrupted — proxy tunnel failed", exc=e,
+                        user_id=user_id, task_name="auto_publish_edition", edition_id=edition_id)
+        else:
+            log_error("Newsletter edition publish error", exc=e, user_id=user_id,
+                      task_name="auto_publish_edition")
         mark_edition_failed(edition_id)
         return lane_result(TaskOutcome.FAILED, f"Newsletter edition error: {e}", cause=e)
     finally:
