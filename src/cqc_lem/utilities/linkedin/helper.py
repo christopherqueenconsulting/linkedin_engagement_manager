@@ -636,6 +636,22 @@ def is_login_timeout(exc: BaseException) -> bool:
     return "Finding Username Field" in text or LOGIN_FEED_TIMEOUT_MESSAGE in text
 
 
+_PROXY_TRANSPORT_ERRORS = ("ERR_PROXY_AUTH_UNSUPPORTED", "ERR_PROXY_CONNECTION_FAILED",
+                           "ERR_TUNNEL_CONNECTION_FAILED")
+
+
+def is_proxy_transport_error(exc: BaseException) -> bool:
+    """True when Chrome could not use the account's own proxy (`net::ERR_PROXY_*`, tunnel failure).
+
+    A fact about the user's proxy, not about LinkedIn or the page being driven, so a lane reports
+    it once as a degraded session instead of filing a code defect.
+    """
+    if not isinstance(exc, WebDriverException):
+        return False
+    text = str(exc)
+    return any(code in text for code in _PROXY_TRANSPORT_ERRORS)
+
+
 def login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, user_password: str,
                       measurement_only: bool = False) -> bool:
     """Sign `driver` in — stored cookies first, a credential login only if they no longer authenticate.

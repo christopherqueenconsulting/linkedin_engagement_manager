@@ -653,6 +653,25 @@ class TestInviteTask:
         warn.assert_not_called()
         assert track.call_args[0][1]["status"] == INVITE_STATUS_FAILED
 
+    def test_a_proxy_transport_error_warns_once_and_is_not_an_error(self):
+        """#2963: Chrome refusing the account's own proxy is a proxy fact, not a code defect."""
+        from selenium.common.exceptions import WebDriverException
+
+        from cqc_lem.utilities.linkedin.company_page_inviter import INVITE_STATUS_FAILED
+        _, quit_driver, _, err, warn, track = self._run_raising(
+            batch_exc=WebDriverException("unknown error: net::ERR_PROXY_AUTH_UNSUPPORTED"))
+        err.assert_not_called()
+        warn.assert_called_once()
+        quit_driver.assert_called_once()
+        assert track.call_args[0][1]["status"] == INVITE_STATUS_FAILED
+
+    def test_a_non_proxy_webdriver_error_is_still_an_error(self):
+        from selenium.common.exceptions import WebDriverException
+        _, _, _, err, warn, _ = self._run_raising(
+            batch_exc=WebDriverException("unknown error: net::ERR_NAME_NOT_RESOLVED"))
+        err.assert_called_once()
+        warn.assert_not_called()
+
     def test_any_other_session_failure_is_still_an_error_and_session_failed(self):
         from cqc_lem.utilities.linkedin.company_page_inviter import INVITE_STATUS_SESSION_FAILED
         _, _, _, err, warn, track = self._run_raising(session_exc=RuntimeError("grid full"))
