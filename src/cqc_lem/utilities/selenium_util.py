@@ -174,7 +174,9 @@ def note_tab_crash(exc: BaseException, *, task_name: str, crash_logged_upstream:
 # (issue #2587): the proxy answered, so nothing was sent to LinkedIn, and the provider's exit nodes
 # churn. A single occurrence ends the run like any transient and the next scheduled run retries, so
 # it is a WARNING that escalates only if it recurs, not an immediate `$exception`.
-_PROXY_TUNNEL_MARKERS = ("err_tunnel_connection_failed",)
+# `err_proxy_auth_unsupported` (issue #2964) is the same fault seen from the other end: the proxy
+# answered the navigation with an auth challenge Chrome cannot satisfy, so nothing reached LinkedIn.
+_PROXY_TUNNEL_MARKERS = ("err_tunnel_connection_failed", "err_proxy_auth_unsupported")
 
 
 def is_proxy_tunnel_failure(exc: BaseException) -> bool:

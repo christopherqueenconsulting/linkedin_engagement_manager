@@ -76,6 +76,10 @@ class TestIsProxyTunnelFailure:
         exc = WebDriverException("Message: unknown error: net::ERR_TUNNEL_CONNECTION_FAILED")
         assert is_proxy_tunnel_failure(exc) is True
 
+    def test_a_proxy_auth_unsupported_failure_matches(self):
+        exc = WebDriverException("Message: unknown error: net::ERR_PROXY_AUTH_UNSUPPORTED")
+        assert is_proxy_tunnel_failure(exc) is True
+
     @pytest.mark.parametrize("exc", [WebDriverException("tab crashed"),
                                      ValueError("ERR_TUNNEL_CONNECTION_FAILED")])
     def test_other_failures_do_not_match(self, exc):
