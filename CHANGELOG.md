@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.234.4](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.3...v0.234.4) (2026-12-09)
+
+
+### Bug Fixes
+
+* **errors:** proxy auth-unsupported at login warns once (closes [#2962](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2962)) ([#2967](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2967)) ([79ba5cb](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/79ba5cb791d8bf3ec825bd7c708143e081594c51))
+* **errors:** proxy auth-unsupported at login warns once, not an exception (closes [#2962](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2962)) ([79ba5cb](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/79ba5cb791d8bf3ec825bd7c708143e081594c51))
+* **errors:** treat ERR_PROXY_AUTH_UNSUPPORTED as a proxy fault (closes [#2964](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2964)) ([#2965](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2965)) ([7d13191](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/7d131910c11c6634a0d8aaec64a47dc1ec4de26c))
+* **errors:** treat ERR_PROXY_AUTH_UNSUPPORTED as a proxy fault, not a defect (closes [#2964](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2964)) ([7d13191](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/7d131910c11c6634a0d8aaec64a47dc1ec4de26c))
+* **errors:** warn on proxy tunnel failure in auto_publish_edition (closes [#2959](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2959)) ([#2971](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2971)) ([2e75a86](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/2e75a86e57b780e1ca8b19e03a7cd213c4540aa2))
+* **errors:** warn once when a proxy fault hits the connect invite (closes [#2960](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2960)) ([#2970](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2970)) ([e159861](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/e15986103d6997abde3c66d09b97adf2363cd576))
+* **errors:** warn once when Chrome cannot use the account proxy on company-page invites (closes [#2963](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2963)) ([#2966](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2966)) ([297b308](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/297b308da34b801012cc4c9a2adda357fa40e8d2))
+* **newsletter:** shift backlog editions latest-first to avoid uq_user_slot collision (closes [#2961](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2961)) ([#2968](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2968)) ([80d3f2c](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/80d3f2cd441b1f3e749d15b4a812edf91f65ac49))
+
 ## [0.234.3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.2...v0.234.3) (2026-12-08)
 
 
