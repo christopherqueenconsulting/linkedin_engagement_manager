@@ -217,6 +217,44 @@ class TestAutoPublishEdition:
         assert log_err.called is files_error
         assert dbg.called is (not files_error)
 
+    def test_proxy_tunnel_failure_at_profile_start_is_not_an_error(self):
+        """#2959: get_current_profile already warned; the caller must not file an ERROR."""
+        from selenium.common.exceptions import WebDriverException
+
+        from cqc_lem.app.engagement.newsletter import auto_publish_edition
+        edition = {"id": 9, "user_id": 1, "status": "approved", "title": "T", "subtitle": None, "body": "B"}
+        with patch(f"{_NL}.get_newsletter_edition", return_value=edition), \
+             patch(f"{_NL}.get_current_profile",
+                   side_effect=WebDriverException("unknown error: net::ERR_TUNNEL_CONNECTION_FAILED")), \
+             patch(f"{_NL}.mark_edition_failed") as fail, \
+             patch(f"{_NL}.log_error") as log_err, \
+             patch(f"{_NL}.log_debug") as dbg:
+            with pytest.raises(LaneTaskFailed):
+                auto_publish_edition.run(edition_id=9)
+        fail.assert_not_called()
+        log_err.assert_not_called()
+        dbg.assert_called()
+
+    def test_proxy_tunnel_failure_mid_publish_warns_not_errors(self):
+        """#2959: the tunnel dropping on /article/new/ is a proxy fact, warned once."""
+        from selenium.common.exceptions import WebDriverException
+
+        from cqc_lem.app.engagement.newsletter import auto_publish_edition
+        edition = {"id": 9, "user_id": 1, "status": "approved", "title": "T", "subtitle": None, "body": "B"}
+        driver = MagicMock()
+        driver.get.side_effect = WebDriverException("unknown error: net::ERR_TUNNEL_CONNECTION_FAILED")
+        with patch(f"{_NL}.get_newsletter_edition", return_value=edition), \
+             patch(f"{_NL}.get_current_profile", return_value=(driver, MagicMock(), "e", MagicMock())), \
+             patch(f"{_NL}.mark_edition_failed") as fail, \
+             patch(f"{_NL}.log_error") as log_err, \
+             patch(f"{_NL}.log_warning") as warn, \
+             patch(f"{_NL}.quit_gracefully"):
+            with pytest.raises(LaneTaskFailed):
+                auto_publish_edition.run(edition_id=9)
+        fail.assert_called_once()
+        log_err.assert_not_called()
+        warn.assert_called_once()
+
     def test_logs_error_when_flow_incomplete_for_generated_edition(self):
         from cqc_lem.app.engagement.newsletter import NewsletterPublishIncomplete, auto_publish_newsletter_edition
         edition = {"title": "5 Levers", "subtitle": "S", "body": "B"}
