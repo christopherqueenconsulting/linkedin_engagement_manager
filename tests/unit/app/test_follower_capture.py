@@ -173,6 +173,18 @@ class TestCaptureFollowerStatsTask:
         err.assert_not_called()
         dbg.assert_called_once()
 
+    def test_proxy_tunnel_failure_warns_not_errors(self):
+        from selenium.common.exceptions import WebDriverException
+
+        from cqc_lem.app.engagement.posting import capture_follower_stats
+        exc = WebDriverException("unknown error: net::ERR_PROXY_AUTH_UNSUPPORTED")
+        with patch(f"{_POST}.get_current_profile", side_effect=exc), \
+             patch(f"{_POST}.log_error") as err, patch(f"{_POST}.log_warning") as warn:
+            result = capture_follower_stats.run(user_id=1)
+        assert "Failed" in result
+        err.assert_not_called()
+        warn.assert_called_once()
+
     def test_capture_error_still_quits_the_driver(self):
         from cqc_lem.app.engagement.posting import capture_follower_stats
         with patch(f"{_POST}.get_current_profile",

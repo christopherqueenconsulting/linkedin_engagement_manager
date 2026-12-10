@@ -817,6 +817,11 @@ def capture_follower_stats(self, user_id: int):
             # (#1908/#1919). Re-reporting here would file the same event twice — DEBUG (#2865).
             log_debug("Audience capture could not start — login selector never resolved",
                       exc=e, user_id=user_id, task_name="capture_follower_stats")
+        elif is_proxy_tunnel_failure(e):
+            # The proxy could not open its tunnel (#2605, #2962): transient, nothing reached
+            # LinkedIn, and tomorrow's beat retries — a warning that escalates only on recurrence.
+            log_warning("Audience capture skipped — proxy tunnel failed", exc=e, user_id=user_id,
+                        task_name="capture_follower_stats")
         else:
             log_error("Error getting profile for audience capture", exc=e, user_id=user_id,
                       task_name="capture_follower_stats")
