@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.234.5](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.4...v0.234.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* **errors:** proxy tunnel failure at audience-capture login warns once (closes [#2973](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2973)) ([#2978](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2978)) ([0dc037b](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/0dc037be1c818ff4a405cee8e13b0c60da7292b8))
+* **errors:** warn once when a proxy fault hits stale-invite withdrawal (closes [#2974](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2974)) ([#2977](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2977)) ([a8b03df](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/a8b03df417a00bb3fad0285830a797d81f56d36d))
+* **errors:** warn once when a proxy fault hits the catch-up scan (closes [#2975](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2975)) ([#2976](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2976)) ([2af169e](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/2af169ead3642e267698fdd26a12d9abbd8141fc))
+
 ## [0.234.4](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.3...v0.234.4) (2026-12-09)
 
 
