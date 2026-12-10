@@ -217,15 +217,16 @@ class TestAutoPublishEdition:
         assert log_err.called is files_error
         assert dbg.called is (not files_error)
 
-    def test_proxy_tunnel_failure_at_profile_start_is_not_an_error(self):
-        """#2959: get_current_profile already warned; the caller must not file an ERROR."""
+    @pytest.mark.parametrize("marker", ["ERR_TUNNEL_CONNECTION_FAILED", "ERR_PROXY_AUTH_UNSUPPORTED"])
+    def test_proxy_tunnel_failure_at_profile_start_is_not_an_error(self, marker):
+        """#2959/#2972: get_current_profile already warned; the caller must not file an ERROR."""
         from selenium.common.exceptions import WebDriverException
 
         from cqc_lem.app.engagement.newsletter import auto_publish_edition
         edition = {"id": 9, "user_id": 1, "status": "approved", "title": "T", "subtitle": None, "body": "B"}
         with patch(f"{_NL}.get_newsletter_edition", return_value=edition), \
              patch(f"{_NL}.get_current_profile",
-                   side_effect=WebDriverException("unknown error: net::ERR_TUNNEL_CONNECTION_FAILED")), \
+                   side_effect=WebDriverException(f"unknown error: net::{marker}")), \
              patch(f"{_NL}.mark_edition_failed") as fail, \
              patch(f"{_NL}.log_error") as log_err, \
              patch(f"{_NL}.log_debug") as dbg:
