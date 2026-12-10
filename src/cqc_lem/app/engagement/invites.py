@@ -200,8 +200,14 @@ def clean_stale_invites(self, user_id: int):
                   "withdrawn_today": plan["withdrawn_today"],
                   "threshold_days": plan["threshold_days"]}
     except Exception as e:
-        log_error("Error while withdrawing stale invites", exc=e, user_id=user_id,
-                  task_name=task_name, action_type="invite")
+        if is_proxy_tunnel_failure(e):
+            # The proxy could not carry the navigation (#2587, #2974): transient, nothing reached
+            # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
+            log_warning("Error while withdrawing stale invites — proxy failed", exc=e,
+                        user_id=user_id, task_name=task_name, action_type="invite")
+        else:
+            log_error("Error while withdrawing stale invites", exc=e, user_id=user_id,
+                      task_name=task_name, action_type="invite")
         report = {"status": WITHDRAW_STATUS_FAILED, "cap": plan["cap"],
                   "withdrawn_today": plan["withdrawn_today"],
                   "threshold_days": plan["threshold_days"]}
