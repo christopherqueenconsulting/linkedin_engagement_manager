@@ -130,3 +130,33 @@ class TestCleanStaleInvites:
         assert error.called is expect_error
         assert debug.called is (not expect_error)
         quit_driver.assert_called_once_with(driver)
+
+
+class TestProxyFault:
+    """A proxy that cannot carry the navigation is a transient, not a defect (#2974)."""
+
+    @staticmethod
+    def _run(exc):
+        from cqc_lem.app.engagement.invites import clean_stale_invites
+        with patch(f"{_INV}.plan_withdrawals", return_value=_plan(allowance=3, status="x")), \
+                patch(f"{_INV}.get_driver_wait_pair", return_value=(MagicMock(), MagicMock())), \
+                patch(f"{_INV}.get_user_password_pair_by_id", return_value=("a@b.c", "pw")), \
+                patch(f"{_INV}.login_to_linkedin", side_effect=exc), \
+                patch(f"{_INV}.quit_gracefully"), \
+                patch(f"{_INV}.track_stale_invite_run"), \
+                patch(f"{_INV}.log_warning") as warn, patch(f"{_INV}.log_error") as err:
+            report = clean_stale_invites.run(user_id=1)
+        return report, warn, err
+
+    def test_proxy_auth_unsupported_warns_instead_of_erroring(self):
+        from selenium.common import WebDriverException
+        report, warn, err = self._run(
+            WebDriverException("unknown error: net::ERR_PROXY_AUTH_UNSUPPORTED"))
+        assert report["status"] == "failed"
+        warn.assert_called_once()
+        err.assert_not_called()
+
+    def test_other_failures_still_error(self):
+        report, warn, err = self._run(RuntimeError("boom"))
+        err.assert_called_once()
+        warn.assert_not_called()
