@@ -4853,8 +4853,14 @@ def automate_catchup_touches(self, user_id: int, max_moments: int = 40, max_draf
         report_catchup_run(user_id, report, task_name)
         return f"Failed to start catch-up scan: {e}"
     except Exception as e:
-        log_error("Failed to get profile for catch-up scan", exc=e, user_id=user_id,
-                  task_name=task_name)
+        if is_proxy_tunnel_failure(e):
+            # The proxy could not carry the navigation (#2587, #2975): transient, nothing reached
+            # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
+            log_warning("Catch-up scan skipped — proxy failed", exc=e, user_id=user_id,
+                        task_name=task_name)
+        else:
+            log_error("Failed to get profile for catch-up scan", exc=e, user_id=user_id,
+                      task_name=task_name)
         report["status"] = CATCHUP_STATUS_SESSION_FAILED
         report_catchup_run(user_id, report, task_name)
         return f"Failed to start catch-up scan: {e}"
@@ -4870,7 +4876,11 @@ def automate_catchup_touches(self, user_id: int, max_moments: int = 40, max_draf
         report_catchup_run(user_id, report, task_name)
         return "Catch-up scan deferred (LinkedIn throttled)"
     except Exception as e:
-        log_error("Catch-up scrape failed", exc=e, user_id=user_id, task_name=task_name)
+        if is_proxy_tunnel_failure(e):
+            log_warning("Catch-up scrape skipped — proxy failed", exc=e, user_id=user_id,
+                        task_name=task_name)
+        else:
+            log_error("Catch-up scrape failed", exc=e, user_id=user_id, task_name=task_name)
         report["status"] = CATCHUP_STATUS_SCRAPE_FAILED
         report_catchup_run(user_id, report, task_name)
         return f"Catch-up scrape failed: {e}"
