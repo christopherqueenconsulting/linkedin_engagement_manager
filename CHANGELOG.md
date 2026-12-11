@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.234.6](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.5...v0.234.6) (2026-12-11)
+
+
+### Bug Fixes
+
+* **errors:** warn once when a proxy fault hits group commenting (closes [#2982](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2982)) ([#2983](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2983)) ([acec9cd](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/acec9cdb983e6732726d61dcf8e00350ec462e38))
+* **errors:** warn once when a proxy fault hits reply-sweep session start (closes [#2981](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2981)) ([#2984](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2984)) ([edac456](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/edac456a7aaa49b8f3cf1e4a83d635d6c7a1d3cb))
+
 ## [0.234.5](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.4...v0.234.5) (2026-12-10)
 
 
