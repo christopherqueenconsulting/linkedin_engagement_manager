@@ -279,6 +279,7 @@ from cqc_lem.utilities.selenium_util import (
     get_driver_wait,
     get_driver_wait_pair,
     is_grid_relay_error,
+    is_proxy_tunnel_failure,
     is_session_lost,
     is_tab_crashed,
     note_tab_crash,
@@ -4521,8 +4522,14 @@ def auto_comment_in_groups(self, user_id: int, max_per_group: int = 2):
                   task_name="auto_comment_in_groups")
         return lane_result(TaskOutcome.NO_OP, f"Skipped — login did not complete: {e}")
     except Exception as e:
-        log_error("Error getting profile for group commenting", exc=e, user_id=user_id,
-                  task_name="auto_comment_in_groups")
+        if is_proxy_tunnel_failure(e):
+            # The proxy could not carry the navigation (#2587, #2982): transient, nothing reached
+            # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
+            log_warning("Group commenting skipped — proxy failed", exc=e, user_id=user_id,
+                        task_name="auto_comment_in_groups")
+        else:
+            log_error("Error getting profile for group commenting", exc=e, user_id=user_id,
+                      task_name="auto_comment_in_groups")
         return lane_result(TaskOutcome.FAILED, f"Failed: {e}", cause=e)
     prefs = get_engagement_preferences(user_id)
     engagers = get_recent_engagers(user_id)
@@ -4603,6 +4610,14 @@ def auto_comment_in_groups(self, user_id: int, max_per_group: int = 2):
                                 action_type="comment", task_name="auto_comment_in_groups")
                     return lane_result(TaskOutcome.FAILED, f"Commented {total} time(s) before the Grid "
                                                            f"relay failed", cause=e)
+                if is_proxy_tunnel_failure(e):
+                    # Same transient as at session start (#2982): the walk cannot continue through
+                    # a proxy that fails navigation, so stop and keep what already shipped.
+                    log_warning(f"Proxy failed after {walked} of {len(planned)} group(s) — "
+                                f"stopping group commenting", exc=e, user_id=user_id,
+                                action_type="comment", task_name="auto_comment_in_groups")
+                    return lane_result(TaskOutcome.FAILED, f"Commented {total} time(s) before the "
+                                                           f"proxy failed", cause=e)
                 raise
         return lane_result(landed_or_no_op(total), f"Commented {total} time(s) across {walked} group(s)")
     except SoftTimeLimitExceeded:
