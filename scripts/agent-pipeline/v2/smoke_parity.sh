@@ -16,6 +16,27 @@ set -u
 WT="${1:?usage: smoke_parity.sh <worktree> [claude|codex|both]}"
 WHICH="${2:-both}"
 BASE="${BASE:-/home/lem/agent-pipeline}"
+
+# Load the pipeline environment the way the real runner does, and never print a value: config.env
+# as v2/actions/common.sh sources it, then secrets.env as the lem-agentd unit's EnvironmentFile
+# does (exported, so a child such as codex sees CLIPROXY_AUTH_TOKEN). Run from a plain shell this
+# used to abort on ${CLIPROXY_BASE_URL:?} because nothing had loaded the file.
+# shellcheck disable=SC1091
+[ -f "$BASE/config.env" ] && . "$BASE/config.env"
+set -a
+# shellcheck disable=SC1091
+[ -f "$BASE/secrets.env" ] && . "$BASE/secrets.env"
+set +a
+REPO="${REPO:-/home/lem/linkedin_engagement_manager}"
+export BASE REPO
+log() { printf '%s\n' "$*" >&2; }
+# seed_graft (lib/guards.sh), _install_codex_rules and _install_codex_config (lib/run_lane.sh) are
+# reused, never copied, so the smoke prepares a worktree and codex-home exactly as a dispatch does.
+set +u
+# shellcheck disable=SC1091
+. "$BASE/lib/guards.sh" && . "$BASE/lib/run_lane.sh" || { echo "FATAL: cannot source $BASE/lib" >&2; exit 2; }
+set -u
+
 PROMPT='Do three things and reply in one short line each. 1) Run `git rev-parse --short HEAD`. 2) Call the graft MCP tool graft_find_code with the query "run_lane" and say how many results it returned. 3) Say hello.'
 fail=0
 say() { printf '%s\n' "$*"; }
@@ -23,6 +44,8 @@ check() { # <label> <0|1>
   if [ "$2" = 0 ]; then say "PASS  $1"; else say "FAIL  $1"; fail=1; fi
 }
 
+# `graft/` is gitignored, so a plain `git worktree add` has no index; only pipeline worktrees get one.
+[ -f "$WT/graft/INDEX.md" ] || seed_graft "$WT"
 [ -f "$WT/graft/INDEX.md" ]; check "graft index present in $WT" $?
 
 _valid_json() { python3 - "$1" <<'PY'
@@ -59,6 +82,9 @@ if [ "$WHICH" = codex ] || [ "$WHICH" = both ]; then
   out="$(mktemp)"
   home="${CODEX_HOME_DIR:-$BASE/codex-home}"
   bin="${CODEX_BIN:-/home/lem/.npm-global/bin/codex}"
+  # Only a real dispatch creates codex-home, so prepare it the way _run_codex_lane does.
+  _install_codex_rules "$home"; check "codex: exec-policy rules installed in $home" $?
+  _install_codex_config "$home"
   [ -f "$home/config.toml" ] && grep -q '^\[mcp_servers.graft\]' "$home/config.toml"
   check "codex: $home/config.toml names mcp_servers.graft" $?
   # The provider is defined inline exactly as lib/run_lane.sh does; config.toml does not carry it.
