@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.234.7](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.6...v0.234.7) (2026-12-12)
+
+
+### Bug Fixes
+
+* **errors:** warn once when a proxy fault hits feed commenting (closes [#2987](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2987)) ([#2990](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2990)) ([be7b253](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/be7b253108ea98bc2349140012cb089ccfa8919c))
+* **errors:** warn once when a proxy fault hits follow-ups mid-run (closes [#2986](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2986)) ([#2991](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2991)) ([a2bee24](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/a2bee24b9cd4b52fac88a85cf4cb0ce430076a32))
+* **errors:** warn once when a proxy fault hits profile refresh (closes [#2988](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2988)) ([#2989](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2989)) ([6fbc16d](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/6fbc16defe7484198aea31512e3ec5fd46388b9a))
+* **errors:** warn once when a proxy fault hits profile refresh session start (closes [#2988](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2988)) ([6fbc16d](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/6fbc16defe7484198aea31512e3ec5fd46388b9a))
+
 ## [0.234.6](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.5...v0.234.6) (2026-12-11)
 
 
