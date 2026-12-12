@@ -2790,7 +2790,14 @@ def update_stale_profile(self, user_id: int, force_refresh: bool = False):
                   user_id=user_id, task_name="update_stale_profile")
         return f"Failed to update profile: {e}"
     except Exception as e:
-        log_error("Error while updating stale profile", exc=e, user_id=user_id, task_name="update_stale_profile")
+        if is_proxy_tunnel_failure(e):
+            # The proxy could not carry the navigation (#2587, #2988): transient, nothing reached
+            # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
+            log_warning("Profile refresh skipped — proxy failed", exc=e, user_id=user_id,
+                        task_name="update_stale_profile")
+        else:
+            log_error("Error while updating stale profile", exc=e, user_id=user_id,
+                      task_name="update_stale_profile")
         return f"Failed to update profile: {e}"
     quit_gracefully(driver)
     # A fresh scrape should yield a fresh voice synthesis — regenerate it now so the cached brief never
