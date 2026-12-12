@@ -36,6 +36,7 @@ from typing import Any, Awaitable, Callable, Literal, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import anyio
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
 from cqc_lem.api.mcp.lifespan import mcp_state
@@ -50,6 +51,7 @@ from cqc_lem.utilities.db import (
     AuthAuditEvent,
     PostStatus,
 )
+from cqc_lem.utilities.flags import MCP_POST_REVIEW, flag_enabled
 from cqc_lem.utilities.review_queue import LANE_IDS
 
 GET = "GET"
@@ -407,7 +409,15 @@ async def _get_post(lb: Loopback, args: PostIdArgs) -> dict[str, Any]:
     post, url = await _gather(lambda: lb.get(f"/posts/{args.post_id}"),
                               lambda: lb.get("/post_url", {"post_id": args.post_id}))
     post = _require(post)
-    return {"post": _with_review_url(post, args.include_text),
+    shown = _with_review_url(post, args.include_text)
+    if isinstance(shown, dict) and await run_in_threadpool(flag_enabled, MCP_POST_REVIEW,
+                                                           lb.principal.user_id):
+        # What LEM's grade found, so an agent can fix its own draft (issue #2927). Null scores are
+        # "not scored", never zero.
+        shown = {**shown, "gate_findings": shown.get("gate_reason") or [],
+                 "scores": {"authenticity": shown.get("authenticity_score"),
+                            "dwell": shown.get("dwell_score")}}
+    return {"post": shown,
             "linkedin_post_url": (url or {}).get("post_url") if isinstance(url, dict) else None}
 
 

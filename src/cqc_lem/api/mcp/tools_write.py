@@ -22,6 +22,7 @@ The shared write machinery (the `mcp-server-writes` flag, dedupe, the write budg
 import datetime as dt
 from typing import Any, Literal, Optional
 
+from fastapi.concurrency import run_in_threadpool
 from pydantic import Field, model_validator
 
 from cqc_lem.api.mcp.loopback import Loopback
@@ -32,6 +33,7 @@ from cqc_lem.api.mcp.tools import (
     ToolSpec,
     _spa_url,
 )
+from cqc_lem.utilities.flags import MCP_POST_REVIEW, flag_enabled
 
 POST = "POST"
 PUT = "PUT"
@@ -230,7 +232,18 @@ async def _draft_post(lb: Loopback, args: DraftPostArgs) -> dict[str, Any]:
     body = await lb.write(POST, "/schedule_post", {
         "content": args.content, "scheduled_datetime": _iso(args.scheduled_datetime),
         "post_type": "text", "status": "pending"})
-    return _queued("post", body.get("post_id"), "/content?tab=review", post_type="text")
+    return _queued("post", body.get("post_id"), "/content?tab=review", post_type="text",
+                   **await _grading_note(lb))
+
+
+async def _grading_note(lb: Loopback) -> dict[str, Any]:
+    """`{review: {status: "grading"}}` when `mcp-post-review` will grade this save, else nothing.
+
+    Flag off adds no key, so every existing answer stays byte-identical (issue #2927).
+    """
+    if await run_in_threadpool(flag_enabled, MCP_POST_REVIEW, lb.principal.user_id):
+        return {"review": {"status": "grading", "poll": "lem_get_post"}}
+    return {}
 
 
 async def _revise_post(lb: Loopback, args: RevisePostArgs) -> dict[str, Any]:
@@ -240,7 +253,9 @@ async def _revise_post(lb: Loopback, args: RevisePostArgs) -> dict[str, Any]:
     await lb.write(POST, "/update_post", {"content": args.content,
                                           "scheduled_datetime": _iso(args.scheduled_datetime)},
                    params={"post_id": args.post_id})
-    return _queued("post", args.post_id, "/content?tab=review")
+    # Only a text change is regraded; a slot-only revise leaves the stored grade as it is.
+    note = await _grading_note(lb) if args.content is not None else {}
+    return _queued("post", args.post_id, "/content?tab=review", **note)
 
 
 # kind -> (path, id field, review path)

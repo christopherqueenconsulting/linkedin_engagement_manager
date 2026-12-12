@@ -230,7 +230,8 @@ class TestEveryWriteLandsPending:
                 patch(f"{_M}.update_db_post") as human_path:
             result = call(api_client, "lem_revise_post_draft", {"post_id": 33, "content": "new"})
         assert structured(result)["status"] == "pending"
-        assert edit.call_args.args == ("post", 33, UID, {"content": "new"})
+        # The text is now an agent's: the same write marks the post's provenance (issue #2927).
+        assert edit.call_args.args == ("post", 33, UID, {"content": "new", "created_via": "mcp"})
         read.assert_not_called()
         human_path.assert_not_called()
 

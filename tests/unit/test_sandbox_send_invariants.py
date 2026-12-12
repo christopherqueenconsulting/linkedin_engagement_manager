@@ -552,6 +552,8 @@ _NO_LINKEDIN_ACTION = {
     "regenerate_post_task": "content generation (LLM)",
     "draft_occasion_post_task": "drafts text; the publish is auto_publish_occasion_post",
     "generate_agent_post_task": "content generation (LLM) for an MCP agent; leaves a PENDING draft",
+    "grade_agent_post_task": "grades a PENDING MCP draft (gates, judge) and records findings; never "
+                             "writes status and publishes nothing",
     "generate_agent_post_image_task": "media generation for a PENDING MCP draft; publishes nothing",
     "generate_agent_post_video_task": "media generation for a PENDING MCP draft; publishes nothing",
     "auto_create_weekly_content": "content generation (LLM), stores drafts",

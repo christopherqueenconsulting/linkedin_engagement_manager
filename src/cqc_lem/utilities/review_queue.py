@@ -114,7 +114,8 @@ def _read_held_posts(user_id: int, now: datetime) -> list[dict]:
             reason = "Repaired by the review gate — read it before it ships"
         items.append(_item("posts", r["id"], _age_hours(r.get("updated_at"), now),
                            f"{r.get('post_type') or 'text'} post", r.get("content"),
-                           _EDIT_ONLY, "/content?tab=review", hold_reason=reason or None))
+                           _EDIT_ONLY, "/content?tab=review", hold_reason=reason or None,
+                           agent_created=r.get("created_via") == MCP_SOURCE))
     return items
 
 

@@ -43,6 +43,9 @@ GATE_PERSONAL_PROOF = "personal_proof"
 GATE_FABRICATION = "fabrication"
 # Hashtags / emoji / banned phrases against the author's stored preferences (issue #2922). Advisory.
 GATE_PREFERENCE_FORMAT = "preference_format"
+# The judge did not produce a reading (failed, unreadable, or its spend was refused). Advisory: an
+# unscored post is never a passing one and never a zero (issue #2927).
+GATE_UNSCORED = "unscored"
 
 GATE_LABELS = {
     GATE_AUTHENTICITY: "Authenticity",
@@ -63,6 +66,7 @@ GATE_LABELS = {
     GATE_PERSONAL_PROOF: "Missing personal proof",
     GATE_FABRICATION: "Unsourced personal specifics",
     GATE_PREFERENCE_FORMAT: "Against your account preferences",
+    GATE_UNSCORED: "Not scored",
 }
 
 # The user-tunable thresholds behind these gates, in the units the SPA edits them in. Bounds are
@@ -336,6 +340,23 @@ def preference_format_finding(reasons: Optional[list] = None) -> dict:
         remediation=("Remove the flagged hashtags, emoji or phrases, or change the preference in "
                      "your LEM settings."),
         demoted=False, details=notes[:10])
+
+
+def unscored_finding(reason: str) -> dict:
+    """Build the advisory finding for a grade whose AI checks did not run (issue #2927).
+
+    Args:
+        reason: Why there is no reading, e.g. `judge_unavailable` or `spend_cap`.
+
+    Returns:
+        An advisory finding (`demoted=False`) whose details start with `unscored`.
+    """
+    return build_finding(
+        GATE_UNSCORED,
+        explanation=("LEM could not run its AI checks (authenticity, near-duplicate) on this draft, "
+                     "so only the deterministic checks were graded. It is not a passing score."),
+        remediation="Read the draft yourself, or save a new revision to have LEM grade it again.",
+        demoted=False, details=["unscored", reason])
 
 
 def slide_slop_finding(hard_reasons: Optional[list] = None,

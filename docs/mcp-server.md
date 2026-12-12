@@ -164,6 +164,16 @@ so a blind retry cannot double it. A failure before the first write was sent, an
 (4xx), changed nothing and release it. A write that landed writes ONE `mcp_write {tool, target_id, scope}` audit row, never a
 body. Redis unreadable is `mcp_unavailable` (fails closed).
 
+**Posts the agent stores (#2927, epic #2923).** `/schedule_post/` and the MCP branch of
+`/update_post/` stamp `posts.created_via='mcp'` (no flag). An agent-created post is never
+auto-approved (not even on a human Rescore), is refused by a multi-post approve (`409
+agent_created_approve_individually`), and its human approval is never stored as the user's voice
+sample. Behind `mcp-post-review` (default OFF) the save queues `grade_agent_post_task`, and the write
+answers carry `review.status: "grading"`; `lem_get_post` then returns `gate_findings` and `scores`. The
+grade never writes status. Its AI tier needs the daily AI cap and one `MCP_SPEND_REVIEW` unit
+(default 20/day, its own sub-cap); without either it saves the deterministic findings and `unscored`,
+never a fail-open 100.
+
 **What the user sees.** Rows whose text the agent wrote are marked: DMs and connection requests
 it queued carry `source='mcp'`, outreach targets it added `created_via='mcp'`, catch-up touches
 whose draft it rewrote `edited_via='mcp'` (migration `V20261124083939`). Since #2691

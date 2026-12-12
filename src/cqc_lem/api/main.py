@@ -49,7 +49,6 @@ from starlette.routing import Route
 from cqc_lem import assets_dir
 from cqc_lem.api.mcp.dispatch import DISPATCH_HEADER, dispatch_header_valid
 from cqc_lem.api.mcp.gate import McpGate
-from cqc_lem.api.oauth import metadata as _oauth_metadata
 from cqc_lem.api.mcp.lifespan import MCP_PATH, mcp_lifespan
 
 # Re-exported, not merely imported: 363 annotations in this file say `ResponseModel`, and every test
@@ -61,6 +60,7 @@ from cqc_lem.api.models import (
     SessionTokenField,
     error_responses,
 )
+from cqc_lem.api.oauth import metadata as _oauth_metadata
 from cqc_lem.api.response_schemas import (
     ActivityEntry,
     DashboardStats,
@@ -131,6 +131,7 @@ from cqc_lem.utilities.db import (
     count_hot_leads,
     count_new_lead_signals,
     extend_trial_for_user,
+    get_agent_created_post_ids,
     get_catchup_touch,
     get_catchup_touch_user_id,
     get_catchup_touches,
@@ -153,6 +154,7 @@ from cqc_lem.utilities.db import (
     get_placeholder_post_ids,
     get_planned_tasks,
     get_post_content,
+    get_post_created_via,
     get_post_for_user,
     get_post_type,
     get_post_url_from_log_for_user,
@@ -2977,13 +2979,15 @@ def schedule_post(post: PostRequest) -> PostScheduledResponse:
                                        video_quality=post.video_quality or "standard",
                                        status=post.status or PostStatus.PENDING,
                                        use_avatar=post.use_avatar, image_url=image_url,
-                                       approved_by=user_approver(user_id))
+                                       approved_by=user_approver(user_id),
+                                       created_via=_mcp_source())
     if post_id is None:
         raise HTTPException(status_code=404, detail="Could not schedule post")
     if _request_session_scope.get() in MCP_SESSION_SCOPES:
         # The provenance the MCP media tools require: media only for a post THIS token created (W2b).
         from cqc_lem.api.mcp.spend import mark_created_post
         mark_created_post(post_id, user_id, get_session_id(current_session_token(post.session_token)))
+        _queue_agent_post_grade(user_id, post_id, post.content)
     return PostScheduledResponse(status_code=200, detail="Post scheduled successfully",
                                  post_id=post_id)
 
@@ -3141,6 +3145,9 @@ def _post_row(post: dict, curated_sources: dict) -> dict[str, Any]:
         # Why a draft is being held, and what to do about it (issue #421).
         "authenticity_score": post.get("authenticity_score"),
         "gate_reason": parse_gate_findings(post.get("gate_reason")),
+        # The deterministic dwell proxy, and who wrote the text (`'mcp'` = an agent; issue #2927).
+        "dwell_score": post.get("dwell_score"),
+        "created_via": post.get("created_via"),
         # Why the user rejected/deleted this draft (issue #713) — surfaced when regenerating.
         "rejection_reason": post.get("rejection_reason"),
         # An occasion draft the author publishes by hand (issue #1074) — the Studio renders a
@@ -3276,6 +3283,23 @@ def bulk_update_posts_endpoint(request: BulkUpdateRequest) -> BulkUpdateResponse
     if not request.post_ids:
         raise HTTPException(status_code=400, detail="post_ids is required")
     _require_own_posts(user_id, request.post_ids)
+
+    # A post an MCP agent wrote is approved one at a time, after a human read THAT post: a multi-post
+    # approve that includes one is refused whole (issue #2927). Unreadable provenance refuses too.
+    if request.status == PostStatus.APPROVED and len(request.post_ids) > 1:
+        try:
+            agent_ids = get_agent_created_post_ids(user_id, list(request.post_ids))
+        except OwnershipUnprovable:
+            raise HTTPException(status_code=503, detail="Could not read the posts — try again")
+        if agent_ids:
+            log_debug("Refused a bulk approve that includes an agent-created post", user_id=user_id,
+                      action_type="post")
+            raise HTTPException(status_code=409, detail={
+                "code": "agent_created_approve_individually",
+                "message": "Posts your AI agent created are approved one at a time. Approve them "
+                           "individually.",
+                "post_ids": agent_ids,
+            })
 
     # An MCP agent's draft LEM is still writing (issue #2689) cannot take a publishing status. The
     # rest of the batch still goes through: those ids are named back as `skipped`, and the UPDATE
@@ -3444,7 +3468,12 @@ def update_post(post_id: int, post: PostUpdateRequest) -> ResponseModel[str]:
                                     ("scheduled_time", post.scheduled_datetime)) if v is not None}
         if not fields:
             raise HTTPException(status_code=422, detail="Nothing to update")
+        if post.content is not None and _mcp_source():
+            # The text is now the agent's, whoever wrote the draft before (issue #2927).
+            fields["created_via"] = MCP_ROW_SOURCE
         _pending_edit_or_raise("post", post_id, user_id, fields, "Post could not be updated")
+        if post.content is not None and _mcp_source():
+            _queue_agent_post_grade(user_id, post_id, post.content)
         return ResponseModel(status_code=200, detail="Post updated successful")
 
     if post.content is None or post.scheduled_datetime is None:
@@ -3460,7 +3489,8 @@ def update_post(post_id: int, post: PostUpdateRequest) -> ResponseModel[str]:
         if post.use_avatar is not None:
             update_post_use_avatar(post_id, post.use_avatar)
         if post.status == PostStatus.APPROVED:
-            _voice_record_approval(user_id, "post", post_id, post.content)
+            _voice_record_approval(user_id, "post", post_id, post.content,
+                                   {"created_via": _stored_post_provenance(post_id)})
         return ResponseModel(status_code=200, detail="Post updated successful")
     else:
         raise HTTPException(status_code=405, detail="Post could not be updated")
@@ -3770,6 +3800,8 @@ def _machine_seat() -> bool:
 _AGENT_TEXT_MARKS: dict[str, tuple[str, bool]] = {
     "scheduled_dm": ("source", True), "connection_request": ("source", True),
     "catchup_touch": ("edited_via", False), "outreach_target": ("created_via", False),
+    # A post an agent wrote stays the agent's however it is edited: never the user's own voice (#2927).
+    "post": ("created_via", False),
 }
 
 
@@ -3813,6 +3845,37 @@ def _voice_record_approval(user_id: int, lane: str, item_id: int, final: Optiona
     if _machine_seat() or _agent_wrote_text(user_id, lane, item_id, row):
         return
     voice_exemplars.record_approved_edit(user_id, lane, item_id, final)
+
+
+def _stored_post_provenance(post_id: int) -> Optional[str]:
+    """`posts.created_via` for the voice-store check; an unreadable row counts as an agent's.
+
+    Not capturing a human's own edit costs a missed exemplar; capturing an agent's text as the
+    user's voice is the harm, so the failure direction is the first.
+    """
+    try:
+        return get_post_created_via(post_id)
+    except OwnershipUnprovable:
+        return MCP_ROW_SOURCE
+
+
+def _queue_agent_post_grade(user_id: int, post_id: int, content: Optional[str]) -> None:
+    """Queue the grade of the text an MCP seat just stored, behind `mcp-post-review` (issue #2927).
+
+    The task carries the SHA-256 of exactly this text, so a later human edit makes the grade a
+    no-op. Best-effort: a broker fault leaves the post saved and ungraded, never failed.
+    """
+    from cqc_lem.utilities.flags import MCP_POST_REVIEW, flag_enabled
+
+    if not content or not flag_enabled(MCP_POST_REVIEW, user_id):
+        return
+    try:
+        from cqc_lem.app.run_content_plan import grade_agent_post_task
+        grade_agent_post_task.apply_async(kwargs={
+            "post_id": post_id, "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest()})
+    except Exception as exc:  # noqa: BLE001 — the post is saved; only its grade is lost.
+        log_warning("Could not queue the grade of an MCP agent's post", exc=exc, user_id=user_id,
+                    post_id=post_id, action_type="post")
 
 
 def _edits_pending_only() -> bool:

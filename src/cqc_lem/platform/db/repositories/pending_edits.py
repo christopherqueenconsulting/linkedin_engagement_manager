@@ -68,7 +68,7 @@ _TABLES: dict[str, _EditableTable] = {
     "post": _EditableTable(
         "posts", ("pending",),
         frozenset({"content", "video_url", "scheduled_time", "post_type", "status",
-                   "rejection_reason"})),
+                   "rejection_reason", "created_via"})),
     # A curated source has no 'pending'. Before a human acts it is a candidate ('new') or has
     # become a draft post ('drafted'); 'approved' and 'published' are the owner's decisions.
     "curated_source": _EditableTable(
