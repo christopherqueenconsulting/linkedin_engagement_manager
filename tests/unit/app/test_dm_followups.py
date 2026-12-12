@@ -261,6 +261,24 @@ class TestProcessUserFollowups:
         m["err"].assert_not_called()
         m["quit"].assert_called_once()
 
+    def test_proxy_fault_mid_run_ends_the_run_on_one_warning(self):
+        # Issue #2986: the proxy failed a thread navigation after login; it re-raised into a
+        # grouped `$exception` although nothing reached LinkedIn.
+        from selenium.common.exceptions import WebDriverException
+        proxy = WebDriverException("unknown error: net::ERR_PROXY_AUTH_UNSUPPORTED")
+        with patch(f"{_OUT}.log_warning") as warn:
+            result, m = self._run_with_reads(ThreadState.NOT_REPLIED, proxy)
+        assert "Proxy failed" in result and "sent 1" in result
+        warn.assert_called_once()
+        assert warn.call_args.kwargs.get("exc") is proxy
+        m["err"].assert_not_called()
+        m["quit"].assert_called_once()
+
+    def test_other_webdriver_fault_mid_run_still_raises(self):
+        from selenium.common.exceptions import WebDriverException
+        with pytest.raises(WebDriverException):
+            self._run_with_reads(WebDriverException("unknown error: something else"))
+
     def test_any_other_fault_mid_run_still_raises(self):
         with pytest.raises(RuntimeError):
             self._run_with_reads(RuntimeError("db gone"))

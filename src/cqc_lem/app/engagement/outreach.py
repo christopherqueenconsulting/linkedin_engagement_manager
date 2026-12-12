@@ -1943,6 +1943,13 @@ def process_user_followups(self, user_id: int, max_per_run: int = 20):
         # expected transient (one escalating WARNING), not a fresh `$exception` (issue #2421). The
         # rows not reached stay 'pending' for the next run. Anything else still raises unlogged
         # here, so the Celery failure hook stays its one report.
+        if is_proxy_tunnel_failure(e):
+            # The proxy failed a thread navigation mid-run (#2972, #2986): transient, nothing
+            # reached LinkedIn, so one escalating warning. Unreached rows stay 'pending'.
+            log_warning("Follow-ups stopped — proxy failed mid-run", exc=e, user_id=user_id,
+                        action_type=LogActionType.FOLLOWUP, task_name="process_user_followups")
+            return (f"Proxy failed — sent {sent} follow-up(s), drafted {nurtured} nurture "
+                    f"reply(ies) before it")
         if not note_tab_crash(e, task_name="process_user_followups", user_id=user_id,
                               action_type=LogActionType.FOLLOWUP):
             raise
