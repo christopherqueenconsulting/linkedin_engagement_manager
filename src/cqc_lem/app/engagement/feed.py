@@ -5192,8 +5192,13 @@ def automate_commenting(self, user_id: int, loop_for_duration: int = None, futur
     except Exception as e:
         # A tab that crashed on the first login navigation was already warned about by
         # `get_current_profile`; this wrapper only notes it (#2402).
-        if not note_tab_crash(e, task_name="automate_commenting", crash_logged_upstream=True,
-                              user_id=user_id):
+        if is_proxy_tunnel_failure(e):
+            # The proxy could not carry the navigation (#2587, #2987): transient, nothing reached
+            # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
+            log_warning("Auto commenting skipped — proxy failed", exc=e, user_id=user_id,
+                        task_name="automate_commenting")
+        elif not note_tab_crash(e, task_name="automate_commenting", crash_logged_upstream=True,
+                                user_id=user_id):
             log_error("Error while getting profile for auto commenting", exc=e, user_id=user_id,
                       task_name="automate_commenting")
         release_run_lock(lock_name, lock_token)
@@ -5249,6 +5254,10 @@ def automate_commenting(self, user_id: int, loop_for_duration: int = None, futur
         # (#2402); the run ends here either way and the self-requeue is skipped with it.
         if note_tab_crash(e, task_name="automate_commenting", user_id=user_id):
             result = "Automate Commenting stopped — the browser tab crashed"
+        elif is_proxy_tunnel_failure(e):
+            log_warning("Auto commenting stopped — proxy failed", exc=e, user_id=user_id,
+                        task_name="automate_commenting")
+            result = f"Automate Commenting stopped — proxy failed: {e}"
         else:
             log_error("Error while automating commenting", exc=e, user_id=user_id,
                       task_name="automate_commenting")
