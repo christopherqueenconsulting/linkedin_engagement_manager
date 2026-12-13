@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.234.8](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.7...v0.234.8) (2026-12-13)
+
+
+### Bug Fixes
+
+* **errors:** log profile-refresh login timeout once (closes [#2994](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2994)) ([#2995](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2995)) ([9b44569](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/9b44569806ca0a9bd3d2c8ae12fa2b4ac570b715))
+* **errors:** warn once when a proxy fault hits connection-candidate scan (closes [#2993](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2993)) ([#2996](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2996)) ([5f87c62](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/5f87c62b558fd37e9c08344385c1117f006afed2))
+
 ## [0.234.7](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.6...v0.234.7) (2026-12-12)
 
 
