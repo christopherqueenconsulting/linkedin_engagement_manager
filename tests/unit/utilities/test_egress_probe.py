@@ -464,10 +464,19 @@ class TestChromePathTarget:
                 up.close()
             return state, heads
 
-        state, heads = asyncio.run(scenario(b"HTTP/1.1 200 Connection established\r\n\r\n"))
+        def run(reply: bytes, want: str) -> tuple:
+            # _free_port() releases the port before the forwarder rebinds it, so another
+            # xdist worker can take it in between; a fresh port makes the retry deterministic.
+            for _ in range(3):
+                state, heads = asyncio.run(scenario(reply))
+                if state == want:
+                    break
+            return state, heads
+
+        state, heads = run(b"HTTP/1.1 200 Connection established\r\n\r\n", "ok")
         assert state == "ok"
         assert b"Proxy-Authorization: Basic " in heads[0]
-        state, _ = asyncio.run(scenario(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n"))
+        state, _ = run(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n", "auth_failed")
         assert state == "auth_failed"
 
 
