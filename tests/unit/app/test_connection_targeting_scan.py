@@ -217,6 +217,32 @@ class TestScanFiling:
             out = ra.scan_connection_candidates.run(user_id=1)
         assert insert.call_count == 1 and "Filed 1" in out
 
+    def test_proxy_fault_mid_walk_warns_once_and_keeps_own_post_engagers(self):
+        # Issue #2993: ERR_PROXY_AUTH_UNSUPPORTED on an author page warned once per author/post.
+        from selenium.common.exceptions import WebDriverException
+
+        from cqc_lem.app.engagement import outreach as ra
+        proxy =WebDriverException("unknown error: net::ERR_PROXY_AUTH_UNSUPPORTED")
+        with patch(f"{_OUT}.get_engagement_preferences",
+                   return_value=_prefs(connection_target_authors=["https://x/in/a", "https://x/in/b"])), \
+             patch(f"{_OUT}.count_invites_sent_today", return_value=0), \
+             patch(f"{_OUT}.count_open_connection_requests", return_value=0), \
+             patch(f"{_OUT}.get_engager_candidates", return_value=_ENGAGERS), \
+             patch(f"{_OUT}.get_requested_person_keys", return_value=set()), \
+             patch(f"{_OUT}.get_profile_facts", return_value={}), \
+             patch(f"{_DM}.get_ai_message_refinement", return_value="Refined note"), \
+             patch(f"{_OUT}.get_current_profile",
+                   return_value=(MagicMock(), MagicMock(), "me@x.com", MagicMock(full_name="Me"))), \
+             patch("cqc_lem.utilities.linkedin.scrapper.get_profile_recent_activity",
+                   side_effect=proxy) as read, \
+             patch(f"{_OUT}.quit_gracefully"), \
+             patch(f"{_OUT}.log_warning") as warn, \
+             patch(f"{_OUT}.insert_connection_request", return_value=7) as insert:
+            out = ra.scan_connection_candidates.run(user_id=1)
+        assert read.call_count == 1
+        warn.assert_called_once()
+        assert insert.call_count == 1 and "Filed 1" in out
+
 
 class TestConnectNoteDrafting:
     def test_falls_back_to_the_template_when_the_llm_fails(self):
