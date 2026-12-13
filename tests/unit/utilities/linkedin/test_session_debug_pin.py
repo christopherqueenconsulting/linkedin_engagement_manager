@@ -61,3 +61,31 @@ class TestLoginFormTimeoutLogsOnce:
         dbg.assert_called_once()
         warn.assert_not_called()
         err.assert_not_called()
+
+
+class TestProfileRefreshLoginTimeoutLogsOnce:
+    """`get_my_profile` logs in again on a cache miss; its Feed timeout was re-warned (#2994)."""
+
+    def _run(self, exc, cached=MagicMock()):
+        from cqc_lem.utilities.linkedin.session import get_current_profile
+
+        with patch(f"{_MOD}.get_user_password_pair_by_id", return_value=("a@b.c", "pw")), \
+             patch(f"{_MOD}.get_driver_wait_pair", return_value=(MagicMock(), MagicMock())), \
+             patch(f"{_MOD}.login_to_linkedin"), \
+             patch(f"{_MOD}.get_my_profile", side_effect=exc), \
+             patch(f"{_MOD}.load_profile_for_user", return_value=cached), \
+             patch(f"{_MOD}.log_debug") as dbg, \
+             patch(f"{_MOD}.log_warning") as warn:
+            get_current_profile(user_id=1)
+        return dbg, warn
+
+    def test_feed_timeout_is_debug(self):
+        from selenium.common.exceptions import TimeoutException
+
+        dbg, warn = self._run(TimeoutException("Message: Waiting for Feed to load after login"))
+        warn.assert_not_called()
+        assert any("login timed out" in c.args[0] for c in dbg.call_args_list)
+
+    def test_other_failure_still_warns(self):
+        _dbg, warn = self._run(RuntimeError("boom"))
+        warn.assert_called_once()
