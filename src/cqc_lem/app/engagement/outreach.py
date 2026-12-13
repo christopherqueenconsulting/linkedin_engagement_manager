@@ -3491,6 +3491,8 @@ def _adjacent_author_signals(driver, user_id: int, authors: list, my_name: str,
             activity = get_profile_recent_activity(
                 driver, author_url, lane="adjacent_authors") or []
         except Exception as e:
+            if is_proxy_tunnel_failure(e):
+                raise  # the session's proxy is down: end the walk on ONE warning (#2993)
             log_warning("Could not read adjacent author's recent activity", exc=e, user_id=user_id,
                         action_type="connection_targeting")
             continue
@@ -3500,6 +3502,8 @@ def _adjacent_author_signals(driver, user_id: int, authors: list, my_name: str,
             try:
                 harvested = _harvest_post_commenters(driver, link, author_name, now)
             except Exception as e:
+                if is_proxy_tunnel_failure(e):
+                    raise  # see above (#2993)
                 log_warning("Could not harvest engagers from adjacent post", exc=e, user_id=user_id,
                             action_type="connection_targeting")
                 continue
@@ -3605,6 +3609,8 @@ def scan_connection_candidates(self, user_id: int, max_new: int = None):
                                                     my_profile.full_name, now))
         except Exception as e:
             # Own-post engagers still stand on their own — degrade, don't abort the whole scan.
+            # A proxy fault mid-walk (#2993) re-raises out of the per-author catches, so it is ONE
+            # warning here, not one per author/post (a repeat escalates to a grouped `$exception`).
             log_warning("Adjacent-author sourcing failed; using own-post engagers only", exc=e,
                         user_id=user_id, task_name="scan_connection_candidates")
         finally:
