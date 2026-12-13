@@ -25,7 +25,12 @@ from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.support.wait import WebDriverWait
 
 from cqc_lem.utilities.db import get_user_password_pair_by_id
-from cqc_lem.utilities.linkedin.helper import get_my_profile, load_profile_for_user, login_to_linkedin
+from cqc_lem.utilities.linkedin.helper import (
+    get_my_profile,
+    is_login_timeout,
+    load_profile_for_user,
+    login_to_linkedin,
+)
 from cqc_lem.utilities.linkedin.profile import LinkedInProfile
 from cqc_lem.utilities.linkedin.rate_limit import LinkedInEgressUnreachable, LinkedInRateLimited
 from cqc_lem.utilities.logger import log_debug, log_error, log_info, log_warning
@@ -147,7 +152,15 @@ def get_current_profile(user_id: int, session_name: str = "Get Current Profile",
         my_profile = get_my_profile(driver, wait, user_email, user_password, user_id=user_id,
                                     force_refresh=force_refresh)
     except Exception as e:
-        log_warning("Live profile refresh failed; falling back to cached profile", exc=e, user_id=user_id)
+        if is_login_timeout(e):
+            # get_my_profile logs in again on a cache miss; `login_to_linkedin` already warned with
+            # the page snippet where it detected the miss, so a second warning carrying `exc=`
+            # re-files the same event as a grouped TimeoutException (#2994, regression of #2952).
+            log_debug("Live profile refresh skipped — login timed out; falling back to cached "
+                      "profile", exc=e, user_id=user_id)
+        else:
+            log_warning("Live profile refresh failed; falling back to cached profile", exc=e,
+                        user_id=user_id)
         my_profile = None
 
     if my_profile is None and user_id is not None:
