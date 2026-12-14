@@ -1395,8 +1395,10 @@ def check_dm_replied(driver, wait, profile_url: str, my_name: str = None,
             return ThreadState.NOT_REPLIED  # we spoke last → no reply yet
         return ThreadState.REPLIED  # someone other than us spoke last → they replied
     except Exception as e:
-        if is_tab_crashed(e):
-            raise  # not this thread's state — the session is over; the run ends (issue #2421)
+        if is_tab_crashed(e) or is_proxy_tunnel_failure(e):
+            # not this thread's state — the session is over; the run ends (issues #2421, #2998).
+            # A proxy fault fails every later thread too, and a warning per thread is what escalated.
+            raise
         log_warning("Reply-detection failed (treating as UNKNOWN)", exc=e, user_id=user_id,
                     action_type="followup")
         return ThreadState.UNKNOWN

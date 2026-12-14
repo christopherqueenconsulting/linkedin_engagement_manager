@@ -751,6 +751,18 @@ class TestCheckDmReplied:
             check_dm_replied(MagicMock(), MagicMock(), "https://x/in/b", my_name="Me")
         warn.assert_not_called()
 
+    def test_a_proxy_fault_is_not_an_unknown_thread(self):
+        # #2998: a proxy fault re-raised by the ladder must reach `process_user_followups`'s handler,
+        # not be swallowed here as a per-thread warning.
+        from selenium.common.exceptions import WebDriverException
+
+        from cqc_lem.app.engagement.outreach import check_dm_replied
+        with patch(f"{_OUT}.open_message_thread", side_effect=WebDriverException(
+                "unknown error: net::ERR_PROXY_AUTH_UNSUPPORTED")), \
+             patch(f"{_OUT}.log_warning") as warn, pytest.raises(WebDriverException):
+            check_dm_replied(MagicMock(), MagicMock(), "https://x/in/b", my_name="Me")
+        warn.assert_not_called()
+
     def test_a_tab_crashed_on_the_sender_read_is_not_an_unknown_thread(self):
         # Issue #2490: the thread opened, then the tab died on the sender read. Reading that as ''
         # warned twice and counted an unreadable read against the row; it now ends the run.
