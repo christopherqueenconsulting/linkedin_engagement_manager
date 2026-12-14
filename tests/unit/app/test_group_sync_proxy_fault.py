@@ -1,0 +1,55 @@
+"""A proxy that cannot carry the navigation is a transient, not a defect (#2999, regression of #2982).
+
+`net::ERR_PROXY_AUTH_UNSUPPORTED` from `auto_sync_user_groups` was logged at ERROR / re-raised,
+filing a grouped `$exception`. Nothing reached LinkedIn, so it warns once instead.
+"""
+
+from unittest.mock import MagicMock, patch
+
+import pytest
+from selenium.common import WebDriverException
+
+pytestmark = pytest.mark.unit
+
+_PROXY = "unknown error: net::ERR_PROXY_AUTH_UNSUPPORTED"
+
+
+def _run(profile_exc=None, get_exc=None):
+    from cqc_lem.app.engagement import feed
+    driver = MagicMock()
+    driver.get.side_effect = get_exc
+    profile = {"side_effect": profile_exc} if profile_exc else {
+        "return_value": (driver, MagicMock(), "e", {})}
+    with patch.object(feed, "skip_browser_lane", return_value=None), \
+         patch.object(feed, "get_current_profile", **profile), \
+         patch.object(feed, "quit_gracefully") as quit_, \
+         patch.object(feed, "log_warning") as warn, \
+         patch.object(feed, "log_error") as err:
+        result = feed.auto_sync_user_groups.run(1)
+    return result, warn, err, quit_
+
+
+def test_proxy_fault_at_session_start_warns():
+    result, warn, err, _ = _run(profile_exc=WebDriverException(_PROXY))
+    warn.assert_called_once()
+    err.assert_not_called()
+    assert result.startswith("Skipped")
+
+
+def test_proxy_fault_mid_walk_warns_and_quits():
+    result, warn, err, quit_ = _run(get_exc=WebDriverException(_PROXY))
+    warn.assert_called_once()
+    err.assert_not_called()
+    quit_.assert_called_once()
+    assert result.startswith("Skipped")
+
+
+def test_other_failures_still_error():
+    result, _, err, _ = _run(profile_exc=WebDriverException("unknown error: other"))
+    err.assert_called_once()
+    assert result.startswith("Failed")
+
+
+def test_other_walk_failure_still_raises():
+    with pytest.raises(WebDriverException):
+        _run(get_exc=WebDriverException("unknown error: other"))

@@ -4388,6 +4388,12 @@ def auto_sync_user_groups(self, user_id: int):
             log_debug("Group sync skipped — LinkedIn login did not complete", user_id=user_id,
                       task_name="auto_sync_user_groups")
             return f"Skipped — login did not complete: {e}"
+        if is_proxy_tunnel_failure(e):
+            # The user's proxy could not carry the navigation (#2587, #2999): transient, nothing
+            # reached LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
+            log_warning("Group sync skipped — proxy failed", exc=e, user_id=user_id,
+                        task_name="auto_sync_user_groups")
+            return f"Skipped — proxy failed: {e}"
         log_error("Error getting profile for group sync", exc=e, user_id=user_id, task_name="auto_sync_user_groups")
         return f"Failed: {e}"
     try:
@@ -4399,6 +4405,12 @@ def auto_sync_user_groups(self, user_id: int):
         disabled = _reconcile_stored_groups(driver, wait, user_id, reading)
         synced = f"Synced {len(reading.joined)} group(s)"
         return f"{synced}, disabled {len(disabled)}" if disabled else synced
+    except WebDriverException as e:
+        if not is_proxy_tunnel_failure(e):
+            raise
+        log_warning("Group sync stopped — proxy failed mid-walk", exc=e, user_id=user_id,
+                    task_name="auto_sync_user_groups")
+        return f"Skipped — proxy failed: {e}"
     finally:
         quit_gracefully(driver)
 
