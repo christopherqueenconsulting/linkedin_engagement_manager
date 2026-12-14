@@ -532,6 +532,15 @@ class TestLadderContract:
             mt.open_message_thread(d, MagicMock(), PROFILE, timeout=0)
         warn.assert_not_called()
 
+    def test_a_proxy_fault_on_the_profile_navigation_raises_unwarned(self):
+        # #2998: warning per thread escalated into a grouped `$exception`; the lane ends the run.
+        d = FakeDriver()
+        d.get = MagicMock(side_effect=WebDriverException(
+            "unknown error: net::ERR_PROXY_AUTH_UNSUPPORTED"))
+        with patch.object(mt, "log_warning") as warn, pytest.raises(WebDriverException):
+            mt.open_message_thread(d, MagicMock(), PROFILE, timeout=0)
+        warn.assert_not_called()
+
     def test_a_navigation_failure_returns_closed_rather_than_raising(self):
         d = FakeDriver()
         d.get = MagicMock(side_effect=WebDriverException("no session"))

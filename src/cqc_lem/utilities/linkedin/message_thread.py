@@ -74,7 +74,7 @@ from selenium.webdriver.support.wait import WebDriverWait
 from cqc_lem.utilities.linkedin.helper import can_open_dm_thread, connection_degree
 from cqc_lem.utilities.linkedin.scrapper import _degree_from_source
 from cqc_lem.utilities.logger import log_debug, log_info, log_warning
-from cqc_lem.utilities.selenium_util import find_first, is_tab_crashed
+from cqc_lem.utilities.selenium_util import find_first, is_proxy_tunnel_failure, is_tab_crashed
 
 MESSAGING_URL = "https://www.linkedin.com/messaging/"
 COMPOSE_URL = "https://www.linkedin.com/messaging/compose/"
@@ -1311,6 +1311,11 @@ def _walk_message_thread(driver: WebDriver, wait: WebDriverWait, profile_url: st
     except WebDriverException as e:
         if is_tab_crashed(e):
             raise  # the session is over, not this person's thread (issue #2421)
+        if is_proxy_tunnel_failure(e):
+            # The proxy, not this person's profile, failed: every later thread fails the same way,
+            # and warning per thread escalated into a grouped `$exception` (#2998, regression of
+            # #2986). The lane catches it once and ends the run.
+            raise
         log_warning("Could not open the profile to reach its message thread", exc=e,
                     user_id=user_id, action_type="followup", profile_url=profile_url)
         return result
