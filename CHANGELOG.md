@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.234.9](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.8...v0.234.9) (2026-12-14)
+
+
+### Bug Fixes
+
+* **errors:** re-raise proxy fault from message-thread navigation (closes [#2998](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2998)) ([#3002](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3002)) ([39ae07b](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/39ae07b5b99ff752bbd4447cf532c13ec4136fcb))
+* **errors:** warn once when a proxy fault hits group sync (closes [#2999](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2999)) ([#3001](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3001)) ([26692b1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/26692b1ea4430f7147e392a66e23316bacfea5d4))
+
 ## [0.234.8](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.7...v0.234.8) (2026-12-13)
 
 
