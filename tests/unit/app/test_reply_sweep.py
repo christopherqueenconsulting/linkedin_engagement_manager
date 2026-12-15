@@ -107,6 +107,41 @@ class TestSweepReplyComments:
         retry.assert_called_once_with(1, 2, 0, "rate_limited")
         assert "retry scheduled" in result
 
+    def test_egress_unreachable_reports_egress_down(self):
+        """An unreachable egress is an outage, not a 429 — reported as `egress_down` (#3010)."""
+        from cqc_lem.app.engagement.posting import sweep_reply_comments
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInEgressUnreachable
+        with patch(f"{_POST}.get_engagement_preferences", return_value={}), \
+             patch(f"{_POST}.get_recent_posted_post_ids", return_value=[10]), \
+             patch(f"{_POST}.get_current_profile", side_effect=LinkedInEgressUnreachable("down")), \
+             patch(f"{_POST}._retry_golden_hour_sweep", return_value=False) as retry, \
+             patch(f"{_POST}.log_debug"):
+            sweep_reply_comments.run(user_id=1, sweep_slot=2, attempt=0)
+        retry.assert_called_once_with(1, 2, 0, "egress_down")
+
+    def test_proxy_tunnel_failure_reports_egress_down(self):
+        from selenium.common.exceptions import WebDriverException
+
+        from cqc_lem.app.engagement.posting import sweep_reply_comments
+        with patch(f"{_POST}.get_engagement_preferences", return_value={}), \
+             patch(f"{_POST}.get_recent_posted_post_ids", return_value=[10]), \
+             patch(f"{_POST}.get_current_profile",
+                   side_effect=WebDriverException("net::ERR_TUNNEL_CONNECTION_FAILED")), \
+             patch(f"{_POST}._retry_golden_hour_sweep", return_value=False) as retry, \
+             patch(f"{_POST}.log_warning"):
+            sweep_reply_comments.run(user_id=1, sweep_slot=2, attempt=0)
+        retry.assert_called_once_with(1, 2, 0, "egress_down")
+
+    def test_other_session_failure_still_retries_as_session_failed(self):
+        from cqc_lem.app.engagement.posting import sweep_reply_comments
+        with patch(f"{_POST}.get_engagement_preferences", return_value={}), \
+             patch(f"{_POST}.get_recent_posted_post_ids", return_value=[10]), \
+             patch(f"{_POST}.get_current_profile", side_effect=RuntimeError("boom")), \
+             patch(f"{_POST}._retry_golden_hour_sweep", return_value=True) as retry, \
+             patch(f"{_POST}.log_error"):
+            sweep_reply_comments.run(user_id=1, sweep_slot=2, attempt=0)
+        retry.assert_called_once_with(1, 2, 0, "session_failed")
+
     def test_one_post_failure_does_not_abort_sweep(self):
         from cqc_lem.app.engagement.posting import sweep_reply_comments
         with patch(f"{_POST}.get_engagement_preferences", return_value={}), \
@@ -252,6 +287,17 @@ class TestGoldenHourSweepRetry:
         report = track.call_args.args[1]
         assert report["status"] == "rate_limited"
         assert report["post_id"] == 10 and report["replies_sent"] == 0
+
+    def test_egress_down_files_one_report_and_never_retries(self):
+        from cqc_lem.app.engagement.posting import _retry_golden_hour_sweep
+        with patch(f"{_POST}.get_recent_posted_post_ids", return_value=[10]), \
+             patch(f"{_GH}.get_post_age_minutes", return_value=self._published(15)), \
+             patch(f"{_GH}.track_golden_hour_report") as track, \
+             patch(f"{_POST}.sweep_reply_comments") as task:
+            assert _retry_golden_hour_sweep(1, 2, 0, "egress_down") is False
+        task.apply_async.assert_not_called()
+        track.assert_called_once()
+        assert track.call_args.args[1]["status"] == "egress_down"
 
     def test_no_retry_once_the_window_has_closed(self):
         from cqc_lem.app.engagement.posting import _retry_golden_hour_sweep

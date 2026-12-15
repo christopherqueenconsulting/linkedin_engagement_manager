@@ -212,6 +212,7 @@ from cqc_lem.utilities.linkedin.poster import (
     share_on_linkedin,
 )
 from cqc_lem.utilities.linkedin.rate_limit import (
+    LinkedInEgressUnreachable,
     LinkedInRateLimited,
     _redis_client,
     acquire_run_lock,
@@ -1393,16 +1394,19 @@ def _reply_to_comments_on_open_post(driver, wait, user_id: int, post_id: int, my
                           replies_sent=comments_replied_count, comments_filtered=comments_filtered)
 
 
+_EGRESS_DOWN_STATUS = "egress_down"
+
+
 def _retry_golden_hour_sweep(user_id: int, sweep_slot: int, attempt: int, status: str) -> bool:
     """A golden-hour sweep that could not run at all REPORTS itself and then gets one more chance
     while the window is still open — the #401 amplifier used to lose the whole hour to a single
     transient 429, and the audit could never tell that apart from a post nobody commented on.
 
     The report is what makes the difference visible: it carries `status` ("rate_limited",
-    "session_failed") against the freshest post's latency, so a silent hour has a cause in PostHog
-    instead of an absence. Returns True when a retry was scheduled — bounded by
-    `sweep_retry_countdown` (attempts AND window), so a sustained rate-limit decays to nothing
-    instead of hammering LinkedIn.
+    "session_failed", or "egress_down", which reports but never retries) against the freshest
+    post's latency, so a silent hour has a cause in PostHog instead of an absence.
+    Returns True when a retry was scheduled — bounded by `sweep_retry_countdown` (attempts AND
+    window), so a sustained rate-limit decays to nothing instead of hammering LinkedIn.
     """
     post_ids = get_recent_posted_post_ids(user_id, days=1)
     if not post_ids:
@@ -1410,6 +1414,10 @@ def _retry_golden_hour_sweep(user_id: int, sweep_slot: int, attempt: int, status
     # The report carries the latency reading the retry decision needs, so the post age is read once.
     report = _record_golden_hour_report(user_id, post_ids[0], sweep_slot,
                                         _reply_outcome(status, f"Sweep could not run ({status})"))
+    if status == _EGRESS_DOWN_STATUS:
+        # A proxy/egress outage outlasts the ~8-minute retry backoff, so every retry would open a
+        # Chrome session against a route known to be down (16 lines a day in the 2026-12 outage).
+        return False
     countdown = _golden.sweep_retry_countdown(report.get("latency_minutes") if report else None,
                                               attempt)
     if countdown is None:
@@ -1462,6 +1470,9 @@ def sweep_reply_comments(self, user_id: int, sweep_slot: int = 0, attempt: int =
         driver, wait, _user_email, my_profile = get_current_profile(user_id=user_id, session_name="Reply Sweep",
                                                                     needs_images=True)
     except LinkedInRateLimited as e:
+        # `LinkedInEgressUnreachable` is rate-limit-class (#2320) but an outage, not a throttle:
+        # report it as `egress_down` and never retry.
+        egress_down = isinstance(e, LinkedInEgressUnreachable)
         # DEBUG, not WARNING: this is the documented 429-safe path (a clean skip a later
         # trigger/sweep retries), not a degraded run. The golden-hour amplifier retries up to
         # GOLDEN_HOUR_MAX_RETRIES times ~7min apart, so a single automation pause/breaker window
@@ -1471,7 +1482,8 @@ def sweep_reply_comments(self, user_id: int, sweep_slot: int = 0, attempt: int =
         log_debug(f"Reply sweep skipped — LinkedIn rate-limited: {e}", user_id=user_id,
                   task_name="sweep_reply_comments")
         release_run_lock(lock_name, lock_token)
-        retried = _retry_golden_hour_sweep(user_id, sweep_slot, attempt, "rate_limited")
+        retried = _retry_golden_hour_sweep(user_id, sweep_slot, attempt,
+                                           _EGRESS_DOWN_STATUS if egress_down else "rate_limited")
         return "Skipped — rate limited" + (" (retry scheduled)" if retried else "")
     except TimeoutException as e:
         # DEBUG: the login form never rendered. `login_to_linkedin` already warned with the page it
@@ -1483,7 +1495,8 @@ def sweep_reply_comments(self, user_id: int, sweep_slot: int = 0, attempt: int =
         retried = _retry_golden_hour_sweep(user_id, sweep_slot, attempt, "session_failed")
         return f"Failed to start reply sweep: {e}" + (" (retry scheduled)" if retried else "")
     except Exception as e:
-        if is_proxy_tunnel_failure(e):
+        proxy_failed = is_proxy_tunnel_failure(e)
+        if proxy_failed:
             # The proxy could not carry the navigation (#2587, #2981): transient, nothing reached
             # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
             log_warning("Reply sweep skipped — proxy failed", exc=e, user_id=user_id,
@@ -1492,7 +1505,8 @@ def sweep_reply_comments(self, user_id: int, sweep_slot: int = 0, attempt: int =
             log_error("Error starting reply sweep", exc=e, user_id=user_id,
                       task_name="sweep_reply_comments")
         release_run_lock(lock_name, lock_token)
-        retried = _retry_golden_hour_sweep(user_id, sweep_slot, attempt, "session_failed")
+        retried = _retry_golden_hour_sweep(user_id, sweep_slot, attempt,
+                                           _EGRESS_DOWN_STATUS if proxy_failed else "session_failed")
         return f"Failed to start reply sweep: {e}" + (" (retry scheduled)" if retried else "")
     try:
         profile_synthesis = get_or_create_profile_synthesis(user_id, my_profile)
