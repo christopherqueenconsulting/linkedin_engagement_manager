@@ -91,8 +91,9 @@ class TestDailyWatchdog:
         with patch("cqc_lem.app.run_scheduler.get_active_user_ids", return_value=[7]), \
              patch("cqc_lem.utilities.db.get_user_geo", return_value=_HOME), \
              patch("cqc_lem.utilities.notifications.notify_proxy_away", return_value=True) as email, \
+             patch("cqc_lem.utilities.db.record_proxy_probe", return_value=True) as probe, \
              patch("cqc_lem.utilities.proxy.record_proxy_geo", return_value=True) as write:
-            yield {"email": email, "write": write}
+            yield {"email": email, "write": write, "probe": probe}
 
     def _run(self, reads, results):
         from cqc_lem.app import run_scheduler
@@ -102,8 +103,10 @@ class TestDailyWatchdog:
         return summary, test
 
     def test_a_moved_proxy_is_confirmed_then_paused_and_emailed_once(self, env):
-        summary, test = self._run([_set(PROXY_GEO_NEAR)], [_FAR, _FAR])
-        assert test.call_args_list == [call(_URL, (28.54, -81.38))] * 2
+        first = {**_FAR, "provider": "ipinfo.io"}
+        summary, test = self._run([_set(PROXY_GEO_NEAR)], [first, {**_FAR, "provider": "ip-api.com"}])
+        assert test.call_args_list == [call(_URL, (28.54, -81.38)),
+                                       call(_URL, (28.54, -81.38), avoid_provider="ipinfo.io")]
         env["write"].assert_called_once_with(7, PROXY_GEO_FAR, "Boston", 1783, _SEALED)
         # The distance comes from the test itself, never a re-read of the row.
         env["email"].assert_called_once_with(7, "Boston", 1783)
@@ -147,7 +150,28 @@ class TestDailyWatchdog:
              patch("cqc_lem.app.run_scheduler.log_warning") as warned:
             summary = run_scheduler.auto_check_proxy_location()
         assert warned.call_count == 1
-        assert "Checked 1 " in summary
+        assert "1 located" in summary
+
+    def test_an_unreadable_check_is_counted_stored_and_never_changes_geo_state(self, env):
+        summary, _ = self._run([_set(PROXY_GEO_FAR)], [{**_UNKNOWN, "state": "auth_failed"}])
+        env["probe"].assert_called_once_with(7, "auth_failed", _SEALED)
+        env["write"].assert_not_called()
+        assert "0 located, 1 unreadable (auth_failed=1)" in summary
+
+    def test_an_ok_probe_with_no_location_reads_as_exit_not_located(self, env):
+        summary, _ = self._run([_set()], [_UNKNOWN])
+        env["probe"].assert_called_once_with(7, "ok", _SEALED)
+        assert "1 unreadable (exit_not_located=1)" in summary
+
+    def test_a_confirmation_that_cannot_locate_the_exit_pauses_no_one(self, env):
+        summary, _ = self._run([_set(PROXY_GEO_NEAR)], [_FAR, _UNKNOWN])
+        env["write"].assert_not_called()
+        env["email"].assert_not_called()
+        assert "0 paused" in summary
+
+    def test_a_located_check_also_stores_its_probe(self, env):
+        self._run([_set(PROXY_GEO_NEAR)], [_NEAR])
+        env["probe"].assert_called_once_with(7, "ok", _SEALED)
 
     def test_a_host_that_is_not_public_is_skipped_quietly(self, env):
         from cqc_lem.utilities.proxy_settings import ProxyInputError

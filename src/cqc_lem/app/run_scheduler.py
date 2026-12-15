@@ -2422,19 +2422,28 @@ def auto_check_proxy_location() -> str:
     check that paused them (re-sent on a later run if that send failed); a resume is logged only.
 
     Fails toward the last answer: no Login Location, an unreachable proxy, or an exit the lookup
-    could not locate writes nothing. A newly `far` exit must read `far` on a second lookup in the
-    same run before it pauses anyone, so one bad geolocation answer cannot stop an account.
+    could not locate never changes the geo state; the check's time and probe outcome are still
+    stored (`record_proxy_probe`) and counted as `unreadable`. A newly `far` exit must read `far`
+    on a second lookup in the same run, from a DIFFERENT provider than the first, before it
+    pauses anyone, so one bad geolocation answer cannot stop an account.
 
     Returns:
         A one-line summary for the Celery result.
     """
-    from cqc_lem.utilities.db import PROXY_GEO_FAR, PROXY_STATE_SET, get_user_geo, read_user_proxy
+    from cqc_lem.utilities.db import (
+        PROXY_GEO_FAR,
+        PROXY_STATE_SET,
+        get_user_geo,
+        read_user_proxy,
+        record_proxy_probe,
+    )
     from cqc_lem.utilities.notifications import notify_proxy_away
     from cqc_lem.utilities.proxy import exit_km_of, record_proxy_location
     from cqc_lem.utilities.proxy_settings import ProxyInputError, run_proxy_test
 
     users = get_active_user_ids()
-    checked = paused = resumed = 0
+    located = unreadable = paused = resumed = 0
+    reasons: dict[str, int] = {}
     for user_id in users:
         try:
             read = read_user_proxy(user_id)
@@ -2448,8 +2457,17 @@ def auto_check_proxy_location() -> str:
             home = (geo["latitude"], geo["longitude"])
             result = run_proxy_test(read.url, home)
             if result.get("near_home") is False and read.geo_state != PROXY_GEO_FAR:
-                result = run_proxy_test(read.url, home)  # confirm before pausing
-            checked += 1
+                # Confirm before pausing, with a different provider than the first reading.
+                result = run_proxy_test(read.url, home, avoid_provider=result.get("provider"))
+            record_proxy_probe(user_id, str(result.get("state") or "unknown"), read.stored)
+            if result.get("near_home") is None:
+                unreadable += 1
+                reason = str(result.get("state") or "unknown")
+                if reason == "ok":
+                    reason = "exit_not_located"
+                reasons[reason] = reasons.get(reason, 0) + 1
+            else:
+                located += 1
             change = record_proxy_location(user_id, result, read)
             if change == PROXY_GEO_FAR:
                 paused += 1
@@ -2465,9 +2483,12 @@ def auto_check_proxy_location() -> str:
         except Exception as e:
             log_warning("Failed to check proxy location", exc=e, user_id=user_id,
                         task_name="auto_check_proxy_location")
-    log_info(f"Proxy location check: {checked} checked, {paused} paused, {resumed} resumed",
-             task_name="auto_check_proxy_location")
-    return f"Checked {checked} proxy location(s): {paused} paused, {resumed} resumed"
+    why = ", ".join(f"{name}={count}" for name, count in sorted(reasons.items()))
+    unreadable_text = f"{unreadable} unreadable ({why})" if why else "0 unreadable"
+    log_info(f"Proxy location check: {located} located, {unreadable_text}, "
+             f"{paused} paused, {resumed} resumed", task_name="auto_check_proxy_location")
+    return (f"Checked proxy locations: {located} located, {unreadable_text}, "
+            f"{paused} paused, {resumed} resumed")
 
 
 @shared_task.task

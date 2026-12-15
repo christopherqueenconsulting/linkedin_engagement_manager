@@ -144,14 +144,15 @@ class TestLookupExitGeo:
         monkeypatch.delenv("PROXY_GEO_TIMEOUT_SECONDS", raising=False)
         with patch.object(ps.proxy_geo, "lookup", return_value=self._GEO) as lookup:
             assert ps.lookup_exit_geo(_URL) == self._GEO
-        lookup.assert_called_once_with(_URL, timeout=5.0, override_url=None)
+        lookup.assert_called_once_with(_URL, timeout=5.0, override_url=None, avoid_provider=None)
 
     def test_override_and_timeout_are_read_at_call_time(self, monkeypatch):
         monkeypatch.setenv("PROXY_GEO_LOOKUP_URL", "  http://ip-api.com/json  ")
         monkeypatch.setenv("PROXY_GEO_TIMEOUT_SECONDS", "2.5")
         with patch.object(ps.proxy_geo, "lookup", return_value=None) as lookup:
             assert ps.lookup_exit_geo(_URL) is None
-        lookup.assert_called_once_with(_URL, timeout=2.5, override_url="http://ip-api.com/json")
+        lookup.assert_called_once_with(_URL, timeout=2.5, override_url="http://ip-api.com/json",
+                                       avoid_provider=None)
 
     def test_a_blank_override_is_no_override(self, monkeypatch):
         monkeypatch.setenv("PROXY_GEO_LOOKUP_URL", "   ")
@@ -172,7 +173,7 @@ class TestRunProxyTest:
         # proved it carries traffic, so it must not read as verified.
         result, _, lookup = self._run("ok", None, (30.0, -97.0), url="socks5://proxy.example.net:1080")
         assert result["state"] == "unknown"
-        lookup.assert_called_once_with("socks5://proxy.example.net:1080")
+        lookup.assert_called_once_with("socks5://proxy.example.net:1080", None)
 
     def test_socks5_ok_with_a_geo_answer_through_it_stays_ok(self):
         geo = ps.ExitGeo(city="Austin", country="US", latitude=30.2, longitude=-97.7)
@@ -203,7 +204,16 @@ class TestRunProxyTest:
     def test_unknown_geo_fails_open(self):
         result, _, _ = self._run("ok", None, (30.0, -97.0))
         assert result == {"state": "ok", "exit_city": None, "exit_country": None,
-                          "distance_km": None, "near_home": None}
+                          "distance_km": None, "near_home": None, "provider": None}
+
+    def test_the_answering_provider_and_avoid_provider_pass_through(self):
+        geo = ps.ExitGeo(city="Dallas", country="US", latitude=32.7, longitude=-96.8, provider="ipinfo.io")
+        with patch.object(ps, "host_is_public", return_value=True), \
+             patch("cqc_lem.utilities.egress_probe.probe_proxy", return_value="ok"), \
+             patch.object(ps, "lookup_exit_geo", return_value=geo) as lookup:
+            result = ps.run_proxy_test(_URL, (30.0, -97.0), avoid_provider="ip-api.com")
+        lookup.assert_called_once_with(_URL, "ip-api.com")
+        assert result["provider"] == "ipinfo.io"
 
     def test_failed_probe_skips_the_geo_request(self):
         result, _, lookup = self._run("auth_failed", None, (30.0, -97.0))

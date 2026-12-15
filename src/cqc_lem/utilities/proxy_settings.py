@@ -166,7 +166,7 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * _EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(a)))
 
 
-def lookup_exit_geo(proxy_url: str) -> Optional[ExitGeo]:
+def lookup_exit_geo(proxy_url: str, avoid_provider: Optional[str] = None) -> Optional[ExitGeo]:
     """Ask a free IP-geolocation endpoint, THROUGH the proxy, where the proxy's exit IP is.
 
     Rotates across the keyless providers in `proxy_geo.PROVIDERS` so no single one is exhausted,
@@ -176,6 +176,7 @@ def lookup_exit_geo(proxy_url: str) -> Optional[ExitGeo]:
 
     Args:
         proxy_url: The user's decrypted proxy URL.
+        avoid_provider: A provider to skip, so a confirming lookup comes from a different one.
 
     Returns:
         The exit location, or None when it cannot be read: unknown is the answer, not an error.
@@ -184,18 +185,21 @@ def lookup_exit_geo(proxy_url: str) -> Optional[ExitGeo]:
         proxy_url,
         timeout=_env_float("PROXY_GEO_TIMEOUT_SECONDS", DEFAULT_GEO_TIMEOUT_SECONDS),
         override_url=(os.getenv("PROXY_GEO_LOOKUP_URL") or "").strip() or None,
+        avoid_provider=avoid_provider,
     )
 
 
-def run_proxy_test(proxy_url: str, home: Optional[tuple]) -> dict:
+def run_proxy_test(proxy_url: str, home: Optional[tuple],
+                   avoid_provider: Optional[str] = None) -> dict:
     """Test a proxy end to end: reachable + credentials, then where its exit IP is.
 
     Args:
         proxy_url: The user's decrypted proxy URL.
         home: The user's Login Location as (latitude, longitude), or None when it is not set.
+        avoid_provider: A geolocation provider to skip (the watchdog's confirming lookup).
 
     Returns:
-        `{state, exit_city, exit_country, distance_km, near_home}`. `state` is the
+        `{state, exit_city, exit_country, distance_km, near_home, provider}`. `state` is the
         `egress_probe` outcome, except that a socks5 `ok` whose exit could not be read is
         `unknown` (the probe only saw a TCP accept); the geo fields are None when unknown, and
         `near_home` is None whenever the distance is.
@@ -209,7 +213,7 @@ def run_proxy_test(proxy_url: str, home: Optional[tuple]) -> dict:
     if not host_is_public(host):
         raise ProxyInputError("The proxy host does not resolve to a public address.")
     state = probe_proxy(proxy_url)
-    geo = lookup_exit_geo(proxy_url) if state == EGRESS_OK else None
+    geo = lookup_exit_geo(proxy_url, avoid_provider) if state == EGRESS_OK else None
     if state == EGRESS_OK and geo is None and describe_proxy_url(proxy_url)["protocol"] == "socks5":
         # For SOCKS the probe's `ok` is only a TCP accept. Only the geo request, made THROUGH the
         # proxy, proves it carries traffic, so without one the test cannot call it verified.
@@ -224,7 +228,8 @@ def run_proxy_test(proxy_url: str, home: Optional[tuple]) -> dict:
             "exit_city": geo.city if geo else None,
             "exit_country": geo.country if geo else None,
             "distance_km": distance,
-            "near_home": near_home}
+            "near_home": near_home,
+            "provider": geo.provider if geo else None}
 
 
 def _test_key(user_id: int) -> str:
