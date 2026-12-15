@@ -529,6 +529,38 @@ def send_egress_down_email(to_email: str, hours: float, failures: int,
     return _dispatch_email(to_email, subject, html, high_priority=not recovered)
 
 
+def send_login_latched_email(to_email: str, cause: str, settings_url: Optional[str] = None) -> bool:
+    """Tell the account owner LinkedIn browser automation stopped because the login is broken (#3008).
+
+    Sent once per latch episode. `cause` is `proxy_auth` (the proxy refused its credentials) or
+    anything else (LinkedIn did not sign the account in). Words only — never a host, port or credential.
+
+    Args:
+        to_email: The account owner's address.
+        cause: The `login_latch` cause word.
+        settings_url: The Settings page; defaults to the account's Setup section.
+
+    Returns:
+        True when the email was handed to a provider.
+    """
+    url = html_escape(settings_url or f"{_account_url()}?section=setup", quote=True)
+    if cause == "proxy_auth":
+        subject = "⚠️ LinkedIn automation stopped: your proxy refused its login"
+        why = ("<p>Your proxy answered with an authentication failure (HTTP 407), so the browser "
+               "cannot reach LinkedIn. Check the proxy's username, password and IP allowlist with "
+               "your provider, then save it again and press Test connection.</p>")
+    else:
+        subject = "⚠️ LinkedIn automation stopped: LinkedIn is not signed in"
+        why = ("<p>Several sessions in a row ended without a signed-in LinkedIn page. Save a fresh "
+               "LinkedIn session cookie to resume.</p>")
+    html = (f'<html><body style="font-family:Arial,Helvetica,sans-serif;color:#222;">'
+            f"<h2>LinkedIn browser automation is paused</h2>{why}"
+            f"<p>No more browser sessions will open for your account until this is fixed, so "
+            f"nothing more is attempted against LinkedIn. Publishing through the official API "
+            f'continues.</p><p><a href="{url}">Open your settings</a></p></body></html>')
+    return _dispatch_email(to_email, subject, html, high_priority=True)
+
+
 def _human_date(value: Optional[str]) -> Optional[str]:
     """The only producer of an expiry string is `resolve_token_status`, which emits ISO-8601 —
     "expires on 2026-09-14T08:30:12+00:00" is not something to put in front of a customer. Anything

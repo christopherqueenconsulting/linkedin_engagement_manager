@@ -265,6 +265,7 @@ from cqc_lem.utilities.engagement_mode import (
 from cqc_lem.utilities.geocoding import GeocodeError, geocode_city
 from cqc_lem.utilities.group_post_slot import group_skip_undo_open, skip_undo_deadline
 from cqc_lem.utilities.linkedin.helper import load_profile_for_user
+from cqc_lem.utilities.linkedin.login_latch import clear_login_latch
 from cqc_lem.utilities.linkedin.login_status import get_login_status
 from cqc_lem.utilities.linkedin.member_post_analytics import (
     member_post_analytics_connection_available_for_user,
@@ -4846,6 +4847,7 @@ def store_linkedin_cookie_endpoint(request: LinkedInCookieRequest,
 
     if not store_linkedin_li_at(user_id, li_at, jsessionid=jsessionid):
         raise HTTPException(status_code=500, detail="Could not store LinkedIn session")
+    clear_login_latch(user_id, "cookie_saved")  # a new cookie is a new fact (#3008)
 
     # The stored LinkedIn password is a decryptable password even after #745 encrypts it, so the
     # approved end state is to stop holding one (design §5.4). Only drop it once the cookie that
@@ -4917,6 +4919,7 @@ def put_proxy_endpoint(request: ProxySettingsRequest,
         raise HTTPException(status_code=422, detail=str(e))
     if not update_user_proxy(user_id, url):
         raise HTTPException(status_code=500, detail="Could not save proxy")
+    clear_login_latch(user_id, "proxy_saved")  # a new proxy is a new fact (#3008)
     log_info("Proxy saved", user_id=user_id, task_name="store_proxy")
     return ResponseModel(status_code=200, detail=_proxy_detail(user_id))
 
@@ -4975,6 +4978,8 @@ def test_proxy_endpoint(request: SessionOnlyRequest) -> ResponseModel[dict[str, 
     except ProxyInputError as e:
         raise HTTPException(status_code=422, detail=str(e))
     record_proxy_check(user_id, result["state"], verified=result["state"] == EGRESS_OK)
+    if result["state"] == EGRESS_OK:
+        clear_login_latch(user_id, "proxy_test")  # a passing test proves the route works (#3008)
     # Not emailed: the user is looking at the result, and the card says the account is paused.
     record_proxy_location(user_id, result, read)
     log_info("Proxy tested", user_id=user_id, task_name="test_proxy")

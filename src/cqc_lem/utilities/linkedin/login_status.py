@@ -39,6 +39,7 @@ class LinkedInLoginState(StrEnum):
     APPROVAL_PENDING = 'approval_pending'      # LinkedIn asked; we emailed and are waiting
     APPROVAL_TIMED_OUT = 'approval_timed_out'  # we stopped waiting; the next run asks again
     CHALLENGE_UNSOLVABLE = 'challenge_unsolvable'  # every automated solve path failed; cooling down
+    NOT_SIGNED_IN = 'not_signed_in'            # the login latch tripped (login_latch.py); sessions stopped
 
 
 def _ttl_seconds() -> int:
@@ -183,6 +184,20 @@ def mark_challenge_unsolvable(user_id: int) -> None:
         "state": str(LinkedInLoginState.CHALLENGE_UNSOLVABLE),
         "signed_in_at": existing.get("signed_in_at"),
     }, ttl=_challenge_cooldown_seconds())
+
+
+def mark_not_signed_in(user_id: int, cause: str) -> None:
+    """The login latch tripped: record that the account is NOT signed in, and why.
+
+    Replaces a stale `signed_in` record (the 2026-12 outage left `signed_in` showing for 7 days).
+    `cause` is a word from `login_latch` (`proxy_auth`, `not_signed_in`), never a host or credential.
+    """
+    existing = _read(user_id) or {}
+    _write(user_id, {
+        "state": str(LinkedInLoginState.NOT_SIGNED_IN),
+        "cause": str(cause)[:32],
+        "signed_in_at": existing.get("signed_in_at"),
+    }, ttl=_ttl_seconds())
 
 
 def challenge_cooldown_remaining(user_id: int) -> int:

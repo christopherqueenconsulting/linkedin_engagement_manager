@@ -79,6 +79,24 @@ class ProxyRequired(BaseException):
         self.session_name = session_name
 
 
+class LoginLatched(ProxyRequired):
+    """A browser session was requested for an account whose login latch is set (#3008).
+
+    A `ProxyRequired` on purpose, so every place that already ends a refused session as a no-op
+    (the Celery task base, the content-generation fallbacks) treats it the same way.
+
+    Attributes:
+        cause: Why the latch is set: `proxy_auth` or `not_signed_in`.
+    """
+
+    def __init__(self, user_id: Optional[int], cause: str, session_name: Optional[str] = None) -> None:
+        """Record which account was refused, why the latch is set, and for which session."""
+        super().__init__(user_id, cause, session_name)
+        label = f"Browser session '{session_name}'" if session_name else "Browser session"
+        self.args = (f"{label} refused — LinkedIn login is latched for this account ({cause})",)
+        self.cause = cause
+
+
 def _read(user_id: int) -> ProxyRead:
     """`read_user_proxy`, with anything it raises read as `unreadable` (fail closed)."""
     try:
@@ -146,11 +164,16 @@ def require_user_proxy(user_id: int, session_name: Optional[str] = None) -> str:
 
     Raises:
         ProxyRequired: No proxy is saved, or it cannot be read or routed.
+        LoginLatched: The account's login latch is set (`linkedin/login_latch.py`, #3008).
     """
     read = _read(user_id)
     state = _state_of(read)
     if state != PROXY_READY:
         raise ProxyRequired(user_id, state, session_name)
+    from cqc_lem.utilities.linkedin.login_latch import latch_cause
+    cause = latch_cause(user_id)
+    if cause:
+        raise LoginLatched(user_id, cause, session_name)
     return read.url
 
 
