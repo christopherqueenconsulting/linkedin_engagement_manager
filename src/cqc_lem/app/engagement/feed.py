@@ -176,6 +176,7 @@ from cqc_lem.utilities.engagement_mode import (
 )
 from cqc_lem.utilities.engagement_window import (
     PRE_POST_TASK_COMMENTING,
+    SessionDeferred,
     claim_pre_post_lane,
     record_pre_post_run,
 )
@@ -367,7 +368,13 @@ def comment_on_post(self, user_id: int, post_link: str, comment_text: str):
                   action_type="comment", task_name="comment_on_post")
         return "Another task already claimed this post. Skipping..."
 
-    driver, wait = get_driver_wait_pair(session_name='Post Comment', user_id=user_id)
+    try:
+        driver, wait = get_driver_wait_pair(session_name='Post Comment', user_id=user_id)
+    except SessionDeferred:
+        # Deferred (account busy, #3007): the task re-runs later and would otherwise find our own
+        # claim and skip the comment for the next CLAIM_STALE_MINUTES.
+        release_post_claim(user_id, post_link)
+        raise
 
     try:
 

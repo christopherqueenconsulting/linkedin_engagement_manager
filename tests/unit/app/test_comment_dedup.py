@@ -398,6 +398,24 @@ class TestCommentOnPostTaskIdempotency:
         claim.assert_not_called()
         gdw.assert_not_called()
 
+    def test_deferred_session_releases_the_claim(self):
+        # #3007: the account is busy, the task re-runs later; a kept claim would make that re-run skip.
+        from datetime import datetime, timezone
+
+        from cqc_lem.app.engagement import feed as ra
+        from cqc_lem.utilities.engagement_window import SessionDeferred
+        deferred = SessionDeferred(1, "Post Comment", "account_session_busy", datetime.now(timezone.utc))
+        with patch(f"{_FEED}.skip_browser_lane", return_value=None), \
+             patch(f"{_FEED}.has_user_commented_on_post_url", return_value=False), \
+             patch(f"{_FEED}.has_commented_post", return_value=False), \
+             patch(f"{_FEED}.claim_post_for_comment", return_value=True), \
+             patch(f"{_FEED}.release_post_claim") as release, \
+             patch(f"{_FEED}.get_driver_wait_pair", side_effect=deferred):
+            with pytest.raises(SessionDeferred):
+                ra.comment_on_post.run(user_id=1, post_link="https://x/feed/update/1/",
+                                       comment_text="hi")
+        release.assert_called_once_with(1, "https://x/feed/update/1/")
+
 
 class TestFeedFunnelAndFallback:
     def test_funnel_recorded(self):
