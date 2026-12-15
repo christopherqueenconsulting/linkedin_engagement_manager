@@ -70,9 +70,9 @@ def latch_cause(user_id: Optional[int]) -> Optional[str]:
         value = client.get(_LATCH_KEY.format(user_id=int(user_id)))
     except Exception:
         return None
-    if value is None:
-        return None
-    return value.decode("utf-8", "ignore") if isinstance(value, bytes) else str(value)
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "ignore") or None
+    return value if isinstance(value, str) and value else None
 
 
 def is_login_latched(user_id: Optional[int]) -> bool:
