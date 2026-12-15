@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.234.10](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.9...v0.234.10) (2026-12-15)
+
+
+### Bug Fixes
+
+* **engagement:** skip golden-hour sweep retries when egress is down (closes [#3010](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3010)) ([#3014](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3014)) ([5305e82](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/5305e82e5962ae9b525e147a5c6922124c5604c8))
+* **errors:** warn once when a proxy fault hits newsletter tracking (closes [#3011](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3011)) ([#3012](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3012)) ([2706a83](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/2706a83cafc2f0e56afdf529867aaaefb237802a))
+* **proxy:** record unreadable watchdog checks, reject country-level geo, confirm pause with a second provider (closes [#3009](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3009)) ([#3015](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3015)) ([a346b4d](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/a346b4d24c488c16dc1dac5de2fbdc485ded9797))
+
 ## [0.234.9](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.8...v0.234.9) (2026-12-14)
 
 
