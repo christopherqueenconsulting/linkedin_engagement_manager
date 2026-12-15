@@ -516,6 +516,12 @@ def track_newsletter_subscribers(self, user_id: int):
             # second `$exception` for the same event, and the next beat retries (#2899).
             log_debug("Newsletter tracking skipped — LinkedIn login did not complete", exc=e,
                       user_id=user_id, task_name="track_newsletter_subscribers")
+        elif is_proxy_tunnel_failure(e):
+            # The user's proxy could not carry the navigation (#2587, #3011): transient, nothing
+            # reached LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
+            log_warning("Newsletter tracking skipped — proxy failed", exc=e, user_id=user_id,
+                        task_name="track_newsletter_subscribers")
+            return f"Skipped — proxy failed: {e}"
         else:
             log_error("Error getting profile for newsletter tracking", exc=e, user_id=user_id,
                       task_name="track_newsletter_subscribers")
@@ -530,6 +536,10 @@ def track_newsletter_subscribers(self, user_id: int):
                  task_name="track_newsletter_subscribers")
         return f"Subscribers: {count if count is not None else 'unknown'}; invited {invited}"
     except Exception as e:
+        if is_proxy_tunnel_failure(e):
+            log_warning("Newsletter tracking stopped — proxy failed mid-walk", exc=e, user_id=user_id,
+                        task_name="track_newsletter_subscribers")
+            return f"Skipped — proxy failed: {e}"
         log_error("Newsletter subscriber tracking error", exc=e, user_id=user_id,
                   task_name="track_newsletter_subscribers")
         return f"Newsletter tracking error: {e}"
