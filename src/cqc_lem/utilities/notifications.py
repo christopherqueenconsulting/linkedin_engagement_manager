@@ -246,7 +246,6 @@ def notify_proxy_required(user_id: int, state: str) -> bool:
     return sent
 
 
-
 def notify_login_latched(user_id: int, cause: str) -> bool:
     """Email the owner that the login latch stopped their browser sessions (#3008).
 
@@ -275,7 +274,7 @@ def notify_login_latched(user_id: int, cause: str) -> bool:
     return sent
 
 
-PROXY_AWAY_UNSENT_KEY ="lem:proxy_away_unsent:{user_id}"
+PROXY_AWAY_UNSENT_KEY = "lem:proxy_away_unsent:{user_id}"
 _PROXY_AWAY_UNSENT_TTL_SECONDS = 14 * 86400
 
 
