@@ -4,6 +4,11 @@ The most reliable, lowest-friction way to keep a user's automation logged in **w
 triggering LinkedIn's "Check your app" new-device challenge** is to reuse their existing
 LinkedIn session instead of doing a fresh password login.
 
+> **Automation never falls back to the password form (#3006).** With no stored `li_at`, or one
+> LinkedIn rejects, `login_to_linkedin` raises `LinkedInSessionMissing`, sends the throttled
+> reconnect email and stops until a fresh cookie is saved. A 429 at `/feed` (cookies or not) trips
+> the 429 breaker instead of re-authenticating.
+
 ## Why this works
 
 LinkedIn challenges a login when it sees a **fresh password sign-in from a new

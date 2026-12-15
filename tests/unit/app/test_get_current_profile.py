@@ -148,6 +148,26 @@ class TestGetCurrentProfile:
         assert warn.call_args.kwargs.get("exc") is breaker
         err.assert_not_called()
 
+    def test_missing_session_cookie_is_debug_not_a_warning(self):
+        """#3006: waiting for a fresh li_at is expected; a warning would escalate on repeat."""
+        from cqc_lem.utilities.linkedin.rate_limit import (
+            LinkedInRateLimited,
+            LinkedInSessionMissing,
+        )
+        p = _patches()
+        missing = LinkedInSessionMissing("Not signed in: no stored LinkedIn session cookie.")
+        with p["get_user_password_pair_by_id"], p["get_driver_wait_pair"], p["quit_gracefully"], \
+             patch(f"{_SESSION}.login_to_linkedin", side_effect=missing), \
+             patch(f"{_SESSION}.log_debug") as dbg, \
+             patch(f"{_SESSION}.log_warning") as warn, \
+             patch(f"{_SESSION}.log_error") as err:
+            from cqc_lem.utilities.linkedin.session import get_current_profile
+            with pytest.raises(LinkedInRateLimited):
+                get_current_profile(user_id=1)
+        dbg.assert_called_once()
+        warn.assert_not_called()
+        err.assert_not_called()
+
     def test_egress_unreachable_login_names_the_route_not_a_rate_limit(self):
         """A browser that never reached linkedin.com is not a LinkedIn throttle (#2346).
 

@@ -300,53 +300,36 @@ class TestLoginToLinkedinCookiePath:
         mark_breaker.assert_called_once()
         assert "unsolvable login challenge" in mark_breaker.call_args.args[0]
 
-    def test_no_cookies_goes_to_login_flow(self):
-        """No stored cookies → must do credential login (navigate to /login)."""
-        # After /login navigate, URL becomes the login page; after submit, /feed/
-        call_count = 0
-        get_urls = []
+    def test_no_cookies_never_submits_the_password_form(self):
+        """#3006: no stored cookie → not signed in with a reason; the form is never touched."""
+        from cqc_lem.utilities.linkedin.helper import login_to_linkedin
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInSessionMissing
 
-        def fake_get(url):
-            get_urls.append(url)
-
-        # Simulate: base page → challenge-free login page → feed after submit
-        driver = MagicMock()
-        driver.get_cookies.return_value = [{"name": "li_at"}]
-
-        # current_url changes with each driver.get() call
-        url_sequence = [
-            "https://www.linkedin.com",   # initial get
-            "https://www.linkedin.com/login",  # after driver.get(login_url)
-            "https://www.linkedin.com/feed/",  # after submit
-        ]
-        get_index = [0]
-
-        def get_url():
-            return url_sequence[min(get_index[0], len(url_sequence) - 1)]
-
-        type(driver).current_url = property(lambda self: get_url())
-        driver.get.side_effect = lambda u: get_index.__setitem__(0, get_index[0] + 1)
-
+        driver = _make_driver("https://www.linkedin.com")
         wait = _make_wait()
-        mock_field = MagicMock()
 
         with patch(f"{_MODULE}.get_cookies", return_value=None), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies") as mock_store, \
-             patch(f"{_MODULE}.get_visible_element_wait_retry", return_value=mock_field):
-            from cqc_lem.utilities.linkedin.helper import login_to_linkedin
+             patch(f"{_MODULE}.mark_rate_limited") as mock_mark, \
+             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_form, \
+             patch("cqc_lem.utilities.db.get_user_id", return_value=7), \
+             patch("cqc_lem.utilities.notifications.notify_linkedin_session") as notify, \
+             pytest.raises(LinkedInSessionMissing, match="no stored LinkedIn session cookie"):
             login_to_linkedin(driver, wait, "user@e.com", "pw")
 
-        # Must have navigated to the login page directly
-        calls = [c[0][0] for c in driver.get.call_args_list]
-        assert any("login" in u for u in calls), f"Expected /login navigation, got: {calls}"
-        # Cookies stored after successful login
-        mock_store.assert_called_once()
+        mock_form.assert_not_called()
+        mock_store.assert_not_called()
+        mock_mark.assert_not_called()
+        assert not any("login" in c.args[0] and "/uas" not in c.args[0]
+                       for c in driver.get.call_args_list), "must not open /login"
+        assert notify.call_args.kwargs.get("revalidation") is False
 
-    def test_stale_cookie_triggers_revalidation_email(self):
-        """Cookies present but they don't authenticate → auto-detect stale session and
-        email the user to reconnect (revalidation=True).
-        """
+    def test_stale_cookie_notifies_once_and_never_logs_in(self):
+        """Cookies present but bounced to /login → reconnect notice, no password login."""
+        from cqc_lem.utilities.linkedin.helper import login_to_linkedin
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInSessionMissing
+
         state = {"url": "https://www.linkedin.com"}
         driver = MagicMock()
         driver.get_cookies.return_value = [{"name": "li_at"}]
@@ -354,84 +337,36 @@ class TestLoginToLinkedinCookiePath:
         type(driver).current_url = property(lambda self: state["url"])
 
         def on_get(u):
-            if "feed" in u:
-                state["url"] = "https://www.linkedin.com/login"   # stale cookie → bounced
-            elif "login" in u:
-                state["url"] = "https://www.linkedin.com/feed/"   # credential login succeeds
-            else:
-                state["url"] = "https://www.linkedin.com"
+            state["url"] = ("https://www.linkedin.com/login" if "feed" in u
+                            else "https://www.linkedin.com")
         driver.get.side_effect = on_get
 
         wait = _make_wait()
         with patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies"), \
-             patch(f"{_MODULE}.get_visible_element_wait_retry", return_value=MagicMock()), \
+             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_form, \
              patch("cqc_lem.utilities.db.get_user_id", return_value=7), \
-             patch("cqc_lem.utilities.notifications.notify_linkedin_session") as notify:
-            from cqc_lem.utilities.linkedin.helper import login_to_linkedin
+             patch("cqc_lem.utilities.notifications.notify_linkedin_session") as notify, \
+             pytest.raises(LinkedInSessionMissing, match="rejected"):
             login_to_linkedin(driver, wait, "user@e.com", "pw")
 
         notify.assert_called_once()
         assert notify.call_args.args[0] == 7
         assert notify.call_args.kwargs.get("revalidation") is True
+        mock_form.assert_not_called()
+        assert [c.args[0] for c in driver.get.call_args_list] == [
+            "https://www.linkedin.com", "https://www.linkedin.com/feed/"]
 
-    def test_login_form_timeout_logs_url_and_reraises(self):
-        """Login form never renders (an unrecognized challenge/checkpoint page, #1908).
+    def test_notice_failure_never_masks_the_not_signed_in_outcome(self):
+        from cqc_lem.utilities.linkedin.helper import login_to_linkedin
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInSessionMissing
 
-        The TimeoutException must still propagate (behavior unchanged), but the current URL
-        and a page-body snippet are logged first so the next occurrence is diagnosable —
-        the original failure left nothing but a bare "Finding Username Field" timeout.
-        """
-        from selenium.common.exceptions import TimeoutException
-
-        driver = _make_driver("https://www.linkedin.com/login")
-        driver.find_element.return_value.text = "Let's do a quick security check"
-        wait = _make_wait()
-
+        driver = _make_driver("https://www.linkedin.com")
         with patch(f"{_MODULE}.get_cookies", return_value=None), \
-             patch(f"{_MODULE}.load_cookies"), \
-             patch(f"{_MODULE}.store_cookies"), \
-             patch(f"{_MODULE}.get_visible_element_wait_retry",
-                   side_effect=TimeoutException("Finding Username Field")), \
-             patch(f"{_MODULE}.log_warning") as mock_warn, \
-             pytest.raises(TimeoutException):
-            from cqc_lem.utilities.linkedin.helper import login_to_linkedin
-            login_to_linkedin(driver, wait, "user@e.com", "pw")
-
-        mock_warn.assert_called_once()
-        args, kwargs = mock_warn.call_args
-        assert "unrecognized challenge" in args[0].lower()
-        assert kwargs.get("url") == "https://www.linkedin.com/login"
-        assert "security check" in kwargs.get("page_snippet", "")
-
-    def test_feed_timeout_after_login_warns_and_reraises(self):
-        """#2953: Feed title never appears after submit — warn once with the page, re-raise."""
-        from selenium.common.exceptions import TimeoutException
-
-        from cqc_lem.utilities.linkedin.helper import is_login_timeout, login_to_linkedin
-
-        driver = _make_driver("https://www.linkedin.com/login")
-        driver.find_element.return_value.text = "Something odd"
-        wait = _make_wait()
-
-        def _until(cond, message=""):
-            if "Feed" in message:
-                raise TimeoutException(message)
-
-        wait.until.side_effect = _until
-
-        with patch(f"{_MODULE}.get_cookies", return_value=None), \
-             patch(f"{_MODULE}.load_cookies"), \
-             patch(f"{_MODULE}.store_cookies"), \
-             patch(f"{_MODULE}.time.sleep"), \
-             patch(f"{_MODULE}.get_visible_element_wait_retry"), \
-             patch(f"{_MODULE}.log_warning") as mock_warn, \
-             pytest.raises(TimeoutException) as ei:
-            login_to_linkedin(driver, wait, "user@e.com", "pw")
-
-        assert is_login_timeout(ei.value)
-        assert any("Feed never loaded" in c.args[0] for c in mock_warn.call_args_list)
+             patch("cqc_lem.utilities.db.get_user_id", side_effect=RuntimeError("db down")), \
+             pytest.raises(LinkedInSessionMissing):
+            login_to_linkedin(driver, _make_wait(), "user@e.com", "pw")
 
     def test_is_login_timeout_rejects_other_errors(self):
         from selenium.common.exceptions import TimeoutException
@@ -597,63 +532,14 @@ class TestSolveArkoseChallenge:
 class TestLoginToLinkedinPostSubmitChallenge:
     """Post-submit challenge detection (new behaviour after login button click)."""
 
-    def test_post_submit_challenge_calls_solver(self):
-        """After submit, if URL is a challenge page, solve_arkose_challenge is invoked."""
-        url_seq = [
-            "https://www.linkedin.com",        # initial load
-            "https://www.linkedin.com/login",  # after driver.get(login_url)
-            "https://www.linkedin.com/checkpoint/challenge",  # after submit
-        ]
-        idx = [0]
-
-        driver = MagicMock()
-        driver.get_cookies.return_value = [{"name": "li_at"}]
-        driver.find_elements.return_value = []  # no Arkose iframe
-
-        def advance_url(url=None):
-            idx[0] = min(idx[0] + 1, len(url_seq) - 1)
-
-        type(driver).current_url = property(lambda self: url_seq[idx[0]])
-        driver.get.side_effect = advance_url
-        driver.find_element.return_value = MagicMock()
-
-        wait = _make_wait()
-        mock_field = MagicMock()
-
-        with patch(f"{_MODULE}.get_cookies", return_value=None), \
-             patch(f"{_MODULE}.load_cookies"), \
-             patch(f"{_MODULE}.store_cookies"), \
-             patch(f"{_MODULE}.get_visible_element_wait_retry", return_value=mock_field), \
-             patch(f"{_MODULE}.solve_arkose_challenge", return_value=False) as mock_solve:
-            with pytest.raises(RuntimeError, match="Unsolvable LinkedIn challenge"):
-                from cqc_lem.utilities.linkedin.helper import login_to_linkedin
-                login_to_linkedin(driver, wait, "user@e.com", "pw")
-
-        mock_solve.assert_called_once()
-
     def test_device_approval_emails_user_high_priority(self, _stub_approval_email):
-        """When the post-submit device-approval challenge is hit, the user is emailed."""
-        url_seq = [
-            "https://www.linkedin.com",
-            "https://www.linkedin.com/login",
-            "https://www.linkedin.com/checkpoint/challenge",
-        ]
-        idx = [0]
-        driver = MagicMock()
-        driver.get_cookies.return_value = [{"name": "li_at"}]
+        """A challenge after the cookie load still asks the user to approve (cookie path)."""
+        driver = _make_driver("https://www.linkedin.com/checkpoint/challenge")
         driver.find_elements.return_value = []
-
-        def advance_url(url=None):
-            idx[0] = min(idx[0] + 1, len(url_seq) - 1)
-
-        type(driver).current_url = property(lambda self: url_seq[idx[0]])
-        driver.get.side_effect = advance_url
-
         wait = _make_wait()
-        with patch(f"{_MODULE}.get_cookies", return_value=None), \
+        with patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies"), \
-             patch(f"{_MODULE}.get_visible_element_wait_retry", return_value=MagicMock()), \
              patch(f"{_MODULE}.solve_arkose_challenge", return_value=False), \
              pytest.raises(RuntimeError):
             from cqc_lem.utilities.linkedin.helper import login_to_linkedin
@@ -663,23 +549,12 @@ class TestLoginToLinkedinPostSubmitChallenge:
         assert _stub_approval_email.call_args[0][0] == "approver@e.com"
 
     def test_manual_approval_clears_checkpoint_and_logs_in(self, monkeypatch):
-        """Device-approval checkpoint that clears mid-wait (user taps 'Yes' in the
-        mobile app) → login completes and cookies are persisted.
-        """
+        """A cookie-path checkpoint that clears mid-wait (user taps 'Yes') → signed in."""
         monkeypatch.setenv("LINKEDIN_APPROVAL_WAIT_SECONDS", "30")
-
-        # url is driven by side effects: gets land on /login, the Sign-in click moves
-        # to the checkpoint, and the first sleep *inside* challenge handling flips to /feed.
-        state = {"url": "https://www.linkedin.com", "handling": False}
+        state = {"url": "https://www.linkedin.com/checkpoint/challenge", "handling": False}
         driver = MagicMock()
-        driver.get_cookies.return_value = [{"name": "li_at"}]
         driver.find_elements.return_value = []
         type(driver).current_url = property(lambda self: state["url"])
-        driver.get.side_effect = lambda u: state.__setitem__("url", "https://www.linkedin.com/login")
-
-        mock_field = MagicMock()
-        mock_field.click.side_effect = lambda: state.__setitem__(
-            "url", "https://www.linkedin.com/checkpoint/challenge")
 
         def fake_solve(*_a, **_k):
             state["handling"] = True  # entered challenge handling
@@ -690,10 +565,9 @@ class TestLoginToLinkedinPostSubmitChallenge:
                 state["url"] = "https://www.linkedin.com/feed/"
 
         wait = _make_wait()
-        with patch(f"{_MODULE}.get_cookies", return_value=None), \
+        with patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies") as mock_store, \
-             patch(f"{_MODULE}.get_visible_element_wait_retry", return_value=mock_field), \
              patch(f"{_MODULE}.solve_arkose_challenge", side_effect=fake_solve) as mock_solve, \
              patch(f"{_MODULE}.time.sleep", side_effect=sleep_flip):
             from cqc_lem.utilities.linkedin.helper import login_to_linkedin
@@ -823,36 +697,14 @@ class TestRateLimitCircuitBreaker:
         mock_mark.assert_called_once()
         mock_clear.assert_not_called()
 
-    def test_rate_limited_with_cookies_self_heals_via_fresh_login(self):
-        """A 429 at /feed/ WITH stored cookies is a stale-cookie/egress-IP mismatch: drop the
-        cookies and do a fresh credential login instead of opening the breaker.
-        """
+    def test_rate_limited_with_cookies_opens_breaker_without_password_login(self):
+        """#3006: a 429 at /feed/ WITH stored cookies trips the breaker; no re-authentication."""
         driver = _make_driver("https://www.linkedin.com/feed/")
         wait = _make_wait()
-        # stage drives both the page body and the "logged-in" URL:
-        #   feed_429 (cookie'd feed 429) -> login (after cookie drop) -> feed_ok (after re-login)
-        state = {"stage": "feed_429"}
-        bodies = {"feed_429": "HTTP ERROR 429 Too Many Requests",
-                  "login": "Sign in to LinkedIn", "feed_ok": "Welcome to your feed"}
-
-        def _body(*_a, **_k):
-            el = MagicMock(); el.text = bodies[state["stage"]]; return el
-        driver.find_element.side_effect = _body
-
-        def _get(url):
-            if "login" in url:
-                state["stage"] = "login"
-                driver.current_url = "https://www.linkedin.com/login"
-            else:
-                driver.current_url = "https://www.linkedin.com/feed/"
-        driver.get.side_effect = _get
-
-        field = MagicMock()
-
-        def _click():  # submitting the fresh login lands back on a clean feed
-            state["stage"] = "feed_ok"
-            driver.current_url = "https://www.linkedin.com/feed/"
-        field.click.side_effect = _click
+        body_el = MagicMock()
+        body_el.text = "HTTP ERROR 429 Too Many Requests"
+        driver.find_element.return_value = body_el
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInRateLimited
 
         with patch(f"{_MODULE}.rate_limit_cooldown_remaining", return_value=0), \
              patch(f"{_MODULE}.mark_rate_limited") as mock_mark, \
@@ -860,18 +712,18 @@ class TestRateLimitCircuitBreaker:
              patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies") as mock_store, \
-             patch(f"{_MODULE}.get_visible_element_wait_retry", return_value=field):
+             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_form, \
+             pytest.raises(LinkedInRateLimited, match="rate-limiting"):
             from cqc_lem.utilities.linkedin.helper import login_to_linkedin
             login_to_linkedin(driver, wait, "u@e.com", "pw")
 
-        # Profile-wide, NOT driver.delete_all_cookies — the browser is parked on a Chrome error
-        # page at this point, where the scoped delete clears nothing at all.
-        assert any(c.args and c.args[0] == "Network.clearBrowserCookies"
-                   for c in driver.execute_cdp_cmd.call_args_list), \
-            "stale cookies must be dropped profile-wide"
-        mock_mark.assert_not_called()                     # self-healed — breaker NOT opened
-        mock_clear.assert_called_with(reason="login_success")  # fresh login cleared stale breaker
-        mock_store.assert_called()                        # fresh proxy-native cookies stored
+        mock_mark.assert_called_once()
+        assert "stored cookies" in mock_mark.call_args.args[0]
+        mock_clear.assert_not_called()
+        mock_store.assert_not_called()
+        mock_form.assert_not_called()
+        assert not driver.execute_cdp_cmd.called, "cookies must not be dropped on a 429"
+        assert [c.args[0] for c in driver.get.call_args_list if "login" in c.args[0]] == []
 
     def test_successful_login_clears_breaker(self):
         """A clean cookie login must clear any stale breaker state."""
@@ -952,34 +804,17 @@ class TestChallengeCooldownBreaker:
         instead of repeating the whole failed login (issue #1920, 19 occurrences in under 5h for
         one account).
         """
-        url_seq = [
-            "https://www.linkedin.com",
-            "https://www.linkedin.com/login",
-            "https://www.linkedin.com/checkpoint/challenge",
-        ]
-        idx = [0]
-
-        driver = MagicMock()
-        driver.get_cookies.return_value = [{"name": "li_at"}]
+        driver = _make_driver("https://www.linkedin.com/checkpoint/challenge")
         driver.find_elements.return_value = []  # no Arkose iframe
-
-        def advance_url(url=None):
-            idx[0] = min(idx[0] + 1, len(url_seq) - 1)
-
-        type(driver).current_url = property(lambda self: url_seq[idx[0]])
-        driver.get.side_effect = advance_url
-        driver.find_element.return_value = MagicMock()
-
         wait = _make_wait()
 
         with patch(f"{_MODULE}._user_id_for_email", return_value=7), \
              patch(f"{_MODULE}.challenge_cooldown_remaining", return_value=0), \
              patch(f"{_MODULE}.mark_challenge_unsolvable") as mock_mark, \
              patch(f"{_MODULE}.mark_rate_limited") as mock_breaker, \
-             patch(f"{_MODULE}.get_cookies", return_value=None), \
+             patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies"), \
-             patch(f"{_MODULE}.get_visible_element_wait_retry", return_value=MagicMock()), \
              patch(f"{_MODULE}.solve_arkose_challenge", return_value=False):
             with pytest.raises(RuntimeError, match="Unsolvable LinkedIn challenge"):
                 from cqc_lem.utilities.linkedin.helper import login_to_linkedin
@@ -1079,12 +914,7 @@ class TestRedirectLoopRecovery:
         type(body_el).text = property(lambda self: body["text"])
         driver.find_element.return_value = body_el
 
-        signin = MagicMock()
-        def do_click():
-            state["url"] = "https://www.linkedin.com/feed/"
-            body["text"] = ""   # feed loads cleanly after credential login
-        signin.click.side_effect = do_click
-        fields = [MagicMock(), MagicMock(), signin]  # username, password, sign-in
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInSessionMissing
 
         wait = _make_wait()
         with patch(f"{_MODULE}.rate_limit_cooldown_remaining", return_value=0), \
@@ -1093,31 +923,31 @@ class TestRedirectLoopRecovery:
              patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at", "value": "stale"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies") as mock_store, \
-             patch(f"{_MODULE}.get_visible_element_wait_retry", side_effect=fields):
+             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_form, \
+             patch("cqc_lem.utilities.db.get_user_id", return_value=None), \
+             pytest.raises(LinkedInSessionMissing):
             from cqc_lem.utilities.linkedin.helper import login_to_linkedin
             login_to_linkedin(driver, wait, "user@e.com", "pw")
-        return driver, mock_mark, mock_store
+        return driver, mock_mark, mock_store, mock_form
 
-    def test_redirect_loop_clears_cookies_and_reauths(self):
-        driver, mock_mark, mock_store = self._run()
-        # Stale browser cookies dropped, then a fresh credential login navigated to /login.
+    def test_redirect_loop_clears_cookies_and_ends_not_signed_in(self):
+        driver, _, _, _ = self._run()
         # The clear must be profile-wide: the loop page has no linkedin.com origin, so the
         # scoped driver.delete_all_cookies() silently clears nothing.
         assert any(c.args and c.args[0] == "Network.clearBrowserCookies"
                    for c in driver.execute_cdp_cmd.call_args_list), \
             "expected a profile-wide cookie clear, not the origin-scoped one"
-        assert any("login" in c.args[0] for c in driver.get.call_args_list), \
-            "expected a fresh credential login navigation to /login"
 
     def test_redirect_loop_not_treated_as_rate_limit(self):
         # The redirect page also says "this page isn't working"; it must NOT trip the 429
         # breaker (checked before the rate-limit heuristic).
-        _, mock_mark, _ = self._run()
+        _, mock_mark, _, _ = self._run()
         mock_mark.assert_not_called()
 
-    def test_redirect_loop_recovers_to_successful_login(self):
-        _, _, mock_store = self._run()
-        mock_store.assert_called_once()  # fresh cookies persisted after re-auth
+    def test_redirect_loop_never_submits_the_password_form(self):
+        _, _, mock_store, mock_form = self._run()
+        mock_form.assert_not_called()
+        mock_store.assert_not_called()
 
 
 @pytest.mark.unit
@@ -1168,7 +998,8 @@ class TestLoopSurvivesTheCookieClear:
         def on_get(u):
             if "feed" in u:
                 state["url"] = "https://www.linkedin.com/feed/"
-                body["text"] = "HTTP ERROR 429 Too Many Requests"
+                body["text"] = ("This page isn't working www.linkedin.com redirected you too "
+                                "many times ERR_TOO_MANY_REDIRECTS")
             elif "login" in u:
                 state["url"] = "https://www.linkedin.com/login"
                 body["text"] = login_body
@@ -1222,18 +1053,28 @@ class TestLoopSurvivesTheCookieClear:
         assert "proxy/network error" in str(err)
         mock_mark.assert_not_called()
 
-    def test_a_usable_login_page_still_proceeds_to_credential_login(self):
-        """Recovery backs off only when the page is genuinely broken.
+    def test_a_usable_login_page_ends_not_signed_in_without_the_form(self):
+        """A real login page after the clear still never has its form filled (#3006)."""
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInSessionMissing
 
-        A real login form after the clear is the self-heal path and has to keep working.
-        """
+        with patch("cqc_lem.utilities.db.get_user_id", return_value=None), \
+             patch(f"{_MODULE}.log_info"):
+            err, mock_mark, mock_find = self._run_usable()
+        assert isinstance(err, LinkedInSessionMissing)
+        mock_mark.assert_not_called()
+        mock_find.assert_not_called()
+
+    def _run_usable(self):
+        from cqc_lem.utilities.linkedin.helper import login_to_linkedin
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInSessionMissing
+
         state = {"url": "https://www.linkedin.com"}
         body = {"text": ""}
 
         def on_get(u):
             if "feed" in u:
                 state["url"] = "https://www.linkedin.com/feed/"
-                body["text"] = "HTTP ERROR 429 Too Many Requests"
+                body["text"] = ("redirected you too many times ERR_TOO_MANY_REDIRECTS")
             elif "login" in u:
                 state["url"] = "https://www.linkedin.com/login"
                 body["text"] = "Sign in Email or phone Password"
@@ -1243,32 +1084,20 @@ class TestLoopSurvivesTheCookieClear:
 
         driver = MagicMock()
         driver.get.side_effect = on_get
-        driver.get_cookies.return_value = [{"name": "li_at", "value": "new"}]
         type(driver).current_url = property(lambda self: state["url"])
         body_el = MagicMock()
         type(body_el).text = property(lambda self: body["text"])
         driver.find_element.return_value = body_el
 
-        signin = MagicMock()
-
-        def do_click():
-            state["url"] = "https://www.linkedin.com/feed/"
-            body["text"] = "Welcome to your feed"
-        signin.click.side_effect = do_click
-
         with patch(f"{_MODULE}.rate_limit_cooldown_remaining", return_value=0), \
              patch(f"{_MODULE}.mark_rate_limited") as mock_mark, \
-             patch(f"{_MODULE}.clear_rate_limit"), \
              patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at"}]), \
              patch(f"{_MODULE}.load_cookies"), \
-             patch(f"{_MODULE}.store_cookies") as mock_store, \
-             patch(f"{_MODULE}.get_visible_element_wait_retry",
-                   side_effect=[MagicMock(), MagicMock(), signin]):
-            from cqc_lem.utilities.linkedin.helper import login_to_linkedin
-            assert login_to_linkedin(driver, _make_wait(), "u@e.com", "pw") is True
-
-        mock_mark.assert_not_called()
-        mock_store.assert_called()
+             patch(f"{_MODULE}.store_cookies"), \
+             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_find, \
+             pytest.raises(LinkedInSessionMissing) as exc:
+            login_to_linkedin(driver, _make_wait(), "u@e.com", "pw")
+        return exc.value, mock_mark, mock_find
 
 
 # ---------------------------------------------------------------------------
@@ -1431,27 +1260,3 @@ class TestFeedNeverLoadsAfterLogin:
 
         from cqc_lem.utilities.linkedin.helper import is_login_timeout
         assert is_login_timeout(TimeoutException(message)) is expected
-
-    def test_feed_timeout_warns_and_reraises(self):
-        from selenium.common import TimeoutException
-
-        from cqc_lem.utilities.linkedin.helper import login_to_linkedin
-        driver = MagicMock()
-        driver.current_url = "https://www.linkedin.com/login"
-        driver.find_element.return_value.text = "Welcome back"
-        wait = _make_wait()
-
-        def until(_cond, message=""):
-            if "Feed to load" in message:
-                raise TimeoutException(f"Message: {message}")
-            return MagicMock()
-
-        wait.until.side_effect = until
-        with patch(f"{_MODULE}.get_cookies", return_value=None), \
-             patch(f"{_MODULE}.load_cookies"), \
-             patch(f"{_MODULE}.get_visible_element_wait_retry", return_value=MagicMock()), \
-             patch(f"{_MODULE}.time.sleep"), \
-             patch(f"{_MODULE}.log_warning") as warn:
-            with pytest.raises(TimeoutException):
-                login_to_linkedin(driver, wait, "user@e.com", "pw")
-        assert any("Feed never loaded after login submit" in c.args[0] for c in warn.call_args_list)

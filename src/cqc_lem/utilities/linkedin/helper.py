@@ -52,6 +52,7 @@ from cqc_lem.utilities.linkedin.rate_limit import (
     LinkedInEgressDown,
     LinkedInEgressUnreachable,
     LinkedInRateLimited,
+    LinkedInSessionMissing,
     automation_pause_remaining,
     clear_egress_failures,
     clear_rate_limit,
@@ -668,15 +669,20 @@ def login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, u
     Being signed in is never decided from the URL alone. A 429 body, a Chrome transport error and a
     cookie/egress-IP redirect loop all sit on `/feed`, and only the first is a real throttle — the
     other two drop the cookies (or raise transiently) rather than tripping the breaker on a network
-    blip. A 429 WITH stored cookies is treated as a stale-cookie mismatch and re-authenticated fresh;
-    only a 429 with nothing left to drop trips the breaker.
+    blip. A 429, with or without stored cookies, trips the breaker.
+
+    The password form is NEVER submitted from here (#3006): 1,478 automated password logins in 12
+    days is what drew LinkedIn's checkpoint on one account. No usable `li_at` ends the session as
+    not signed in (`LinkedInSessionMissing`) and sends the throttled reconnect notice. Every
+    caller is automated, so no user-initiated flow keeps a password path.
 
     Returns:
-        bool: True when the session is authenticated and cookies were persisted; False only when
-            the credential flow completed without reaching a signed-in state. Every other failure
-            path raises, so a False return is unambiguous.
+        bool: True when the session is authenticated and cookies were persisted. Every other
+            outcome raises.
 
     Raises:
+        LinkedInSessionMissing: no stored cookie, or it did not authenticate; a fresh `li_at` is
+            needed. Does not trip the breaker.
         LinkedInRateLimited: automation paused, breaker open, a genuine 429, a transient
             proxy/network failure that must NOT trip the breaker, or this account's own
             challenge-unsolvable cooldown is still active.
@@ -948,16 +954,12 @@ def login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, u
     # the cookies and fall through to a fresh login instead of giving up. Only treat it
     # as a real rate limit when we arrived here WITHOUT cookies (nothing left to drop).
     if _is_logged_in(driver.current_url) and _page_is_rate_limited(driver):
-        if cookies:
-            log_info("429 at feed with stored cookies — likely a stale-cookie/egress-IP "
-                    "mismatch; clearing cookies and re-authenticating fresh")
-            cookies = None
-            _recover_to_login("429 at feed with stored cookies")
-        else:
-            mark_rate_limited("429 at feed (no stored cookies to drop)")
-            raise LinkedInRateLimited(
-                "LinkedIn is rate-limiting this session (HTTP 429). Backing off — "
-                "reduce automation frequency and retry later.")
+        # Cookies or not, a 429 trips the breaker — never a password re-login (#3006).
+        mark_rate_limited("429 at feed" + (" with stored cookies" if cookies
+                                           else " (no stored cookies)"))
+        raise LinkedInRateLimited(
+            "LinkedIn is rate-limiting this session (HTTP 429). Backing off — "
+            "reduce automation frequency and retry later.")
 
     # A Chrome transport error (proxy blip / DNS / timeout) also sits on the /feed URL, so it would
     # otherwise be mistaken for a live session below — clearing the breaker and storing junk cookies.
@@ -975,116 +977,26 @@ def login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, u
         _persist_session_cookies(driver, user_email)
         return True
 
-    # We had a stored session cookie but it didn't authenticate — it's stale/expired.
-    # Auto-detect this and email the user to reconnect (preferred over password login).
-    if cookies:
-        try:
-            from cqc_lem.utilities.db import get_user_id
-            from cqc_lem.utilities.notifications import notify_linkedin_session
-            uid = get_user_id(user_email)
-            if uid:
-                notify_linkedin_session(uid, revalidation=True)
-        except Exception as e:
-            log_warning("Failed to send session re-validation email", exc=e, action_type="login")
-
-    # Cookies missing or expired — do a full credential login
-    log_info(f"Logging in to LinkedIn as: {user_email}")
-
-    # Go directly to the login page instead of clicking a "Sign in" link
-    driver.get(login_url)
-    time.sleep(1)
-
-    if _is_challenge_url(driver.current_url):
-        _handle_challenge("login-page")
-
-    # LinkedIn's redesigned login page no longer uses stable id="username"/id="password"
-    # or a [type=submit] button — fields now carry ephemeral React ids and the sign-in
-    # control is a <button type="button"><span>Sign in</span></button>. Match on stable
-    # type/autocomplete attributes (and visible text for the button), keeping the legacy
-    # selectors as fallbacks for any A/B variant still serving the old form. The page also
-    # renders duplicate hidden+visible copies, so we must select the displayed one.
+    # No usable li_at. NEVER fall back to the password form from automation: that path is the one
+    # that draws a checkpoint, and 1,478 submissions in 12 days (#3006) is what it did to one
+    # account. Ask the user for a fresh cookie (the notice is throttled per account) and end the
+    # session as not signed in. Rate-limit-class so every caller defers without charging an attempt.
     try:
-        username_field = get_visible_element_wait_retry(
-            driver, wait,
-            [(By.CSS_SELECTOR, "input[autocomplete~='username']"),
-             (By.CSS_SELECTOR, "input[name='session_key']"),
-             (By.ID, "username"),
-             (By.CSS_SELECTOR, "input[type='email']")],
-            "Finding Username Field")
-        password_field = get_visible_element_wait_retry(
-            driver, wait,
-            [(By.CSS_SELECTOR, "input[autocomplete~='current-password']"),
-             (By.CSS_SELECTOR, "input[name='session_password']"),
-             (By.ID, "password"),
-             (By.CSS_SELECTOR, "input[type='password']")],
-            "Finding Password Field")
-    except TimeoutException:
-        # The login form never rendered — LinkedIn served a page `_is_challenge_url` didn't
-        # recognize as a challenge, so this fell straight through to hunting for a field that
-        # was never there (issue #1908: a 6h outage where the only signal was a bare
-        # "TimeoutException: Finding Username Field", with no way to tell which unmatched
-        # challenge/checkpoint page caused it). Log what was actually on screen so the NEXT
-        # occurrence is diagnosable instead of another blind guess.
-        log_warning(
-            "Login form fields never appeared — unrecognized challenge/checkpoint page",
-            action_type="login", url=driver.current_url, page_snippet=_page_body(driver)[:300])
-        raise
+        from cqc_lem.utilities.db import get_user_id
+        from cqc_lem.utilities.notifications import notify_linkedin_session
+        uid = get_user_id(user_email)
+        if uid:
+            notify_linkedin_session(uid, revalidation=bool(cookies))
+    except Exception as e:
+        log_warning("Failed to send session re-validation email", exc=e, action_type="login")
 
-    username_field.clear()
-    username_field.send_keys(user_email)
-    password_field.clear()
-    password_field.send_keys(user_password)
-
-    sign_in_button = get_visible_element_wait_retry(
-        driver, wait,
-        [(By.XPATH, "//button[normalize-space()='Sign in']"),
-         (By.CSS_SELECTOR, "button[type='submit']"),
-         (By.CSS_SELECTOR, "button[aria-label='Sign in']"),
-         (By.XPATH, "//*[@type='submit']")],
-        "Finding Sign in Button")
-    wait.until(EC.element_to_be_clickable(sign_in_button))
-    try:
-        sign_in_button.click()
-    except WebDriverException:
-        driver.execute_script("arguments[0].click();", sign_in_button)
-
-    # Allow the post-submit redirect to settle, then check for security challenges
-    # before waiting for the feed (avoids TimeoutException on 2FA/CAPTCHA pages)
-    time.sleep(2)
-    if _is_challenge_url(driver.current_url):
-        _handle_challenge("post-submit")
-
-    # A fresh credential login can still 429 when the IP/account is genuinely throttled
-    # (not just a stale-cookie mismatch). Detect it here so we back off cleanly instead
-    # of timing out on the Feed-title wait below.
-    if _page_is_rate_limited(driver):
-        mark_rate_limited("429 after fresh credential login")
-        raise LinkedInRateLimited(
-            "LinkedIn is rate-limiting this session (HTTP 429) even after a fresh login. "
-            "Backing off — reduce automation frequency and retry later.")
-
-    try:
-        wait.until(EC.title_contains("Feed"), LOGIN_FEED_TIMEOUT_MESSAGE)
-    except TimeoutException:
-        # Warn where it is detected, with what was on screen; callers re-report at DEBUG
-        # (`is_login_timeout`) so one failed login files ONE grouped issue (#2953).
-        log_warning("Feed never loaded after login submit",
-                    action_type="login", url=driver.current_url, page_snippet=_page_body(driver)[:300])
-        raise
-
-    if _is_logged_in(driver.current_url):
-        log_info("Login successful!")
-        clear_rate_limit(reason="login_success")
-        _clear_egress_streak(challenge_uid)
-        _persist_session_cookies(driver, user_email)
-        return True
-
-    # ERROR, not INFO: this is the fall-through where the whole login flow ran and did not
-    # reach a signed-in state. Everything downstream then does nothing, quietly, for as long
-    # as it lasts — which is exactly how engagement sat dead for weeks. No exc= : there is no
-    # exception here, so this is a loud log line rather than a filed $exception.
-    log_error("LinkedIn login did not reach a signed-in state", action_type="login")
-    return False
+    reason = ("stored LinkedIn session cookie was rejected" if cookies
+              else "no stored LinkedIn session cookie")
+    log_info(f"Not signed in: {reason}; password login is disabled for automation — "
+             "waiting for a fresh li_at", action_type="login")
+    raise LinkedInSessionMissing(
+        f"Not signed in: {reason}. Automation never submits the password form; "
+        "a fresh li_at must be provided.")
 
 
 def get_my_profile(driver, wait, user_email: str, user_password: str, user_id: Optional[int] = None,
