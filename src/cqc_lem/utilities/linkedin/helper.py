@@ -27,7 +27,6 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webdriver import WebDriver
-from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.wait import WebDriverWait
 
 from cqc_lem.utilities.ai.ai_helper import get_industries_of_profile_from_ai
@@ -68,7 +67,6 @@ from cqc_lem.utilities.logger import log_debug, log_error, log_info, log_warning
 from cqc_lem.utilities.profile_skills_window import record_profile_skills_change
 from cqc_lem.utilities.selenium_util import (
     get_element_wait_retry,
-    get_visible_element_wait_retry,
     getText,
     load_cookies,
 )
