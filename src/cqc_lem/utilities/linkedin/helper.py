@@ -39,6 +39,11 @@ from cqc_lem.utilities.db import (
     get_linked_in_profile_by_user_id,
     store_cookies,
 )
+from cqc_lem.utilities.linkedin.login_latch import (
+    clear_login_latch,
+    record_failed_session,
+    record_proxy_auth_failure,
+)
 from cqc_lem.utilities.linkedin.login_status import (
     challenge_cooldown_remaining,
     mark_approval_pending,
@@ -613,6 +618,7 @@ def _persist_session_cookies(driver: WebDriver, user_email: str) -> bool:
     uid = _user_id_for_email(user_email)
     if uid:
         mark_signed_in(uid)
+        clear_login_latch(uid, "signed_in")
     stored = store_cookies(user_email, driver.get_cookies())
     if not stored:
         log_error("Could not persist LinkedIn session cookies — the next run will have no li_at "
@@ -652,8 +658,40 @@ def is_proxy_transport_error(exc: BaseException) -> bool:
     return any(code in text for code in _PROXY_TRANSPORT_ERRORS)
 
 
+def is_proxy_auth_failure(exc: BaseException) -> bool:
+    """True when the proxy refused the session's credentials (`ERR_PROXY_AUTH_UNSUPPORTED`, a 407).
+
+    Narrower than `is_proxy_transport_error`: a tunnel that failed to open may be a blip, but a
+    credential refusal repeats for every later session until the proxy or its login changes.
+    """
+    return isinstance(exc, WebDriverException) and "ERR_PROXY_AUTH_UNSUPPORTED" in str(exc)
+
+
 def login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, user_password: str,
                       measurement_only: bool = False) -> bool:
+    """Sign `driver` in (see `_login_to_linkedin`) and feed the account's login latch (#3008).
+
+    A proxy credential refusal latches the account at once; a session that ends not signed in counts
+    toward the consecutive-failure limit. Both stop further Chrome sessions for the account
+    (`linkedin/login_latch.py`). Exceptions pass through untouched.
+
+    Returns:
+        bool: What `_login_to_linkedin` returned.
+    """
+    try:
+        signed_in = _login_to_linkedin(driver, wait, user_email, user_password,
+                                       measurement_only=measurement_only)
+    except WebDriverException as e:
+        if is_proxy_auth_failure(e):
+            record_proxy_auth_failure(_user_id_for_email(user_email))
+        raise
+    if not signed_in:
+        record_failed_session(_user_id_for_email(user_email))
+    return signed_in
+
+
+def _login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, user_password: str,
+                       measurement_only: bool = False) -> bool:
     """Sign `driver` in — stored cookies first, a credential login only if they no longer authenticate.
 
     The central gate for all Selenium work. All three back-off checks run BEFORE any navigation,

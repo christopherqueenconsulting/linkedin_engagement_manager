@@ -246,6 +246,33 @@ def notify_proxy_required(user_id: int, state: str) -> bool:
     return sent
 
 
+def notify_login_latched(user_id: int, cause: str) -> bool:
+    """Email the owner that the login latch stopped their browser sessions (#3008).
+
+    No throttle of its own: `login_latch._trip` calls this only from the one call that set the
+    latch (a Redis `SET NX`), which is the once-per-episode claim. A suggest-only account never
+    opens a browser, so it is never told.
+
+    Args:
+        user_id: The account.
+        cause: `proxy_auth` or `not_signed_in`.
+
+    Returns:
+        True only if an email was actually sent.
+    """
+    if not credential_collection_allowed(user_id):
+        log_debug("Login-latch email skipped — suggest-only account", user_id=user_id,
+                  action_type="login")
+        return False
+    email = get_user_email(user_id)
+    if not email:
+        return False
+    from cqc_lem.utilities.email import send_login_latched_email
+    sent = send_login_latched_email(email, cause)
+    if sent:
+        log_info("Sent login-latch notice", user_id=user_id, action_type="login")
+    return sent
+
 
 PROXY_AWAY_UNSENT_KEY = "lem:proxy_away_unsent:{user_id}"
 _PROXY_AWAY_UNSENT_TTL_SECONDS = 14 * 86400

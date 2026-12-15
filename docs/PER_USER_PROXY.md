@@ -116,6 +116,28 @@ Saving a new proxy clears all four columns, so a new proxy is never paused for w
 exited. The Settings card, the readiness item and its MCP mirror all say the account is paused and
 where the proxy now exits.
 
+### The login latch (#3008)
+
+A proxy can be saved, readable and near home and still refuse every session (the 2026-12 outage: a
+407 on every CONNECT, 7 days, 0 sign-ins, no notice). `linkedin/login_latch.py` is the per-account
+stop, in Redis beside the other per-user holds in `rate_limit.py`:
+
+- **Set** by one `ERR_PROXY_AUTH_UNSUPPORTED` session (cause `proxy_auth`: it will repeat for every
+  later session), or by `LOGIN_LATCH_FAILURE_LIMIT` (default 3) consecutive sessions that end not
+  signed in (cause `not_signed_in`). Three: one failure can be a transient, two a coincidence, and a
+  lane retrying every 5-20 minutes burns at most three sessions before the stop. Both are recorded
+  by `login_to_linkedin`, the one gate every lane's login passes.
+- **Enforced** in `engagement_mode.skip_browser_lane` (each lane) and `proxy.require_user_proxy`
+  (`get_docker_driver`'s backstop, raising `LoginLatched`, a `ProxyRequired` so it ends as a no-op).
+  Official-API lanes never pass through either, so they keep running.
+- **Cleared** by a sign-in, a passing proxy test (the "Test connection" endpoint, or the daily
+  watchdog's socket probe for a `proxy_auth` latch), or a newly saved cookie or proxy. It also
+  expires after `LOGIN_LATCH_TTL_SECONDS` (default 7 days), costing one probing session.
+- **Told once per episode**: the `SET NX` that sets the latch is the claim, and it sends
+  `notify_login_latched` naming the cause. It also writes `linkedin:login_status:<id>` as
+  `not_signed_in` and, for a proxy fault, `users.proxy_last_check = auth_failed`.
+- Fails open: with Redis down nothing is latched.
+
 ### Exit-geo providers (#2948)
 
 `proxy_settings.lookup_exit_geo` is how both of the above read the exit city, and one free endpoint

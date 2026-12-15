@@ -320,7 +320,14 @@ def skip_browser_lane(user_id: Optional[int], task_name: str) -> Optional[str]:
         return SUGGEST_ONLY_SKIP_MESSAGE
     state = proxy_readiness(user_id)
     if state == PROXY_READY:
-        return None
+        from cqc_lem.utilities.linkedin.login_latch import LOGIN_LATCHED_SKIP_MESSAGE, latch_cause
+        cause = latch_cause(user_id)
+        if cause is None:
+            return None
+        (log_info if _claim_daily_skip_log(user_id, "login_latched") else log_debug)(
+            f"{task_name} skipped — LinkedIn login is latched for this account ({cause})",
+            user_id=user_id, task_name=task_name)
+        return LOGIN_LATCHED_SKIP_MESSAGE
     (log_info if _claim_daily_skip_log(user_id, "proxy_required") else log_debug)(
         f"{task_name} skipped — no usable proxy for this account ({state})", user_id=user_id,
         task_name=task_name)

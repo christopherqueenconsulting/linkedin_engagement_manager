@@ -30,7 +30,7 @@ SESSION_UNKNOWN = "unknown"           # Redis unreadable, no active users, or th
 _SEVERITY = (SESSION_NEEDS_OWNER, SESSION_STALE, SESSION_BACKING_OFF, SESSION_OK)
 FAILING = frozenset({SESSION_NEEDS_OWNER, SESSION_STALE})
 
-_NEEDS_OWNER_STATES = frozenset({"approval_pending", "approval_timed_out"})
+_NEEDS_OWNER_STATES = frozenset({"approval_pending", "approval_timed_out", "not_signed_in"})
 
 _DEFAULT_STALE_HOURS = 24.0
 _DEFAULT_CACHE_SECONDS = 60

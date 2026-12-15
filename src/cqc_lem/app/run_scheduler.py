@@ -2410,6 +2410,18 @@ def auto_notify_missing_proxy() -> str:
     return f"Notified {notified} of {len(users)} active user(s) missing a usable proxy"
 
 
+def _lift_proxy_auth_latch_if_fixed(user_id: int, proxy_url: str) -> None:
+    """Clear a `proxy_auth` login latch once the proxy's tunnel to LinkedIn opens again (#3008).
+
+    The latch stops every browser session, so nothing else would ever notice the provider fixed
+    the credentials. One socket probe, no browser; only a latch with that cause is looked at.
+    """
+    from cqc_lem.utilities.egress_probe import EGRESS_OK, probe_proxy
+    from cqc_lem.utilities.linkedin.login_latch import CAUSE_PROXY_AUTH, clear_login_latch, latch_cause
+    if latch_cause(user_id) == CAUSE_PROXY_AUTH and probe_proxy(proxy_url) == EGRESS_OK:
+        clear_login_latch(user_id, "proxy_test")
+
+
 @shared_task.task
 def auto_check_proxy_location() -> str:
     """Daily: check where each active user's proxy exits, and pause any that left home.
@@ -2449,6 +2461,7 @@ def auto_check_proxy_location() -> str:
             read = read_user_proxy(user_id)
             if read.state != PROXY_STATE_SET:
                 continue  # missing / unreadable: the proxy nudge owns those
+            _lift_proxy_auth_latch_if_fixed(user_id, read.url)
             geo = get_user_geo(user_id) or {}
             if geo.get("latitude") is None or geo.get("longitude") is None:
                 log_debug("Proxy location not checked — no Login Location", user_id=user_id,
