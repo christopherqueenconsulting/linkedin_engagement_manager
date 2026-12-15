@@ -240,6 +240,19 @@ To watch the pinned session end-to-end:
    (or the tunnel hostname if working remotely).
 3. The session you care about is the one rendered there.
 
+### One session per LinkedIn account (#3007)
+
+`get_driver_wait_pair(user_id=N)` takes a Redis lock `linkedin:runlock:account-session:N` before
+Chrome opens and releases it when the driver is quit (any of `quit_gracefully`, `driver.quit()`,
+`browser_session`). A second lane for the same account raises `SessionDeferred`
+(`account_session_busy`); the Celery task base re-queues it 120s later. Different users never
+contend. The TTL is 65 min (just over `task_time_limit`), so a crashed worker's lock clears itself.
+
+**Redis down = fail open** (same as pacing and the other run locks): sessions run unlocked, as
+before #3007, rather than every lane stopping on a Redis blip. Sessions with no `user_id` take no
+lock. Check in prod: no two `Selenium session '...' | user_id=N` lines for one user open before the
+first closes.
+
 ---
 
 ## 3. The load test

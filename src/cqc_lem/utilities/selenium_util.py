@@ -21,7 +21,7 @@ import os
 import re
 import time
 import zipfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -1460,6 +1460,75 @@ def get_driver_wait(driver, wait_time: int = None):
                          ])
 
 
+# One Chrome per LinkedIn ACCOUNT at a time (#3007). Run locks elsewhere are keyed by task name, so
+# two lanes could open the same account's browser at once — on 2026-12-07 23:00:00Z/23:00:09Z the
+# Follow-ups and Post Stats sessions did, both got a 429 on /feed, and every session for the next
+# ~11 hours did too. The TTL outlives the longest task (`task_time_limit`, 65 min) so a live
+# session never loses its lock, while a crashed worker's lock still clears by itself.
+ACCOUNT_SESSION_LOCK_TTL_SECONDS = 65 * 60
+ACCOUNT_SESSION_DEFER_SECONDS = 120
+
+
+def _take_account_session_lock(user_id: Optional[int], session_name: str) -> Optional[tuple]:
+    """Take the per-account session lock; defer the caller when another session holds it.
+
+    Fails OPEN when Redis is unreachable (`acquire_run_lock` hands back a sentinel): the same
+    choice pacing makes, because a Redis blip must not stop every lane from running. The cost is
+    the pre-#3007 behaviour for as long as Redis is down, nothing worse. A session with no
+    `user_id` never signs in to LinkedIn and is not an account session, so it takes no lock.
+
+    Returns:
+        `(lock_name, token)` to hand to `_release_account_session_lock`, or None without a user.
+
+    Raises:
+        SessionDeferred: another session for this account is open; the Celery task base re-queues
+            the task a couple of minutes out instead of opening a second browser.
+    """
+    if user_id is None:
+        return None
+    from cqc_lem.utilities.engagement_window import SessionDeferred
+    from cqc_lem.utilities.linkedin.rate_limit import acquire_run_lock
+    name = f"account-session:{user_id}"
+    token = acquire_run_lock(name, ttl_seconds=ACCOUNT_SESSION_LOCK_TTL_SECONDS)
+    if token is None:
+        log_debug(f"Session '{session_name}' deferred — another session is open for this account",
+                  user_id=user_id)
+        raise SessionDeferred(user_id, session_name, "account_session_busy",
+                              datetime.now(timezone.utc) + timedelta(seconds=ACCOUNT_SESSION_DEFER_SECONDS))
+    return name, token
+
+
+def _release_account_session_lock(lock: Optional[tuple]) -> None:
+    """Release a lock `_take_account_session_lock` took (no-op for None); never raises."""
+    if lock is None:
+        return
+    from cqc_lem.utilities.linkedin.rate_limit import release_run_lock
+    try:
+        release_run_lock(*lock)
+    except Exception as e:
+        log_debug(f"Account session lock release failed: {e}")
+
+
+def _release_lock_on_quit(driver: WebDriver, lock: Optional[tuple]) -> None:
+    """Make `driver.quit()` release the account lock, however the lane closes its browser.
+
+    Lanes close with `quit_gracefully`, a bare `driver.quit()` or `browser_session`, so wrapping
+    the instance's `quit` covers all of them. The release runs in a `finally`, so a quit that
+    raises still frees the account.
+    """
+    if lock is None:
+        return
+    original_quit = driver.quit
+
+    def quit_and_release(*args, **kwargs):
+        try:
+            return original_quit(*args, **kwargs)
+        finally:
+            _release_account_session_lock(lock)
+
+    driver.quit = quit_and_release
+
+
 def get_driver_wait_pair(headless=False, session_name: str = "ChromeTests", max_retry=3, coordinates: dict = None,
                          user_id: int = None, debug: bool = None, debug_required: bool = False,
                          needs_images: bool = False, user_started: bool = False):
@@ -1477,33 +1546,45 @@ def get_driver_wait_pair(headless=False, session_name: str = "ChromeTests", max_
     `needs_images` passes straight through to `get_docker_driver` (#1774) — a messaging-surface
     caller sets it `True` to exempt itself from the bandwidth saver. Defaults `False` like every
     other lane's unchanged behavior.
+
+    With a `user_id`, holds the account's session lock (#3007) from before Chrome opens until the
+    driver is quit, and raises `SessionDeferred` when another session for that account is open.
     """
-    # Create the driver. Passing user_id applies that user's geo/timezone/locale spoofing.
+    account_lock = _take_account_session_lock(user_id, session_name)
     driver = None
-    for attempt in range(max_retry):
-        try:
-            driver = get_docker_driver(headless=headless, session_name=session_name, coordinates=coordinates,
-                                       user_id=user_id, debug=debug, debug_required=debug_required,
-                                       needs_images=needs_images, user_started=user_started)
-            break  # Exit the loop if successful
-        except SessionNotCreatedException as e:
-            if attempt == max_retry - 1:
-                raise e  # Raise the exception if max retries reached
-            wait_time = 30 * (2 ** attempt)  # Exponential backoff starting at 30 seconds
-            time.sleep(wait_time)  # Wait before retrying
+    try:
+        # Create the driver. Passing user_id applies that user's geo/timezone/locale spoofing.
+        for attempt in range(max_retry):
+            try:
+                driver = get_docker_driver(headless=headless, session_name=session_name,
+                                           coordinates=coordinates, user_id=user_id, debug=debug,
+                                           debug_required=debug_required, needs_images=needs_images,
+                                           user_started=user_started)
+                break  # Exit the loop if successful
+            except SessionNotCreatedException as e:
+                if attempt == max_retry - 1:
+                    raise e  # Raise the exception if max retries reached
+                wait_time = 30 * (2 ** attempt)  # Exponential backoff starting at 30 seconds
+                time.sleep(wait_time)  # Wait before retrying
 
-    if driver is None:
-        # `range(max_retry)` with max_retry < 1 never enters the loop, so nothing assigns `driver`
-        # and nothing raises — the next line used to fail with a bare NameError from inside a
-        # Selenium helper, which reads like a driver fault rather than a bad argument.
-        raise ValueError(f"get_driver_wait_pair needs max_retry >= 1, got {max_retry}")
+        if driver is None:
+            # `range(max_retry)` with max_retry < 1 never enters the loop, so nothing assigns `driver`
+            # and nothing raises — the next line used to fail with a bare NameError from inside a
+            # Selenium helper, which reads like a driver fault rather than a bad argument.
+            raise ValueError(f"get_driver_wait_pair needs max_retry >= 1, got {max_retry}")
 
-    wait = get_driver_wait(driver)
+        wait = get_driver_wait(driver)
 
-    log_info("Driver and Wait created. Waiting for one window handle")
+        log_info("Driver and Wait created. Waiting for one window handle")
 
-    # Wait until at least one window handle is available (indicating that the browser has started)
-    wait.until(lambda driver: len(driver.window_handles) > 0)
+        # Wait until at least one window handle is available (indicating that the browser has started)
+        wait.until(lambda driver: len(driver.window_handles) > 0)
+    except BaseException:
+        # No driver reaches the caller, so nothing would ever release the lock — free it now.
+        _release_account_session_lock(account_lock)
+        raise
+
+    _release_lock_on_quit(driver, account_lock)
 
     log_info("Window handle found. Returning driver and wait pair.")
 
