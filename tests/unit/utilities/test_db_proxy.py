@@ -256,6 +256,32 @@ class TestRecordProxyGeo:
             assert record_proxy_geo(7, "far", "Boston", 1783, "s") is False
 
 
+class TestRecordProxyProbe:
+    def _record(self, fake_cursor, stored="sealed-A", tested="sealed-A", **kw):
+        conn, cursor = fake_cursor(fetch_one={"proxy_url": stored}, rowcount=1, **kw)
+        with patch(_CONN, return_value=conn):
+            from cqc_lem.utilities.db import record_proxy_probe
+            return record_proxy_probe(7, "auth_failed", tested), cursor
+
+    def test_stores_outcome_and_time_and_never_the_geo_state(self, fake_cursor):
+        written, cursor = self._record(fake_cursor)
+        assert written is True
+        _, update = cursor.execute.call_args_list
+        assert "proxy_last_check = %s" in update[0][0]
+        assert "proxy_geo_checked_at = UTC_TIMESTAMP()" in update[0][0]
+        assert "proxy_geo_state" not in update[0][0]
+        assert update[0][1] == ("auth_failed", 7)
+
+    def test_a_proxy_changed_during_the_check_is_never_stamped(self, fake_cursor):
+        written, cursor = self._record(fake_cursor, stored="sealed-B")
+        assert written is False
+        assert cursor.execute.call_count == 1
+
+    def test_db_error_returns_false(self, fake_cursor):
+        written, _ = self._record(fake_cursor, execute_error=mysql.connector.Error("boom"))
+        assert written is False
+
+
 class TestProxyConfigReadersDecrypt:
     """The forwarder's route table and the cost accrual read through these two."""
 

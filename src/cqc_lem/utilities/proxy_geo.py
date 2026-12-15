@@ -21,6 +21,7 @@ the request goes THROUGH the user's proxy and the exit IP is the caller).
 Only the request itself leaves the exit IP: no user data, no user id, a generic User-Agent.
 """
 
+import dataclasses
 import math
 import threading
 import time
@@ -41,6 +42,16 @@ STRIKE_COOLDOWN_SECONDS = 300
 _CURSOR_TTL_SECONDS = 30 * 24 * 3600
 _KEY_PREFIX = "proxy_geo:"
 _CURSOR_KEY = _KEY_PREFIX + "cursor"
+# A provider that cannot place an IP answers with the middle of the country, not an error: geojs.io
+# put a Boston exit at 37.751,-97.822 with `accuracy: 1000` (km), about 1,700 km from where every
+# other provider placed it. Such an answer is unusable as an exit location, so it reads as unreadable.
+MAX_ACCURACY_KM = 200.0
+COUNTRY_CENTROIDS: tuple[tuple[float, float], ...] = (
+    (37.751, -97.822),  # US (MaxMind / geojs.io default)
+    (60.0, -95.0),      # CA
+    (-27.0, 133.0),     # AU
+)
+_CENTROID_TOLERANCE_DEG = 0.01
 _HEADERS = {"Accept": "application/json", "User-Agent": "proxy-exit-check/1.0"}
 
 
@@ -52,6 +63,7 @@ class ExitGeo:
     country: Optional[str]
     latitude: Optional[float]
     longitude: Optional[float]
+    provider: Optional[str] = None
 
 
 Normalizer = Callable[[dict], Optional[ExitGeo]]
@@ -85,6 +97,21 @@ def _geo(city: object, country: object, lat: object, lon: object) -> Optional[Ex
     if geo.city is None and geo.country is None and geo.latitude is None:
         return None
     return geo
+
+
+def _is_country_level(geo: ExitGeo) -> bool:
+    """True when the coordinates are a known country centroid: the provider only knew the country."""
+    if geo.latitude is None or geo.longitude is None:
+        return False
+    return any(abs(geo.latitude - lat) <= _CENTROID_TOLERANCE_DEG
+               and abs(geo.longitude - lon) <= _CENTROID_TOLERANCE_DEG
+               for lat, lon in COUNTRY_CENTROIDS)
+
+
+def _too_coarse(data: dict) -> bool:
+    """True when the answer carries an `accuracy` radius (km) wider than `MAX_ACCURACY_KM`."""
+    accuracy = _as_float(data.get("accuracy"))
+    return accuracy is not None and accuracy > MAX_ACCURACY_KM
 
 
 def _flat(city: str, country: str, lat: str, lon: str,
@@ -144,7 +171,7 @@ PROVIDERS: tuple[GeoProvider, ...] = (
     GeoProvider("freeipapi.com", "https://free.freeipapi.com/api/v1/json",
                 _flat("cityName", "countryCode", "latitude", "longitude")),
     GeoProvider("geojs.io", "https://get.geojs.io/v1/ip/geo.json",
-                _flat("city", "country_code", "latitude", "longitude")),
+                _flat("city", "country_code", "latitude", "longitude", failed=_too_coarse)),
     GeoProvider("ip.guide", "https://ip.guide/", _normalize_ip_guide),
     GeoProvider("ipapi.is", "https://api.ipapi.is/",
                 _flat("city", "country", "lat", "lon", failed=lambda d: "error" in d)),
@@ -304,24 +331,29 @@ def _attempt(provider: GeoProvider, route: str, timeout: float) -> tuple[Optiona
     except Exception as e:
         geo = None
         log_debug(f"Proxy exit geo answer unparseable: {type(e).__name__}", api_provider=provider.name)
+    if geo is not None and _is_country_level(geo):
+        log_debug("Proxy exit geo answer is country-level", api_provider=provider.name)
+        geo = None
     if geo is None:
         _strike(provider.name)
         return None, "unreadable"
     _clear(_strikes_key(provider.name))
-    return geo, "ok"
+    return dataclasses.replace(geo, provider=provider.name), "ok"
 
 
-def lookup(proxy_url: str, *, timeout: float, override_url: Optional[str] = None) -> Optional[ExitGeo]:
+def lookup(proxy_url: str, *, timeout: float, override_url: Optional[str] = None,
+           avoid_provider: Optional[str] = None) -> Optional[ExitGeo]:
     """Ask the rotated endpoints, THROUGH the proxy, where its exit IP is.
 
     Args:
         proxy_url: The user's decrypted proxy URL.
         timeout: Seconds per attempt. The whole lookup is bounded by `MAX_ATTEMPTS * timeout`.
         override_url: An operator-chosen endpoint to try before the registry, or None.
+        avoid_provider: A provider name to skip, so a confirming lookup is an independent answer.
 
     Returns:
-        The first readable exit location, or None when no provider could answer: unknown is the
-        answer, not an error.
+        The first readable exit location (`provider` names who gave it), or None when no
+        provider could answer: unknown is the answer, not an error.
     """
     route = _requests_proxy_url(proxy_url)
     started = time.monotonic()
@@ -329,6 +361,8 @@ def lookup(proxy_url: str, *, timeout: float, override_url: Optional[str] = None
     attempts = 0
     outcomes: list[str] = []
     for provider in _plan(override_url):
+        if avoid_provider and provider.name == avoid_provider:
+            continue
         remaining = budget - (time.monotonic() - started)
         if attempts >= MAX_ATTEMPTS or remaining <= 0:
             break

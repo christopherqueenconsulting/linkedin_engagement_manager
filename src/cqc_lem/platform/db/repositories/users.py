@@ -2135,6 +2135,37 @@ def record_proxy_check(user_id: int, outcome: str, verified: bool) -> bool:
         return False
 
 
+def record_proxy_probe(user_id: int, outcome: str, tested: Optional[str]) -> bool:
+    """Store the outcome and time of a watchdog check, WITHOUT touching `proxy_geo_state`.
+
+    Written for every check, so one that could not locate the exit (unreachable proxy, failed
+    lookup) still leaves a trace. It never pauses or resumes an account. Refused when
+    `users.proxy_url` is no longer the value that was tested.
+
+    Args:
+        user_id: The account.
+        outcome: The `egress_probe` state the check saw (at most 32 characters).
+        tested: `ProxyRead.stored` of the proxy that was tested.
+
+    Returns:
+        True when the row was written; False for a database error or a proxy changed since.
+    """
+    try:
+        with db_cursor(commit=True, dictionary=True) as cursor:
+            cursor.execute("SELECT proxy_url FROM users WHERE id = %s FOR UPDATE", (user_id,))
+            row = cursor.fetchone()
+            if not row or not tested or row.get("proxy_url") != tested:
+                log_debug("Proxy check not stored — the proxy changed during the check", user_id=user_id)
+                return False
+            cursor.execute(
+                "UPDATE users SET proxy_last_check = %s, proxy_geo_checked_at = UTC_TIMESTAMP() "
+                "WHERE id = %s", (outcome[:32], user_id))
+            return True
+    except mysql.connector.Error as err:
+        log_error("Could not record proxy check", exc=err, user_id=user_id)
+        return False
+
+
 def record_proxy_geo(user_id: int, geo_state: str, exit_city: Optional[str],
                      exit_km: Optional[int], tested: Optional[str]) -> bool:
     """Store where the user's proxy exited, judged against their Login Location.

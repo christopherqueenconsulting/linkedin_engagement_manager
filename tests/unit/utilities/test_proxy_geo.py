@@ -1,5 +1,6 @@
 """Unit tests for `utilities/proxy_geo.py`: the rotating exit-geo lookup. All I/O is mocked."""
 
+import dataclasses
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -479,7 +480,7 @@ class TestOverride:
         get = _serve({self._OVERRIDE: _resp(200, {"city": "Leeds", "countryCode": "GB",
                                                   "lat": "53.8", "lon": "-1.5"})})
         geo = _lookup(get, override=self._OVERRIDE)
-        assert geo == pg.ExitGeo("Leeds", "GB", 53.8, -1.5)
+        assert geo == pg.ExitGeo("Leeds", "GB", 53.8, -1.5, "override:geo.example.org")
         assert get.urls() == [self._OVERRIDE]
 
     def test_a_failing_override_falls_through_to_the_rotation(self):
@@ -499,7 +500,7 @@ class TestOverride:
         get = _serve()
         geo = _lookup(get, override=ipinfo.url)
         assert get.urls() == [ipinfo.url]
-        assert geo == _boston("US")
+        assert geo == dataclasses.replace(_boston("US"), provider="ipinfo.io")
 
     def test_the_override_is_named_by_host_only_in_logs_and_state(self, logs):
         get = _serve({self._OVERRIDE: _resp(429)})
@@ -517,3 +518,50 @@ class TestOverride:
     def test_an_unparseable_override_host_is_still_named(self):
         plan = pg._plan("not a url")
         assert plan[0].name == "override:unknown" and plan[0].url == "not a url"
+
+
+# Captured from geojs.io on 2026-12-14 for a Boston exit: the US country centroid, accuracy in km.
+GEOJS_CENTROID = {"accuracy": 1000, "city": "", "country": "United States", "country_code": "US",
+                  "latitude": "37.751", "longitude": "-97.822", "timezone": "America/Chicago"}
+
+
+class TestCountryLevelAnswers:
+    _GEOJS = next(p for p in pg.PROVIDERS if p.name == "geojs.io")
+
+    def test_a_wide_accuracy_radius_is_unreadable(self):
+        assert self._GEOJS.normalize(GEOJS_CENTROID) is None
+
+    def test_a_city_level_accuracy_is_kept(self):
+        assert self._GEOJS.normalize({**BODIES["geojs.io"], "accuracy": 50}) is not None
+
+    def test_a_centroid_with_no_accuracy_field_is_rejected_and_strikes_the_provider(self):
+        centroid = {"city": "", "country_code": "US", "ip": "x", "latitude": 37.751, "longitude": -97.822}
+        get = _serve({self._GEOJS.url: _resp(200, centroid)})
+        with patch.object(pg.requests, "get", side_effect=get):
+            geo, reason = pg._attempt(self._GEOJS, _URL, 5.0)
+        assert geo is None and reason == "unreadable"
+
+    def test_lookup_skips_the_centroid_and_uses_the_next_provider(self):
+        _start_at_geojs = pg.PROVIDERS.index(self._GEOJS)
+        fake = FakeRedis()
+        _start_at(fake, _start_at_geojs)
+        get = _serve({self._GEOJS.url: _resp(200, GEOJS_CENTROID)})
+        with patch(_REDIS, return_value=fake):
+            geo = _lookup(get)
+        assert geo is not None and geo.city == "Boston"
+        assert geo.provider == pg.PROVIDERS[_start_at_geojs + 1].name
+
+    def test_a_missing_or_garbage_accuracy_is_not_a_reason_to_reject(self):
+        assert self._GEOJS.normalize({**BODIES["geojs.io"], "accuracy": "n/a"}) is not None
+
+    def test_geo_with_no_coordinates_is_not_country_level(self):
+        assert not pg._is_country_level(pg.ExitGeo("Leeds", "GB", None, None))
+
+
+class TestAvoidProvider:
+    def test_the_avoided_provider_is_never_asked_and_the_answer_names_its_source(self):
+        get = _serve()
+        with patch.object(pg.requests, "get", side_effect=get):
+            geo = pg.lookup(_URL, timeout=5.0, avoid_provider=pg.PROVIDERS[0].name)
+        assert pg.PROVIDERS[0].url not in get.urls()
+        assert geo.provider != pg.PROVIDERS[0].name and geo.provider is not None
