@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.235.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.10...v0.235.0) (2026-12-15)
+
+
+### Features
+
+* **login:** account-wide login latch for Selenium lanes with a one-time owner alert (closes [#3008](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3008)) ([#3016](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3016)) ([869ebc6](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/869ebc61e336ee6b1727e3e741de86d87a9161bf))
+
+
+### Bug Fixes
+
+* **selenium:** one Selenium session per LinkedIn account at a time (closes [#3007](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3007)) ([#3017](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3017)) ([905d4e0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/905d4e0aaac9729b78487c53be67c96a8e3b0c09))
+
 ## [0.234.10](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.9...v0.234.10) (2026-12-15)
 
 
