@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import QRCode from 'qrcode'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '../../api/client'
 import { useAuth } from '../../contexts/useAuth'
@@ -50,7 +49,9 @@ function TotpQr({ uri }: { uri: string }) {
 
   useEffect(() => {
     let live = true
-    QRCode.toDataURL(uri, { margin: 1, width: 192 })
+    // Dynamic import: keeps qrcode out of the SPA entry chunk (the CI ceiling, issue #1300).
+    import('qrcode')
+      .then(({ default: QRCode }) => QRCode.toDataURL(uri, { margin: 1, width: 192 }))
       .then((url) => {
         if (live) setSrc(url)
       })
