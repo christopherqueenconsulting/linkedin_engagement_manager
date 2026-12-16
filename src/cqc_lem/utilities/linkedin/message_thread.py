@@ -1372,6 +1372,11 @@ def _walk_message_thread(driver: WebDriver, wait: WebDriverWait, profile_url: st
                 # ...but a crashed tab is not a broken route: every later route fails on the same
                 # dead tab, so walking on only adds a warning per route (issue #2421).
                 raise
+            if is_proxy_tunnel_failure(e):
+                # The proxy failed a route's navigation, not the route: every later route fails the
+                # same way and a warning per route escalated into a grouped `$exception` (#3020,
+                # regression of #2998). The lane catches it once and ends the run.
+                raise
             # One broken route must never end the ladder — that is the failure this module exists
             # to stop. Record it and keep walking.
             log_warning(f"Message-thread route '{route}' raised", exc=e, user_id=user_id,
