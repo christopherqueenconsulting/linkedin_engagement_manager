@@ -2067,7 +2067,18 @@ def automate_appreciation_dms_for_user(self, user_id: int, loop_for_duration: in
 
     # needs_images=True (#2096, the #1774/#1778 bug): the recommendation and mention readers walk
     # LinkedIn's SDUI profile/notifications surfaces, and a blocked-images session never mounts them.
-    driver, wait = get_driver_wait_pair(session_name='Appreciation DMs', user_id=user_id, needs_images=True)
+    try:
+        driver, wait = get_driver_wait_pair(session_name='Appreciation DMs', user_id=user_id,
+                                            needs_images=True)
+    except LinkedInRateLimited as e:
+        # Since #3031 the breaker gate refuses BEFORE Chrome starts, which is above this task's own
+        # `except LinkedInRateLimited` below; without this the run would end as a Celery FAILURE
+        # instead of the `rate_limited` result. DEBUG: an open breaker is working behaviour,
+        # reported where it was detected.
+        log_debug(f"Appreciation DMs skipped before the browser — rate-limited: {e}",
+                  user_id=user_id, task_name="automate_appreciation_dms_for_user", action_type="dm")
+        return {"status": "rate_limited", "found": 0, "sent": 0,
+                "message": f"Skipped — rate limited: {e}"}
     found = 0
     sent = 0
     login_done = False
@@ -3118,6 +3129,10 @@ def send_dm_now(user_id: int, profile_url: str, message: str, person_name: str =
 
     user_email, user_password = get_user_password_pair_by_id(user_id)
 
+    # Opened ABOVE the try on purpose: since #3031 the 429 breaker / manual pause refuses here BEFORE
+    # Chrome starts, and a LinkedInRateLimited from this call propagates to the caller, which defers
+    # (`send_catchup_touch` releases its claim and re-approves the touch). Every caller of
+    # `send_dm_now` handles that refusal itself; the broad `except Exception` below must not see it.
     driver, wait = get_driver_wait_pair(session_name='Private DM', user_id=user_id, needs_images=True)
 
     dm_sent = False
@@ -3206,7 +3221,14 @@ def send_private_dm(self, user_id: int, profile_url: str, message: str):
         save_suggestion(user_id, EngagementSuggestionKind.DM, "send_private_dm", message,
                         dedup_key=dm_suggestion_key(profile_url, message), target_url=profile_url)
         return suggestion_saved_message(skipped)
-    dm_sent = send_dm_now(user_id, profile_url, message)
+    try:
+        dm_sent = send_dm_now(user_id, profile_url, message)
+    except LinkedInRateLimited as e:
+        # The breaker / pause refused before a browser opened (#3031): nothing was sent, and this
+        # trigger-driven task has no row to defer. An expected skip, not a Celery FAILURE (#1975).
+        log_debug(f"send_private_dm: throttled, DM not sent: {e}", user_id=user_id,
+                  action_type="dm", task_name="send_private_dm")
+        return "DM skipped (LinkedIn throttled)"
     result = "DM Sent Successfully" if dm_sent else "DM Failed"
     # A task wrapper is a caller (#1038): every way send_dm_now can fail already logged itself —
     # ERROR with exc= for a raise, DEBUG for a composer it could not address — and wrote the
@@ -3281,6 +3303,14 @@ def send_scheduled_dm(self, dm_id: int):
 
     try:
         dm_sent = send_dm_now(user_id, dm["recipient_profile_url"], dm["message"])
+    except LinkedInRateLimited as e:
+        # The breaker / pause refused before a browser opened (#3031): nothing was sent. Back to
+        # 'approved' so the next scan retries it, as the daily-cap deferral above does, instead of a
+        # Celery FAILURE with the row left as it was.
+        log_debug(f"send_scheduled_dm: throttled, deferring DM {dm_id}: {e}", user_id=user_id,
+                  action_type="dm", task_name="send_scheduled_dm")
+        update_scheduled_dm_status(dm_id, ScheduledDmStatus.APPROVED)
+        return lane_result(TaskOutcome.NO_OP, f"Scheduled DM {dm_id} deferred (LinkedIn throttled)")
     except DemoModeError:
         # DEMO_MODE (#2372) refused before a browser opened. Left 'scheduled', the orphan reaper
         # would re-queue this DM forever and SEND it the moment demo mode is turned off — to a real
@@ -3405,7 +3435,13 @@ def _send_lead_response(signal_id: int) -> str:
     if skipped := skip_browser_lane(user_id, "send_lead_response"):
         return skipped
     if str(signal.get("channel")) == str(LeadSignalChannel.DM):
-        sent = send_dm_now(user_id, signal["person_profile_url"], message)
+        try:
+            sent = send_dm_now(user_id, signal["person_profile_url"], message)
+        except LinkedInRateLimited as e:
+            # The breaker / pause refused before a browser opened (#3031): nothing was sent.
+            log_debug(f"Lead response skipped — LinkedIn rate-limited: {e}", user_id=user_id,
+                      action_type="dm", task_name="send_lead_response")
+            return "Skipped — rate limited"  # left APPROVED so a later run retries it
         update_lead_signal(signal_id, status=LeadSignalStatus.SENT if sent else LeadSignalStatus.FAILED)
         return f"Lead signal {signal_id} DM -> {'sent' if sent else 'failed'}"
 

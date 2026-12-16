@@ -164,6 +164,17 @@ def clean_stale_invites(self, user_id: int):
     # indistinguishable from a day paced down to zero.
     try:
         driver, wait = get_driver_wait_pair(session_name='Withdraw Stale Invites', user_id=user_id)
+    except LinkedInRateLimited as e:
+        # Since #3031 the breaker gate refuses BEFORE Chrome starts, so an open breaker lands here
+        # rather than at login. Same working-behaviour skip as the in-session handler below (DEBUG,
+        # PAUSED), never the session-failed ERROR: it is not a browser that failed to come up.
+        log_debug(f"clean_stale_invites deferred before the browser (throttled): {e}",
+                  user_id=user_id, task_name=task_name, action_type="invite")
+        report = {"status": WITHDRAW_STATUS_PAUSED, "cap": plan["cap"],
+                  "withdrawn_today": plan["withdrawn_today"],
+                  "threshold_days": plan["threshold_days"]}
+        track_stale_invite_run(user_id, report)
+        return report
     except Exception as e:
         log_error("Could not start a browser session to withdraw stale invites", exc=e,
                   user_id=user_id, task_name=task_name, action_type="invite")
