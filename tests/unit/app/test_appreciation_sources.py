@@ -884,7 +884,7 @@ class TestTheBeatSpendsOneBudget:
         dispatch, recs, mentions = self._run(budget=0)
         recs.assert_not_called()
         mentions.assert_not_called()
-        assert dispatch.call_count == 1  # connection_accepted only, and with a budget of 0
+        assert dispatch.call_count == 0  # no browser opens at all with a budget of 0 (#3032)
 
     def test_what_one_trigger_spends_the_next_one_cannot(self):
         """Two of the day's DMs left: connections take one, recommendations take the other, and

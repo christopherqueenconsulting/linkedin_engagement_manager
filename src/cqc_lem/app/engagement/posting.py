@@ -100,6 +100,7 @@ from cqc_lem.utilities.db import (
     get_comment_outcome_targets,
     get_engagement_preferences,
     get_lead_magnet_settings,
+    get_linked_in_profile_by_user_id,
     get_linkedin_profile_url_by_user_id,
     get_post_archetype,
     get_post_content,
@@ -2760,6 +2761,17 @@ def automate_reply_commenting(self, user_id: int, post_id: int, loop_for_duratio
     return result
 
 
+def _cached_profile_is_fresh(user_id: int) -> bool:
+    """True when the user's cached profile is inside the getter's freshness window. Any read fault
+    is False: an unreadable cache never suppresses a refresh."""
+    try:
+        return bool(get_linked_in_profile_by_user_id(user_id))
+    except Exception as e:
+        log_debug("Could not read the profile cache; refreshing", exc=e, user_id=user_id,
+                  task_name="update_stale_profile")
+        return False
+
+
 @shared_task.task(name='cqc_lem.app.run_automation.update_stale_profile',
                   bind=True, base=QueueOnce, once={'graceful': True}, reject_on_worker_lost=True,
                   rate_limit='1/m', queue='se_outreach')
@@ -2781,6 +2793,12 @@ def update_stale_profile(self, user_id: int, force_refresh: bool = False):
     """
     if skipped := skip_browser_lane(user_id, "update_stale_profile"):
         return skipped
+    if not force_refresh and _cached_profile_is_fresh(user_id):
+        # The getter reads a row past its freshness window as absent, so a hit means a scrape
+        # would only log in and read the cache back — a session for nothing (#3032).
+        log_debug("Profile cache is fresh — not opening a browser", user_id=user_id,
+                  task_name="update_stale_profile")
+        return "Profile already fresh"
     log_info(f"Updating Stale Profile. User ID: {user_id}")
     try:
         driver, wait, user_email, my_profile = get_current_profile(

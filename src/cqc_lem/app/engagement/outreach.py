@@ -1421,6 +1421,34 @@ UNREADABLE_READ_BACKOFF_HOURS = 2      # first backoff step once the ceiling is 
 UNREADABLE_READ_BACKOFF_CAP_HOURS = 48  # a single backoff step never exceeds this
 
 
+# A backed-off re-read waits for a session with real work, but never longer than this past its
+# due_at, so a thread is not starved when nothing else is due (#3032).
+REREAD_FOLD_GRACE_HOURS = 6
+
+
+def _followups_worth_a_session(due: list, now: Optional[datetime] = None) -> bool:
+    """True when opening a browser for these due rows can do more than re-read an UNKNOWN thread.
+
+    A row past `UNREADABLE_READ_CEILING` is a backoff re-read: it sends nothing unless the thread
+    turns readable. When EVERY due row is one, still inside `REREAD_FOLD_GRACE_HOURS` of its
+    `due_at`, the session is skipped and they fold into the next one with real work. A row with no
+    readable `due_at` counts as real work — unknowable never skips.
+    """
+    now = now or datetime.now(timezone.utc)
+    grace = timedelta(hours=REREAD_FOLD_GRACE_HOURS)
+    for f in due:
+        if int(f.get("unreadable_reads") or 0) <= UNREADABLE_READ_CEILING:
+            return True
+        due_at = f.get("due_at")
+        if not isinstance(due_at, datetime):
+            return True
+        if due_at.tzinfo is None:
+            due_at = due_at.replace(tzinfo=timezone.utc)
+        if now - due_at >= grace:
+            return True
+    return False
+
+
 def _unreadable_backoff_hours(unreadable_reads: int) -> int:
     """How many hours to defer the next read of a thread that has gone UNKNOWN this many times.
 
@@ -1643,6 +1671,11 @@ def process_user_followups(self, user_id: int, max_per_run: int = 20):
     # (docs/timezone-contract.md).
     due = [f for f in get_due_followups(datetime.now(timezone.utc))
            if f["user_id"] == user_id]
+    if due and not _followups_worth_a_session(due):
+        log_debug("Follow-ups: only backed-off unreadable threads are due — not opening a browser "
+                  "for a re-read that can send nothing", user_id=user_id,
+                  task_name="process_user_followups")
+        return "Skipped — only backed-off thread re-reads due"
     if not due:
         # Not routine: this task is only dispatched for users who HAVE due rows, so an empty list
         # means the row was consumed between dispatch and run — or nothing is being enqueued at all,
@@ -2063,6 +2096,16 @@ def automate_appreciation_dms_for_user(self, user_id: int, loop_for_duration: in
     """
     if skipped := skip_browser_lane(user_id, "automate_appreciation_dms_for_user"):
         return skipped
+
+    # Every appreciation DM spends the account's ordinary per-day DM budget (issue #968). Read it
+    # BEFORE a browser opens: with nothing left to spend no source scan can act, and a full cookie
+    # login that scrapes and discards is a session LinkedIn sees for nothing (#3032).
+    budget = _appreciation_dm_budget(user_id)
+    if budget <= 0:
+        log_debug("Daily DM budget spent — not opening a browser for appreciation DMs",
+                  user_id=user_id, action_type="dm")
+        return {"status": "no_op", "found": 0, "sent": 0,
+                "message": "No appreciation DMs dispatched (daily DM budget spent)"}
     user_email, user_password = get_user_password_pair_by_id(user_id)
 
     # needs_images=True (#2096, the #1774/#1778 bug): the recommendation and mention readers walk
@@ -2083,10 +2126,8 @@ def automate_appreciation_dms_for_user(self, user_id: int, loop_for_duration: in
 
         my_profile = load_profile_for_user(user_id)  # cached DB read — only supplies {headline}
 
-        # Every appreciation DM spends the account's ordinary per-day DM budget (issue #968). The
-        # two standing-list sources below can each hand back a month of people at once, so without
-        # this the first pass after the flag is flipped is a burst LinkedIn reads as a campaign.
-        budget = _appreciation_dm_budget(user_id)
+        # `budget` (read above) keeps the two standing-list sources from handing back a month of
+        # people at once — a burst LinkedIn reads as a campaign (#968).
         own_profile_url = str(getattr(my_profile, "profile_url", "") or "")
 
         # After Accepting a Connection Request:
@@ -3136,12 +3177,12 @@ def send_dm_now(user_id: int, profile_url: str, message: str, person_name: str =
         composer = open_addressed_composer(driver, wait, profile_url, person_name=person_name,
                                            user_id=user_id)
         if not composer.addressed:
-            # DEBUG, not a warning: an unaddressed composer is an expected no-op (someone we cannot
-            # message directly, issue #2841) and `open_addressed_composer` logs it at DEBUG too, so
-            # restating it here would only file a defect. The FAILURE log row below is this lane's
-            # record.
-            log_debug(f"No composer addressed to {profile_url} ({composer.reason}); not sending",
-                      user_id=user_id, action_type="dm")
+            # INFO, not a warning: an unaddressed composer is an expected no-op (someone we cannot
+            # message directly, issue #2841), so a warning would only file a defect. Not DEBUG
+            # either: prod runs at INFO, and DEBUG left six scheduled DMs failing after a full
+            # login with no reason on record (#3032). INFO never escalates.
+            log_info(f"No composer addressed to {profile_url} ({composer.reason}); not sending",
+                     user_id=user_id, action_type="dm")
         else:
             _type_dm_into_composer(driver, wait, message)
 
@@ -3289,6 +3330,11 @@ def send_scheduled_dm(self, dm_id: int):
         return lane_result(TaskOutcome.NO_OP,
                            f"Scheduled DM {dm_id} held at pending (DEMO_MODE)")
     update_scheduled_dm_status(dm_id, ScheduledDmStatus.SENT if dm_sent else ScheduledDmStatus.FAILED)
+    if not dm_sent:
+        # send_dm_now logs the cause; this ties it to the row. INFO: a failed DM is an expected
+        # best-effort miss, and the row is FAILED for a human to see (#3032).
+        log_info(f"send_scheduled_dm: DM {dm_id} failed after login; marked failed",
+                 user_id=user_id, action_type="dm", task_name="send_scheduled_dm")
     if dm_sent and dm.get("source") == SCHEDULED_DM_SOURCE_PROFILE_VIEWER:
         # The direct-dispatch branch starts the 'profile_viewer' ladder the moment it sends, so the
         # gated branch has to start it the moment it LANDS (issue #1137) — otherwise gating the lane

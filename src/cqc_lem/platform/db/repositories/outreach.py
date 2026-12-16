@@ -2021,7 +2021,7 @@ def get_due_followups(now: Optional[datetime]) -> list:
         with db_cursor(dictionary=True) as cursor:
             cursor.execute(
                 "SELECT id, user_id, profile_url, first_name, event_type, next_step, unreadable_reads, "
-                "thread_unreadable_reads FROM dm_followups WHERE status=%s AND due_at <= %s ORDER BY due_at",
+                "thread_unreadable_reads, due_at FROM dm_followups WHERE status=%s AND due_at <= %s ORDER BY due_at",
                 (str(FollowupStatus.PENDING), to_naive_utc(now)))
             return cursor.fetchall() or []
     except mysql.connector.Error as err:
