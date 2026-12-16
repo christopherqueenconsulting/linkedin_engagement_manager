@@ -2067,7 +2067,18 @@ def automate_appreciation_dms_for_user(self, user_id: int, loop_for_duration: in
 
     # needs_images=True (#2096, the #1774/#1778 bug): the recommendation and mention readers walk
     # LinkedIn's SDUI profile/notifications surfaces, and a blocked-images session never mounts them.
-    driver, wait = get_driver_wait_pair(session_name='Appreciation DMs', user_id=user_id, needs_images=True)
+    try:
+        driver, wait = get_driver_wait_pair(session_name='Appreciation DMs', user_id=user_id,
+                                            needs_images=True)
+    except LinkedInRateLimited as e:
+        # Since #3031 the breaker gate refuses BEFORE Chrome starts, which is above this task's own
+        # `except LinkedInRateLimited` below; without this the run would end as a Celery FAILURE
+        # instead of the `rate_limited` result. DEBUG: an open breaker is working behaviour,
+        # reported where it was detected.
+        log_debug(f"Appreciation DMs skipped before the browser — rate-limited: {e}",
+                  user_id=user_id, task_name="automate_appreciation_dms_for_user", action_type="dm")
+        return {"status": "rate_limited", "found": 0, "sent": 0,
+                "message": f"Skipped — rate limited: {e}"}
     found = 0
     sent = 0
     login_done = False

@@ -375,6 +375,15 @@ def comment_on_post(self, user_id: int, post_link: str, comment_text: str):
         # claim and skip the comment for the next CLAIM_STALE_MINUTES.
         release_post_claim(user_id, post_link)
         raise
+    except LinkedInRateLimited as e:
+        # Since #3031 the breaker gate refuses BEFORE Chrome starts, above the try below that used
+        # to release the claim when login raised this. Release it here too, or every retry skips
+        # this post as "already claimed" for CLAIM_STALE_MINUTES. An open breaker is working
+        # behaviour, reported where it was detected, so DEBUG.
+        release_post_claim(user_id, post_link)
+        log_debug(f"Comment skipped before the browser — rate-limited: {e}", user_id=user_id,
+                  post_id=post_link, action_type="comment")
+        return f"Skipped — rate limited: {e}"
 
     try:
 
