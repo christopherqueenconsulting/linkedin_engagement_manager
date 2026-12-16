@@ -126,6 +126,22 @@ export default function ConnectionRequests({ userTimezone }: { userTimezone: str
     onError: () => flash(false, 'Could not save that email — check the address and try again.'),
   })
 
+  // Edit the note on a pending draft (issue #3030). A field-only PUT with `message` and no `action`:
+  // it saves the text and approves nothing, so the human still approves the edited note explicitly.
+  const [editRowId, setEditRowId] = useState<number | null>(null)
+  const [editNote, setEditNote] = useState('')
+  const noteMutation = useMutation({
+    mutationFn: (v: { id: number; message: string }) =>
+      api.put('/connection_request', {
+        session_token: sessionToken, request_id: v.id, message: v.message,
+      }),
+    onSuccess: () => {
+      setEditRowId(null); setEditNote(''); invalidate()
+      flash(true, 'Connection note saved.')
+    },
+    onError: () => flash(false, 'Could not save the note — please try again.'),
+  })
+
   const canSubmit = !!url.trim()
 
   return (
@@ -229,7 +245,34 @@ export default function ConnectionRequests({ userTimezone }: { userTimezone: str
                 LEM never automatically retries a failed invite — click Retry below to send it again.
               </p>
             )}
-            {req.message && <p className="text-sm text-fg whitespace-pre-wrap line-clamp-3">{req.message}</p>}
+            {editRowId === req.id ? (
+              <div className="space-y-2">
+                <textarea value={editNote} onChange={(e) => setEditNote(e.target.value)} rows={3}
+                  maxLength={NOTE_MAX} aria-label={`Connection note for ${req.recipient_name || req.recipient_profile_url}`}
+                  {...maskProps('w-full border border-field rounded-panel px-3 py-2 text-sm')} />
+                <div className="flex gap-2">
+                  <button onClick={() => noteMutation.mutate({ id: req.id, message: editNote.trim() })}
+                    disabled={!editNote.trim() || noteMutation.isPending}
+                    className="px-3 py-1 bg-accent text-white rounded-control text-xs font-semibold hover:bg-accent/90 disabled:opacity-50">
+                    Save note
+                  </button>
+                  <button onClick={() => { setEditRowId(null); setEditNote('') }}
+                    className="px-3 py-1 border border-field text-fg-muted rounded-control text-xs font-semibold hover:bg-page">
+                    Discard
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {req.message && <p className="text-sm text-fg whitespace-pre-wrap line-clamp-3">{req.message}</p>}
+                {req.status === 'pending' && (
+                  <button onClick={() => { setEditRowId(req.id); setEditNote(req.message ?? '') }}
+                    className="mt-1 text-xs font-semibold text-accent hover:underline">
+                    {req.message ? 'Edit note' : 'Add note'}
+                  </button>
+                )}
+              </>
+            )}
             {/* Email attach (issue #1836). Only on rows that can still be dispatched — LEM clears a
                 stored address once a row goes terminal, so offering it on a sent/canceled row would
                 promise something that cannot happen. */}
