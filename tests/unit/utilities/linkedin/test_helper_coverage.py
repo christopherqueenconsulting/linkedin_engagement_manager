@@ -341,7 +341,7 @@ class TestLoginToLinkedIn:
         with patch(f"{_H}.get_cookies", return_value=None), \
              patch(f"{_H}.load_cookies"), \
              patch(f"{_H}._persist_session_cookies") as persist, \
-             patch(f"{_H}.get_visible_element_wait_retry") as fields, \
+             patch("cqc_lem.utilities.selenium_util.get_visible_element_wait_retry") as fields, \
              patch(f"{_H}._human_pause"), \
              patch(f"{_H}.time.sleep"), \
              patch("cqc_lem.utilities.db.get_user_id", return_value=None), \

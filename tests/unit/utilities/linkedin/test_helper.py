@@ -312,7 +312,7 @@ class TestLoginToLinkedinCookiePath:
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies") as mock_store, \
              patch(f"{_MODULE}.mark_rate_limited") as mock_mark, \
-             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_form, \
+             patch("cqc_lem.utilities.selenium_util.get_visible_element_wait_retry") as mock_form, \
              patch("cqc_lem.utilities.db.get_user_id", return_value=7), \
              patch("cqc_lem.utilities.notifications.notify_linkedin_session") as notify, \
              pytest.raises(LinkedInSessionMissing, match="no stored LinkedIn session cookie"):
@@ -345,7 +345,7 @@ class TestLoginToLinkedinCookiePath:
         with patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies"), \
-             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_form, \
+             patch("cqc_lem.utilities.selenium_util.get_visible_element_wait_retry") as mock_form, \
              patch("cqc_lem.utilities.db.get_user_id", return_value=7), \
              patch("cqc_lem.utilities.notifications.notify_linkedin_session") as notify, \
              pytest.raises(LinkedInSessionMissing, match="rejected"):
@@ -712,7 +712,7 @@ class TestRateLimitCircuitBreaker:
              patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies") as mock_store, \
-             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_form, \
+             patch("cqc_lem.utilities.selenium_util.get_visible_element_wait_retry") as mock_form, \
              pytest.raises(LinkedInRateLimited, match="rate-limiting"):
             from cqc_lem.utilities.linkedin.helper import login_to_linkedin
             login_to_linkedin(driver, wait, "u@e.com", "pw")
@@ -923,7 +923,7 @@ class TestRedirectLoopRecovery:
              patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at", "value": "stale"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies") as mock_store, \
-             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_form, \
+             patch("cqc_lem.utilities.selenium_util.get_visible_element_wait_retry") as mock_form, \
              patch("cqc_lem.utilities.db.get_user_id", return_value=None), \
              pytest.raises(LinkedInSessionMissing):
             from cqc_lem.utilities.linkedin.helper import login_to_linkedin
@@ -1021,7 +1021,7 @@ class TestLoopSurvivesTheCookieClear:
              patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies"), \
-             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_find:
+             patch("cqc_lem.utilities.selenium_util.get_visible_element_wait_retry") as mock_find:
             from cqc_lem.utilities.linkedin.helper import LinkedInRateLimited, login_to_linkedin
             with pytest.raises(LinkedInRateLimited) as exc:
                 login_to_linkedin(driver, wait := _make_wait(), "u@e.com", "pw")
@@ -1094,7 +1094,7 @@ class TestLoopSurvivesTheCookieClear:
              patch(f"{_MODULE}.get_cookies", return_value=[{"name": "li_at"}]), \
              patch(f"{_MODULE}.load_cookies"), \
              patch(f"{_MODULE}.store_cookies"), \
-             patch(f"{_MODULE}.get_visible_element_wait_retry") as mock_find, \
+             patch("cqc_lem.utilities.selenium_util.get_visible_element_wait_retry") as mock_find, \
              pytest.raises(LinkedInSessionMissing) as exc:
             login_to_linkedin(driver, _make_wait(), "u@e.com", "pw")
         return exc.value, mock_mark, mock_find
