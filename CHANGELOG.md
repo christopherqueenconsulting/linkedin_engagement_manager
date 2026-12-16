@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.235.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.235.0...v0.235.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **errors:** newsletter lanes treat Feed-load login timeout as already-warned (closes [#3022](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3022)) ([#3027](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3027)) ([0c6832b](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/0c6832bf32b6dcb9a2289a66e7612223e074b330))
+* **errors:** re-raise proxy fault from message-thread route attempts (closes [#3020](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3020)) ([#3029](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3029)) ([78fa52e](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/78fa52e1efeb8e70d07909d7d3a7bd0bfe904041))
+* **errors:** warn once when a proxy fault hits the group post lane (closes [#3023](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3023)) ([#3026](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3026)) ([9aaf2a1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/9aaf2a11cf5293ff2856790bf88a8884255561af))
+* **errors:** warn once when a proxy fault hits the profile viewer walk (closes [#3024](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3024)) ([#3025](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3025)) ([678cd38](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/678cd3802fa158afb75a94dfa0726b3f70d6a2ee))
+* **login:** never fall back to a LinkedIn password login from automation (closes [#3006](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3006)) ([#3018](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3018)) ([acc714c](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/acc714cec194662ab40f66530669109d2c879765))
+
 ## [0.235.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.234.10...v0.235.0) (2026-12-15)
 
 
