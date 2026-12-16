@@ -198,6 +198,7 @@ class TestAutoPublishEdition:
 
     @pytest.mark.parametrize("message,files_error", [
         ("Finding Username Field", False),
+        ("Message: Waiting for Feed to load after login", False),
         ("Finding something else", True),
     ])
     def test_login_form_timeout_is_not_an_error(self, message, files_error):
