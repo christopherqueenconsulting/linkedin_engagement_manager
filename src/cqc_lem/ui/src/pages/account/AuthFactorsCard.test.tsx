@@ -89,6 +89,8 @@ describe('AuthFactorsCard (issue #745, phase 2c)', () => {
 
     fireEvent.click(screen.getByText('Use an authenticator app'))
     await waitFor(() => expect(screen.getByTestId('totp-secret').textContent).toBe('JBSWY3DP'))
+    await waitFor(() =>
+      expect(screen.getByTestId('totp-qr').getAttribute('src')).toMatch(/^data:image\/png;base64,/))
 
     post.mockResolvedValueOnce({ data: { detail: {} } })
     fireEvent.change(screen.getByLabelText('Authenticator code'), { target: { value: '123456' } })

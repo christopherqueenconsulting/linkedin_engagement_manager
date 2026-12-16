@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import QRCode from 'qrcode'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '../../api/client'
 import { useAuth } from '../../contexts/useAuth'
@@ -36,6 +37,42 @@ function when(value: string | null): string {
   if (!value) return '—'
   const d = new Date(value)
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString()
+}
+
+/**
+ * Renders the enrolment `otpauth://` URI as a QR code, entirely in the browser (issue #2820).
+ *
+ * The seed never goes through an image endpoint — `auth_factors.py` deliberately leaves rendering
+ * to the client. A render failure shows nothing: the secret text beside it stays the fallback.
+ */
+function TotpQr({ uri }: { uri: string }) {
+  const [src, setSrc] = useState<string | null>(null)
+
+  useEffect(() => {
+    let live = true
+    QRCode.toDataURL(uri, { margin: 1, width: 192 })
+      .then((url) => {
+        if (live) setSrc(url)
+      })
+      .catch(() => {
+        if (live) setSrc(null)
+      })
+    return () => {
+      live = false
+    }
+  }, [uri])
+
+  if (!src) return null
+  return (
+    <img
+      src={src}
+      width={192}
+      height={192}
+      alt="QR code to scan with your authenticator app"
+      data-testid="totp-qr"
+      className="rounded-control border border-hairline bg-white"
+    />
+  )
 }
 
 /**
@@ -232,8 +269,10 @@ export default function AuthFactorsCard() {
       {totpSecret && (
         <div className="border border-hairline rounded-panel p-3 space-y-2">
           <p className="text-xs text-fg-muted">
-            Add this key to your authenticator app, then enter the 6-digit code it shows.
+            Scan the QR code with your authenticator app, or add the key below by hand, then enter
+            the 6-digit code it shows.
           </p>
+          <TotpQr uri={totpSecret.uri} />
           <code className="block text-sm font-mono bg-page px-2 py-1 rounded-control break-all"
                 data-testid="totp-secret">
             {totpSecret.secret}
