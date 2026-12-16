@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.236.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.235.1...v0.236.0) (2026-12-16)
+
+
+### Features
+
+* **auth:** QR code for authenticator-app enrolment (closes [#2820](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2820)) ([#3039](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3039)) ([0bdd7e2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/0bdd7e2476ef72953c23a84f85bcdfcdf8c6870c))
+* **connections:** allow editing a pending connection note (closes [#3030](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3030)) ([#3036](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3036)) ([40011c1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/40011c1efce6b80239de52538a7b82b64c160758))
+
+
+### Bug Fixes
+
+* **engagement:** handle the pre-Chrome breaker refusal in the lanes that missed it ([#3031](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3031) follow-up) ([#3035](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3035)) ([01f14b8](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/01f14b860ff3ca0f66486e70201ba2a707e0f193))
+* **outreach:** stop appreciation DMs re-queueing on a nested account session (closes [#3031](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3031)) ([#3033](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3033)) ([60c042c](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/60c042c73f92dcc53e3ad911b4c74f06444d2684))
+* **sessions:** fewer browser sessions — skip empty runs, clamp jitter, log DM failures (closes [#3032](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3032)) ([#3038](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3038)) ([bc6b286](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/bc6b286f1b9db36e15aa354da4c4fb127329ab8d))
+
 ## [0.235.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.235.0...v0.235.1) (2026-12-16)
 
 
