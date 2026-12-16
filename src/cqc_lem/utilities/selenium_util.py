@@ -1468,6 +1468,21 @@ def get_driver_wait(driver, wait_time: int = None):
 ACCOUNT_SESSION_LOCK_TTL_SECONDS = 65 * 60
 ACCOUNT_SESSION_DEFER_SECONDS = 120
 
+# Accounts whose lock THIS process holds. The Redis token is `<pid>-<name>`, identical for every
+# holder in one worker process, so Redis alone cannot tell "another task has the browser" (defer)
+# from "this very task already opened one" (a nested open that re-queues itself forever, #3031).
+_HELD_IN_PROCESS: set[int] = set()
+_LOCK_FAILOPEN_TOKENS = ("no-redis", "lock-error")
+
+
+class AccountSessionReentry(RuntimeError):
+    """A task opened a second session for an account it already holds a session for (#3031).
+
+    A programming error, never a deferral: re-queueing cannot help because the holder is the caller
+    itself, and the retry would hit the same nested open again. Pass the open `(driver, wait)` down
+    instead of calling `get_driver_wait_pair` a second time.
+    """
+
 
 def _take_account_session_lock(user_id: Optional[int], session_name: str) -> Optional[tuple]:
     """Take the per-account session lock; defer the caller when another session holds it.
@@ -1483,6 +1498,7 @@ def _take_account_session_lock(user_id: Optional[int], session_name: str) -> Opt
     Raises:
         SessionDeferred: another session for this account is open; the Celery task base re-queues
             the task a couple of minutes out instead of opening a second browser.
+        AccountSessionReentry: this process already holds the account's session (a nested open).
     """
     if user_id is None:
         return None
@@ -1491,10 +1507,21 @@ def _take_account_session_lock(user_id: Optional[int], session_name: str) -> Opt
     name = f"account-session:{user_id}"
     token = acquire_run_lock(name, ttl_seconds=ACCOUNT_SESSION_LOCK_TTL_SECONDS)
     if token is None:
+        if user_id in _HELD_IN_PROCESS:
+            # Imported here, not at module level: `test_tab_crash_ends_run` pins that this module
+            # exposes no `log_error` for the tab-crash helpers to reach for.
+            from cqc_lem.utilities.logger import log_error
+            log_error("Nested session open: this process already holds the account's session — "
+                      "pass the open driver down instead of opening a second one",
+                      user_id=user_id, session_name=session_name)
+            raise AccountSessionReentry(
+                f"Session '{session_name}' for user {user_id} nested inside an open session")
         log_debug(f"Session '{session_name}' deferred — another session is open for this account",
                   user_id=user_id)
         raise SessionDeferred(user_id, session_name, "account_session_busy",
                               datetime.now(timezone.utc) + timedelta(seconds=ACCOUNT_SESSION_DEFER_SECONDS))
+    if token not in _LOCK_FAILOPEN_TOKENS:
+        _HELD_IN_PROCESS.add(user_id)
     return name, token
 
 
@@ -1503,6 +1530,10 @@ def _release_account_session_lock(lock: Optional[tuple]) -> None:
     if lock is None:
         return
     from cqc_lem.utilities.linkedin.rate_limit import release_run_lock
+    try:
+        _HELD_IN_PROCESS.discard(int(lock[0].rsplit(":", 1)[-1]))
+    except ValueError:
+        pass
     try:
         release_run_lock(*lock)
     except Exception as e:
@@ -1529,6 +1560,36 @@ def _release_lock_on_quit(driver: WebDriver, lock: Optional[tuple]) -> None:
     driver.quit = quit_and_release
 
 
+def _refuse_while_backed_off(user_id: Optional[int], session_name: str) -> None:
+    """Raise `LinkedInRateLimited` BEFORE Chrome starts while the 429 breaker or a pause is open (#3031).
+
+    `login_to_linkedin` already refuses, but only after a browser slot was taken; on 2026-12-16
+    three DM runs started Chrome that way while the breaker was open. Account-less sessions never
+    sign in to LinkedIn and are not gated. The suppression tripwire's own pause is exempt
+    (`is_measurement_paused`) so read-only measurement keeps running. No Redis, no gate.
+
+    Raises:
+        LinkedInRateLimited: the breaker or a manual/deploy pause is open.
+    """
+    if user_id is None:
+        return
+    from cqc_lem.utilities.linkedin.rate_limit import (
+        LinkedInRateLimited, automation_pause_remaining, is_measurement_paused, rate_limit_cooldown_remaining)
+    try:
+        paused = is_measurement_paused()
+        cooldown = rate_limit_cooldown_remaining()
+        pause_remaining = automation_pause_remaining() if paused else 0
+    except Exception as e:  # fail OPEN: an unreadable breaker must not stop every lane
+        log_debug(f"Breaker check unreadable before '{session_name}': {e}")
+        return
+    if paused:
+        raise LinkedInRateLimited(
+            f"Automation is paused for ~{pause_remaining}s — not starting '{session_name}'.")
+    if cooldown > 0:
+        raise LinkedInRateLimited(
+            f"LinkedIn 429 circuit breaker open — not starting '{session_name}' for ~{cooldown}s.")
+
+
 def get_driver_wait_pair(headless=False, session_name: str = "ChromeTests", max_retry=3, coordinates: dict = None,
                          user_id: int = None, debug: bool = None, debug_required: bool = False,
                          needs_images: bool = False, user_started: bool = False):
@@ -1550,6 +1611,7 @@ def get_driver_wait_pair(headless=False, session_name: str = "ChromeTests", max_
     With a `user_id`, holds the account's session lock (#3007) from before Chrome opens until the
     driver is quit, and raises `SessionDeferred` when another session for that account is open.
     """
+    _refuse_while_backed_off(user_id, session_name)
     account_lock = _take_account_session_lock(user_id, session_name)
     driver = None
     try:
