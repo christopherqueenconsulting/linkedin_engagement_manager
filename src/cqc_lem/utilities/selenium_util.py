@@ -1533,7 +1533,8 @@ def _release_account_session_lock(lock: Optional[tuple]) -> None:
     try:
         _HELD_IN_PROCESS.discard(int(lock[0].rsplit(":", 1)[-1]))
     except ValueError:
-        pass
+        # Lock name without a numeric account suffix: nothing was recorded in-process for it.
+        log_debug(f"Account session lock name unparseable: {lock[0]!r}")
     try:
         release_run_lock(*lock)
     except Exception as e:
