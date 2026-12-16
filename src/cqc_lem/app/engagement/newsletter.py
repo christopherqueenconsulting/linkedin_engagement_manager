@@ -27,7 +27,6 @@ import random
 import re
 import time
 
-from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 
 from cqc_lem.app.my_celery import app as shared_task
@@ -46,6 +45,7 @@ from cqc_lem.utilities.db import (
 )
 from cqc_lem.utilities.engagement_mode import skip_browser_lane
 from cqc_lem.utilities.linkedin.article_editor import fill_article_editor
+from cqc_lem.utilities.linkedin.helper import is_login_timeout
 from cqc_lem.utilities.linkedin.rate_limit import LinkedInRateLimited
 from cqc_lem.utilities.linkedin.session import get_current_profile
 from cqc_lem.utilities.linkedin_formatter import strip_non_bmp
@@ -339,7 +339,7 @@ def auto_publish_edition(self, edition_id: int):
                   user_id=user_id, task_name="auto_publish_edition", edition_id=edition_id)
         return lane_result(TaskOutcome.NO_OP, f"Skipped edition {edition_id} — rate limited")
     except Exception as e:
-        if isinstance(e, TimeoutException) and "Finding Username Field" in str(e):
+        if is_login_timeout(e):
             # DEBUG: `login_to_linkedin` already warned with the page it saw; an ERROR here filed a
             # second `$exception` for the same event. The edition's status is untouched, so the next
             # hourly beat retries it (#2905).
@@ -511,7 +511,7 @@ def track_newsletter_subscribers(self, user_id: int):
                   user_id=user_id, task_name="track_newsletter_subscribers")
         return lane_result(TaskOutcome.NO_OP, f"Skipped newsletter tracking — rate limited: {e}")
     except Exception as e:
-        if isinstance(e, TimeoutException) and "Finding Username Field" in str(e):
+        if is_login_timeout(e):
             # DEBUG: `login_to_linkedin` already warned with the page it saw; an ERROR here filed a
             # second `$exception` for the same event, and the next beat retries (#2899).
             log_debug("Newsletter tracking skipped — LinkedIn login did not complete", exc=e,

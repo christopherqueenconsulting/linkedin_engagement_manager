@@ -117,6 +117,7 @@ class TestTrackNewsletterSubscribers:
 
     @pytest.mark.parametrize("message,expect_error", [
         ("Finding Username Field", False),
+        ("Message: Waiting for Feed to load after login", False),
         ("Finding something else", True),
     ])
     def test_login_timeout_only_files_error_when_unwarned(self, message, expect_error):
