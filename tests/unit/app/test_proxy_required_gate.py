@@ -167,6 +167,18 @@ class TestContentFallbacks:
             assert rcp._resolve_user_profile(1) is cached
         live.assert_not_called()
 
+    def test_resolve_user_profile_survives_an_open_breaker(self):
+        """#3031: the pre-Chrome breaker gate must not abort post generation."""
+        from cqc_lem.app import run_content_plan as rcp
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInRateLimited
+        cached = MagicMock()
+        with patch.object(rcp, "get_user_password_pair_by_id", return_value=("e", "p")), \
+             patch.object(rcp, "get_driver_wait_pair", side_effect=LinkedInRateLimited("open")), \
+             patch.object(rcp, "get_my_profile") as live, \
+             patch.object(rcp, "load_profile_for_user", return_value=cached):
+            assert rcp._resolve_user_profile(1) is cached
+        live.assert_not_called()
+
     def test_carousel_generation_uses_the_cached_profile_quietly(self):
         from cqc_lem.utilities.ai import ai_helper
         with patch("cqc_lem.utilities.db.get_user_password_pair_by_id", return_value=("e", "p")), \

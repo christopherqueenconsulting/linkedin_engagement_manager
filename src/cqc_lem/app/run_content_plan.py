@@ -243,7 +243,7 @@ from cqc_lem.utilities.env_constants import (
 )
 from cqc_lem.utilities.linkedin.helper import get_my_profile, load_profile_for_user
 from cqc_lem.utilities.linkedin.profile import LinkedInProfile
-from cqc_lem.utilities.linkedin.rate_limit import acquire_run_lock, release_run_lock
+from cqc_lem.utilities.linkedin.rate_limit import LinkedInRateLimited, acquire_run_lock, release_run_lock
 from cqc_lem.utilities.linkedin_formatter import (
     normalize_currency_symbols,
     sanitize_for_linkedin,
@@ -4756,6 +4756,11 @@ def _resolve_user_profile(user_id: int) -> LinkedInProfile:
             # is written from the cached profile below. Content generation is never gated on it.
             log_debug(f"Live profile scrape skipped — no usable proxy ({refused.state}); using "
                       "cached profile", user_id=user_id)
+            driver = None
+        except LinkedInRateLimited as backed_off:
+            # The 429 breaker / a pause is open (#3031): no browser, cached profile below.
+            log_debug(f"Live profile scrape skipped — {backed_off}; using cached profile",
+                      user_id=user_id)
             driver = None
         if driver is not None:
             try:
