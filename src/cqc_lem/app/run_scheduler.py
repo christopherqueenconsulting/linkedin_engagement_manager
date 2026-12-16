@@ -129,6 +129,7 @@ from cqc_lem.utilities.flags import OCCASION_NATIVE_PUBLISH, flag_enabled
 from cqc_lem.utilities.human_pacing import (
     ACTION_INVITE,
     PACE_RESPONSIVE,
+    PACE_STANDARD,
     dispatch_jitter_seconds,
     dm_send_gap_seconds,
     engagement_caps_from_prefs,
@@ -430,6 +431,16 @@ def auto_check_scheduled_posts(self):
 _DM_ORPHAN_LOOKBACK_HOURS = 2
 _MAX_DM_STAGGER_SECONDS = max(0, min(_DM_ORPHAN_LOOKBACK_HOURS * 3600, visibility_timeout) - 15 * 60)
 
+# A jittered countdown (#626) must stay under the broker's visibility_timeout: with task_acks_late an
+# eta task is unacked until it runs, so a longer one is redelivered and runs TWICE — a second full
+# browser login for one message (#3032). The drawn value is clamped, never redrawn.
+_MAX_JITTER_COUNTDOWN_SECONDS = max(0, visibility_timeout - 15 * 60)
+
+
+def _bounded_jitter(profile: str = PACE_STANDARD) -> int:
+    """Return `dispatch_jitter_seconds(profile)` clamped to `_MAX_JITTER_COUNTDOWN_SECONDS`."""
+    return min(dispatch_jitter_seconds(profile), _MAX_JITTER_COUNTDOWN_SECONDS)
+
 
 @shared_task.task(bind=True, base=QueueOnce, once={'graceful': True, }, reject_on_worker_lost=True)
 def auto_check_scheduled_dms(self):
@@ -565,7 +576,7 @@ def auto_check_connection_requests(self):
         update_connection_request_status(request_id, ConnectionRequestStatus.SENDING)
         send_connection_request.apply_async(
             kwargs={'request_id': request_id},
-            countdown=min(dispatch_jitter_seconds(), _MAX_INVITE_DISPATCH_DELAY_SECONDS))
+            countdown=min(_bounded_jitter(), _MAX_INVITE_DISPATCH_DELAY_SECONDS))
         log_info(f"Connection request {request_id} dispatched",
                  user_id=user_id, task_name="auto_check_connection_requests")
         dispatched += 1
@@ -620,7 +631,7 @@ def auto_appreciate_dms():
 
         # No need to worry as this task is rate limited to 2 per minute
         automate_appreciation_dms_for_user.apply_async(kwargs=kwargs, retry=True,
-                                                       countdown=dispatch_jitter_seconds(),
+                                                       countdown=_bounded_jitter(),
                                                        retry_policy={
                                                            'max_retries': 3,
                                                            'interval_start': 60,
@@ -664,7 +675,7 @@ def auto_daily_engagement():
         # docstring for why hanging it on a QueueOnce task would silently drop the pre-post run.
         dispatch_golden_hour_engagement.apply_async(
             kwargs={'user_id': user_id, 'loop_for_duration': 60 * 15},
-            countdown=dispatch_jitter_seconds())
+            countdown=_bounded_jitter())
         dispatched += 1
     return f"Golden-hour engagement dispatched for {dispatched}/{len(users)} active user(s)"
 
@@ -774,7 +785,7 @@ def dispatch_comment_followups():
                 due = True
         if due:
             sweep_comment_followups.apply_async(kwargs={'user_id': user_id},
-                                                countdown=dispatch_jitter_seconds())
+                                                countdown=_bounded_jitter())
             dispatched += 1
     return f"Comment follow-up sweeps dispatched for {dispatched}/{len(users)} user(s)"
 
@@ -811,7 +822,7 @@ def dispatch_comment_outcome_sweeps():
                 log_warning("Outcome reader disagreement check failed", exc=e, user_id=user_id,
                             task_name="dispatch_comment_outcome_sweeps")
             sweep_comment_outcomes.apply_async(kwargs={'user_id': user_id},
-                                               countdown=dispatch_jitter_seconds())
+                                               countdown=_bounded_jitter())
             dispatched += 1
     return f"Comment outcome sweeps dispatched for {dispatched}/{len(users)} user(s)"
 
@@ -843,7 +854,7 @@ def dispatch_comment_candidate_crawls():
             claimed = False
         if claimed:
             crawl_comment_candidates.apply_async(kwargs={'user_id': user_id},
-                                                 countdown=dispatch_jitter_seconds())
+                                                 countdown=_bounded_jitter())
             dispatched += 1
     return f"Candidate crawls dispatched for {dispatched}/{len(users)} user(s)"
 
@@ -2797,7 +2808,7 @@ def auto_invite_to_company_pages():
 
         log_info("Starting company page invites", user_id=user_id, task_name="auto_invite_to_company_pages")
         automate_invites_to_company_page_for_user.apply_async(kwargs={'user_id': user_id},
-                                         countdown=dispatch_jitter_seconds(),
+                                         countdown=_bounded_jitter(),
                                          retry=True,
                                          retry_policy={
                                              'max_retries': 3,
