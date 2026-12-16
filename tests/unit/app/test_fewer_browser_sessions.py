@@ -9,7 +9,6 @@ pytestmark = pytest.mark.unit
 
 _OUT = "cqc_lem.app.engagement.outreach"
 _POST = "cqc_lem.app.engagement.posting"
-_RS = "cqc_lem.app.run_scheduler"
 
 
 # --- item 2: jitter clamp ------------------------------------------------------------------

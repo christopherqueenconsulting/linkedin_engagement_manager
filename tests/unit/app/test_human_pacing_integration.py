@@ -210,7 +210,7 @@ class TestPacedBudgetsAtTheLanes:
              patch(f"{_RS}.send_connection_request") as send:
             rs.auto_check_connection_requests()
         countdown = send.apply_async.call_args[1]["countdown"]
-        assert countdown == rs._MAX_INVITE_DISPATCH_DELAY_SECONDS
+        assert countdown == min(rs._MAX_INVITE_DISPATCH_DELAY_SECONDS, rs._MAX_JITTER_COUNTDOWN_SECONDS)
         assert countdown < rs._CONNECTION_ORPHAN_LOOKBACK_HOURS * 3600
         assert orphans.call_args[1]["lookback_hours"] == rs._CONNECTION_ORPHAN_LOOKBACK_HOURS
 
