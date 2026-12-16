@@ -42,37 +42,37 @@ def _no_sleeps():
 
 @pytest.fixture
 def _session():
-    """Patch out login/driver/teardown so only the invitation logic is exercised."""
+    """The caller's open driver; the function must never open or quit a session of its own (#3031)."""
     driver = MagicMock()
-    with patch(f"{_OUT}.get_user_password_pair_by_id", return_value=("u@e.com", "pw")), \
-         patch(f"{_OUT}.get_driver_wait_pair", return_value=(driver, MagicMock())), \
-         patch(f"{_OUT}.login_to_linkedin"), \
+    with patch(f"{_OUT}.get_driver_wait_pair") as pair, \
+         patch(f"{_OUT}.login_to_linkedin") as login, \
          patch(f"{_OUT}.wait_for_ajax"), \
          patch(f"{_OUT}.quit_gracefully") as quit_mock:
-        yield driver, quit_mock
+        yield driver
+        pair.assert_not_called()
+        login.assert_not_called()
+        quit_mock.assert_not_called()
 
 
 class TestAcceptConnectionRequest:
     def test_no_pending_invitations_is_not_an_error(self, _session):
         """The common case: zero invitations returns {} and never calls log_error (#570)."""
         from cqc_lem.app.engagement.outreach import accept_connection_request
-        driver, quit_mock = _session
         with patch(f"{_OUT}.find_all_first", return_value=[]), \
              patch(f"{_OUT}.log_error") as err, \
              patch(f"{_OUT}.log_warning") as warn, \
              patch(f"{_OUT}.log_info") as info:
-            assert accept_connection_request(1) == {}
+            assert accept_connection_request(1, _session, MagicMock()) == {}
         err.assert_not_called()
         warn.assert_not_called()
         info.assert_called_once()
-        quit_mock.assert_called_once_with(driver)
 
     def test_accepts_each_card_and_returns_profile_url_to_name(self, _session):
         from cqc_lem.app.engagement.outreach import accept_connection_request
         jane = _card(href="https://www.linkedin.com/in/jane/?trk=x", link_text="Jane Doe")
         john = _card(href="https://www.linkedin.com/in/john", link_text="John Smith")
         with patch(f"{_OUT}.find_all_first", return_value=[jane, john]):
-            result = accept_connection_request(1)
+            result = accept_connection_request(1, _session, MagicMock())
         assert result == {"https://www.linkedin.com/in/jane": "Jane Doe",
                           "https://www.linkedin.com/in/john": "John Smith"}
         jane.accept_button.click.assert_called_once()
@@ -83,7 +83,7 @@ class TestAcceptConnectionRequest:
         from cqc_lem.app.engagement.outreach import accept_connection_request
         jane = _card(href="https://www.linkedin.com/in/jane", link_text="Jane Doe")
         with patch(f"{_OUT}.find_all_first", return_value=[jane, jane]):
-            result = accept_connection_request(1)
+            result = accept_connection_request(1, _session, MagicMock())
         assert result == {"https://www.linkedin.com/in/jane": "Jane Doe"}
         jane.accept_button.click.assert_called_once()
 
@@ -97,7 +97,7 @@ class TestAcceptConnectionRequest:
         with patch(f"{_OUT}.find_all_first", return_value=[jane]), \
              patch(f"{_OUT}.log_error") as err, \
              patch(f"{_OUT}.log_warning") as warn:
-            assert accept_connection_request(1) == {}
+            assert accept_connection_request(1, _session, MagicMock()) == {}
         err.assert_not_called()
         warn.assert_called_once()
 
@@ -106,18 +106,16 @@ class TestAcceptConnectionRequest:
         pending = _card(href="https://www.linkedin.com/in/jane", link_text="Jane Doe")
         already = _card(href="https://www.linkedin.com/in/john", link_text="John Smith", accept=False)
         with patch(f"{_OUT}.find_all_first", return_value=[already, pending]):
-            result = accept_connection_request(1)
+            result = accept_connection_request(1, _session, MagicMock())
         assert result == {"https://www.linkedin.com/in/jane": "Jane Doe"}
 
     def test_unexpected_failure_warns_instead_of_paging_the_error_cron(self, _session):
         from cqc_lem.app.engagement.outreach import accept_connection_request
-        driver, quit_mock = _session
-        driver.get.side_effect = RuntimeError("browser died")
+        _session.get.side_effect = RuntimeError("browser died")
         with patch(f"{_OUT}.log_error") as err, patch(f"{_OUT}.log_warning") as warn:
-            assert accept_connection_request(1) == {}
+            assert accept_connection_request(1, _session, MagicMock()) == {}
         err.assert_not_called()
         warn.assert_called_once()
-        quit_mock.assert_called_once_with(driver)
 
 
 class TestNextPendingInvitation:

@@ -318,6 +318,40 @@ class TestTaskBaseRequeue:
         base_apply.assert_called_once_with(task, args=(7,), kwargs={}, eta=eta)
         assert result.startswith("Deferred to the next session window")
 
+    def test_busy_deferral_counts_and_stops_after_the_limit(self):
+        from cqc_lem.app import task_outcome as to
+
+        def body():
+            raise ew.SessionDeferred(1, "x", to.BUSY_DEFERRAL_REASON, _utc(2026, 11, 24, 13, 0))
+
+        task = self._task(body)
+        with patch("celery.Task.apply_async") as base_apply:
+            assert task().startswith("Deferred")
+        assert base_apply.call_args.kwargs["headers"] == {to.BUSY_DEFERRALS_HEADER: 1}
+
+        task.request.headers = {to.BUSY_DEFERRALS_HEADER: to.MAX_BUSY_DEFERRALS - 1}
+        with patch("celery.Task.apply_async") as base_apply:
+            task()
+        assert base_apply.call_args.kwargs["headers"] == {to.BUSY_DEFERRALS_HEADER: to.MAX_BUSY_DEFERRALS}
+
+        task.request.headers = {to.BUSY_DEFERRALS_HEADER: to.MAX_BUSY_DEFERRALS}
+        with patch("celery.Task.apply_async") as base_apply:
+            result = task()
+        base_apply.assert_not_called()
+        assert result.startswith("Dropped")
+
+    def test_window_deferral_is_never_counted_or_dropped(self):
+        from cqc_lem.app import task_outcome as to
+
+        def body():
+            raise ew.SessionDeferred(1, "x", "night", _utc(2026, 11, 24, 13, 0))
+
+        task = self._task(body)
+        task.request.headers = {to.BUSY_DEFERRALS_HEADER: 99}
+        with patch("celery.Task.apply_async") as base_apply:
+            task()
+        assert "headers" not in base_apply.call_args.kwargs
+
     def test_failed_requeue_raises_the_deferral(self):
         def body():
             raise ew.SessionDeferred(1, "x", "night", _utc(2026, 11, 24, 13, 0))

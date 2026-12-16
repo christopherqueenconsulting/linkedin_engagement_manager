@@ -44,12 +44,56 @@ def _pair(user_id=1, driver=None):
         return selenium_util.get_driver_wait_pair(session_name="t", user_id=user_id)
 
 
-def test_second_session_same_user_defers(redis_store):
-    _pair(user_id=1)
-    with pytest.raises(SessionDeferred) as exc:
-        _pair(user_id=1)
+@pytest.fixture(autouse=True)
+def _clear_held():
+    selenium_util._HELD_IN_PROCESS.clear()
+    yield
+    selenium_util._HELD_IN_PROCESS.clear()
+
+
+def test_other_holders_session_defers():
+    with patch.object(rate_limit, "acquire_run_lock", return_value=None):
+        with pytest.raises(SessionDeferred) as exc:
+            _pair(user_id=1)
     assert exc.value.reason == "account_session_busy"
     assert exc.value.user_id == 1
+
+
+def test_same_holder_reentry_raises_programming_error_not_deferral(redis_store):
+    _pair(user_id=1)
+    with patch("cqc_lem.utilities.logger.log_error") as err:
+        with pytest.raises(selenium_util.AccountSessionReentry):
+            _pair(user_id=1)
+    err.assert_called_once()
+
+
+def test_quit_clears_the_in_process_hold(redis_store):
+    driver, _ = _pair(user_id=1)
+    assert 1 in selenium_util._HELD_IN_PROCESS
+    selenium_util.quit_gracefully(driver)
+    assert 1 not in selenium_util._HELD_IN_PROCESS
+
+
+def test_breaker_open_never_starts_chrome():
+    with patch.object(rate_limit, "rate_limit_cooldown_remaining", return_value=600), \
+            patch.object(rate_limit, "is_measurement_paused", return_value=False), \
+            patch.object(selenium_util, "get_docker_driver") as gd:
+        with pytest.raises(rate_limit.LinkedInRateLimited):
+            selenium_util.get_driver_wait_pair(session_name="t", user_id=1)
+    gd.assert_not_called()
+
+
+def test_pause_never_starts_chrome():
+    with patch.object(rate_limit, "is_measurement_paused", return_value=True), \
+            patch.object(selenium_util, "get_docker_driver") as gd:
+        with pytest.raises(rate_limit.LinkedInRateLimited):
+            selenium_util.get_driver_wait_pair(session_name="t", user_id=1)
+    gd.assert_not_called()
+
+
+def test_breaker_does_not_gate_accountless_sessions():
+    with patch.object(rate_limit, "rate_limit_cooldown_remaining", return_value=600):
+        _pair(user_id=None)
 
 
 def test_different_users_run_in_parallel(redis_store):

@@ -396,7 +396,6 @@ class TestApiPublishingIsNotGated:
 # through a task in the lists above. Adding one here is a claim that must stay true.
 _KNOWN_SESSION_HELPERS = {
     "invite_to_connect_now",          # invite_to_connect / send_roster_connect_invite / send_connection_request
-    "accept_connection_request",      # automate_appreciation_dms_for_user
     "send_dm_now",                    # send_private_dm / send_scheduled_dm / send_lead_response / ...
     "_send_lead_response",            # send_lead_response
     "_swap_post_stats_session",       # auto_scrape_post_stats

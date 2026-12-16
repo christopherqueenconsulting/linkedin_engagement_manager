@@ -29,8 +29,12 @@ from cqc_lem.utilities.linkedin.rate_limit import (
     egress_unreachable_in_task,
     end_egress_task_scope,
 )
-from cqc_lem.utilities.logger import log_debug
+from cqc_lem.utilities.logger import log_debug, log_warning
 from cqc_lem.utilities.proxy import PROXY_REQUIRED_SKIP_MESSAGE, ProxyRequired
+
+BUSY_DEFERRAL_REASON = "account_session_busy"  # `selenium_util._take_account_session_lock`
+BUSY_DEFERRALS_HEADER = "lem_busy_deferrals"
+MAX_BUSY_DEFERRALS = 5
 
 
 class TaskOutcome(str, Enum):
@@ -121,16 +125,39 @@ class DailyCapAwareTask(Task):
         finally:
             end_egress_task_scope(token)
 
+    def _busy_deferrals(self) -> int:
+        """How many account-busy deferrals brought this run here (0 when the header is absent)."""
+        request = getattr(self, "request", None)
+        raw = getattr(request, BUSY_DEFERRALS_HEADER, None)
+        if raw is None:
+            raw = (getattr(request, "headers", None) or {}).get(BUSY_DEFERRALS_HEADER)
+        try:
+            return max(0, int(raw))
+        except (TypeError, ValueError):
+            return 0
+
     def _requeue_deferred(self, exc: SessionDeferred, args: Any, kwargs: Any) -> str:
         """Re-run this task at the next session window, so an out-of-window run is deferred, never dropped (#2628).
 
         If the re-queue itself fails the original error is raised: a lost deferral must not read as
         a success.
         """
+        headers: dict[str, Any] = {}
+        if exc.reason == BUSY_DEFERRAL_REASON:
+            # A busy account is not a window: nothing guarantees it frees up, and this re-queue
+            # sits outside QueueOnce, so an unbounded one looped 92 sessions into a 429 (#3031).
+            count = self._busy_deferrals() + 1
+            if count > MAX_BUSY_DEFERRALS:
+                log_warning("Task dropped after repeated account-busy deferrals", user_id=exc.user_id,
+                            task_name=getattr(self, "name", None), deferrals=MAX_BUSY_DEFERRALS)
+                return lane_result(TaskOutcome.NO_OP,
+                                   f"Dropped: account still busy after {MAX_BUSY_DEFERRALS} deferrals")
+            headers[BUSY_DEFERRALS_HEADER] = count
         try:
             # Celery's own apply_async, NOT self.apply_async: a QueueOnce task still holds its dedup
             # lock while running, and a graceful rejection returns quietly, which would drop the run.
-            Task.apply_async(self, args=args, kwargs=kwargs, eta=exc.eta)
+            extra = {"headers": headers} if headers else {}
+            Task.apply_async(self, args=args, kwargs=kwargs, eta=exc.eta, **extra)
         except Exception as requeue_error:
             raise exc from requeue_error
         log_debug("Task deferred to the next session window", user_id=exc.user_id,

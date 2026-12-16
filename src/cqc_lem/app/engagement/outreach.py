@@ -68,6 +68,7 @@ from selenium.webdriver import ActionChains, Keys
 from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.remote.webelement import WebElement
+from selenium.webdriver.support.wait import WebDriverWait
 
 # Two WIRE edges out of this cluster — a name on a message, never a call. `generate_and_post_comment`
 # and `_fire_funnel_stage` hand a drafted comment to the feed cluster's `comment_on_post`, and
@@ -536,23 +537,21 @@ _INVITATION_ACCEPT_LOCATORS = [
 ]
 
 
-def accept_connection_request(user_id: int) -> dict[str, str]:
+def accept_connection_request(user_id: int, driver: WebDriver, wait: WebDriverWait) -> dict[str, str]:
     """Accept pending connection requests and return {profile_url: name} for the ones we accepted.
+
+    Runs in the CALLER's signed-in session and never opens or quits one (#3031): a second session
+    for the same account is refused by the per-account lock, which re-queued the whole appreciation
+    task every 2 minutes.
 
     Zero pending invitations is the normal steady state, so an empty invitation manager returns an
     empty dict quietly — it is not an error. Each accept is paired with its own card so we only DM
     people whose click actually landed, and the cards are re-queried after every click because
     accepting re-renders the list (holding the original list went stale after the first accept).
     """
-    user_email, user_password = get_user_password_pair_by_id(user_id)
-
-    driver, wait = get_driver_wait_pair(session_name='Accept Connection Requests', user_id=user_id)
-
     invitation_data: dict[str, str] = {}
 
     try:
-        login_to_linkedin(driver, wait, user_email, user_password)
-
         driver.get("https://www.linkedin.com/mynetwork/invitation-manager/")
         wait_for_ajax(driver)
         time.sleep(random.uniform(2, 4))
@@ -582,8 +581,6 @@ def accept_connection_request(user_id: int) -> dict[str, str]:
         # Best-effort surface: a miss here costs us appreciation DMs for a cycle, nothing more.
         log_warning("Error while accepting connection requests", exc=e, user_id=user_id,
                     action_type="accept_connection")
-    finally:
-        quit_gracefully(driver)
 
     # Return the invitations list
     return invitation_data
@@ -2093,7 +2090,7 @@ def automate_appreciation_dms_for_user(self, user_id: int, loop_for_duration: in
         own_profile_url = str(getattr(my_profile, "profile_url", "") or "")
 
         # After Accepting a Connection Request:
-        invitations_accepted = accept_connection_request(user_id) or {}
+        invitations_accepted = accept_connection_request(user_id, driver, wait) or {}
         found += len(invitations_accepted)
         dispatched = _dispatch_appreciation_dms(user_id, my_profile, "connection_accepted",
                                                 invitations_accepted, budget)
