@@ -5014,6 +5014,12 @@ def auto_post_to_group(self, user_id: int, group_id: str, group_name: str = None
         driver, wait, user_email, my_profile = get_current_profile(user_id=user_id, session_name="Group Post",
                                                                     needs_images=True)
     except Exception as e:
+        if is_proxy_tunnel_failure(e):
+            # The user's proxy could not carry the navigation (#2587, #3023): transient, nothing
+            # reached LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
+            log_warning("Group post skipped — proxy failed", exc=e, user_id=user_id,
+                        task_name="auto_post_to_group")
+            return f"Skipped — proxy failed: {e}"
         log_error("Error getting profile for group post", exc=e, user_id=user_id, task_name="auto_post_to_group")
         return f"Failed: {e}"
     try:
@@ -5116,6 +5122,10 @@ def auto_post_to_group(self, user_id: int, group_id: str, group_name: str = None
             return f"Posted to group with {draft.get('media_type') or 'media'}"
         return "Posted to group"
     except Exception as e:
+        if is_proxy_tunnel_failure(e):
+            log_warning("Group post stopped — proxy failed mid-walk", exc=e, user_id=user_id,
+                        task_name="auto_post_to_group")
+            return f"Skipped — proxy failed: {e}"
         log_error("Group post error", exc=e, user_id=user_id, task_name="auto_post_to_group")
         return f"Error: {e}"
     finally:
