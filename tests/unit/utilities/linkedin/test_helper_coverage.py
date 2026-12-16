@@ -332,60 +332,23 @@ class TestLoginToLinkedIn:
         assert result is True
         persist.assert_called_once_with(driver, "a@x.com")
 
-    def test_credential_login_success_returns_true(self):
-        """The credential path must be the one that runs — the URL only becomes /feed on click.
-
-        Setting `current_url` to the feed BEFORE the call short-circuits at the "Already logged in"
-        branch, so the test would pass without ever reaching the credential return.
-        """
-        from cqc_lem.utilities.linkedin.helper import login_to_linkedin
+    def test_no_cookie_never_reaches_a_credential_login(self):
+        """#3006: with no usable cookie the password form is never found, filled or submitted."""
+        from cqc_lem.utilities.linkedin.helper import LinkedInSessionMissing, login_to_linkedin
         driver = MagicMock()
         driver.current_url = "https://www.linkedin.com/login"
-        driver.title = "Feed | LinkedIn"
-        driver.find_element.return_value = MagicMock(text="")
-
-        field = MagicMock()
-
-        def _sign_in():
-            driver.current_url = "https://www.linkedin.com/feed/"
-
-        field.click.side_effect = _sign_in
-        with patch(f"{_H}.get_cookies", return_value=None), \
-             patch(f"{_H}.load_cookies"), \
-             patch(f"{_H}._persist_session_cookies", return_value=True) as persist, \
-             patch(f"{_H}.clear_rate_limit"), \
-             patch(f"{_H}.get_visible_element_wait_retry", return_value=field) as fields, \
-             patch(f"{_H}.EC.element_to_be_clickable"), \
-             patch(f"{_H}._human_pause"), \
-             patch(f"{_H}.time.sleep"):
-            result = login_to_linkedin(driver, MagicMock(), "a@x.com", "pw")
-        assert result is True
-        # username field, password field, sign-in button — proof the credential flow ran
-        assert fields.call_count == 3
-        field.send_keys.assert_any_call("a@x.com")
-        persist.assert_called_once_with(driver, "a@x.com")
-
-    def test_failed_login_returns_false(self):
-        from cqc_lem.utilities.linkedin.helper import login_to_linkedin
-        driver = MagicMock()
-        driver.current_url = "https://www.linkedin.com/login"
-        driver.title = "Feed | LinkedIn"
         driver.find_element.return_value = MagicMock(text="")
         with patch(f"{_H}.get_cookies", return_value=None), \
              patch(f"{_H}.load_cookies"), \
              patch(f"{_H}._persist_session_cookies") as persist, \
-             patch(f"{_H}.clear_rate_limit"), \
-             patch(f"{_H}.get_visible_element_wait_retry", return_value=MagicMock()), \
-             patch(f"{_H}.EC.element_to_be_clickable"), \
+             patch("cqc_lem.utilities.selenium_util.get_visible_element_wait_retry") as fields, \
              patch(f"{_H}._human_pause"), \
              patch(f"{_H}.time.sleep"), \
-             patch(f"{_H}.log_error") as log_error:
-            # Title wait succeeds but final URL is still the login page
-            driver.current_url = "https://www.linkedin.com/login"
-            result = login_to_linkedin(driver, MagicMock(), "a@x.com", "pw")
-        assert result is False
+             patch("cqc_lem.utilities.db.get_user_id", return_value=None), \
+             pytest.raises(LinkedInSessionMissing):
+            login_to_linkedin(driver, MagicMock(), "a@x.com", "pw")
+        fields.assert_not_called()
         persist.assert_not_called()
-        log_error.assert_called_once()
 
     def test_automation_pause_raises(self):
         from cqc_lem.utilities.linkedin.helper import LinkedInRateLimited, login_to_linkedin

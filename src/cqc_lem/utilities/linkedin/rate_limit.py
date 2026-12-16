@@ -54,6 +54,16 @@ class LinkedInChallengeUnsolved(LinkedInRateLimited):
     """
 
 
+class LinkedInSessionMissing(LinkedInRateLimited):
+    """No usable `li_at`: the stored cookie is absent or was rejected, and automation never falls
+    back to the password form (#3006).
+
+    Rate-limit-class so every caller defers without charging an attempt; it does NOT trip the 429
+    breaker (nothing was throttled). The user is asked for a fresh cookie by the throttled
+    reconnect notice.
+    """
+
+
 class LinkedInEgressUnreachable(LinkedInRateLimited):
     """The browser never reached linkedin.com — the egress route (proxy, DNS, host network) failed.
 

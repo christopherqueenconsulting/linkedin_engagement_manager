@@ -32,7 +32,11 @@ from cqc_lem.utilities.linkedin.helper import (
     login_to_linkedin,
 )
 from cqc_lem.utilities.linkedin.profile import LinkedInProfile
-from cqc_lem.utilities.linkedin.rate_limit import LinkedInEgressUnreachable, LinkedInRateLimited
+from cqc_lem.utilities.linkedin.rate_limit import (
+    LinkedInEgressUnreachable,
+    LinkedInRateLimited,
+    LinkedInSessionMissing,
+)
 from cqc_lem.utilities.logger import log_debug, log_error, log_info, log_warning
 from cqc_lem.utilities.selenium_util import (
     get_driver_wait_pair,
@@ -102,7 +106,11 @@ def get_current_profile(user_id: int, session_name: str = "Get Current Profile",
         # that calls `get_current_profile` shares this one gate, so downgrading here (like the
         # tab-crash branch below) is the single place that stops ALL of them from filing an ERROR
         # for a condition `login_to_linkedin` already expects and will clear on its own.
-        if isinstance(e, LinkedInEgressUnreachable):
+        if isinstance(e, LinkedInSessionMissing):
+            # Expected while waiting for a fresh li_at; login_to_linkedin already logged the reason
+            # and sent the throttled reconnect notice, so a warning here would only file a defect.
+            log_debug("LinkedIn login skipped — no usable session cookie", exc=e, user_id=user_id)
+        elif isinstance(e, LinkedInEgressUnreachable):
             # Named apart from the generic line below (#2346): during a nine-hour proxy outage the
             # "rate limit" wording sent the reader looking for a LinkedIn throttle that did not
             # exist. Persistence is escalated once by login_to_linkedin
