@@ -3129,13 +3129,19 @@ def send_dm_now(user_id: int, profile_url: str, message: str, person_name: str =
 
     user_email, user_password = get_user_password_pair_by_id(user_id)
 
-    driver, wait = get_driver_wait_pair(session_name='Private DM', user_id=user_id, needs_images=True)
-
+    driver = None  # opened inside the try below, so the finally can tell "never opened"
     dm_sent = False
 
     log_info("Sending DM: " + message)
 
     try:
+        # Opened INSIDE the try (#3031 follow-up): since #3031 the 429 breaker / manual pause
+        # refuses in `get_driver_wait_pair` BEFORE Chrome starts. Above this try that
+        # LinkedInRateLimited escaped uncaught (a Celery FAILURE per run, the #1975 failure mode)
+        # instead of reaching the handler below, where it always landed when the login raised it.
+        driver, wait = get_driver_wait_pair(session_name='Private DM', user_id=user_id,
+                                            needs_images=True)
+
         # login_to_linkedin used to run BEFORE this try — a LinkedInRateLimited it raises (429
         # breaker, manual pause, or this account's own challenge-unsolvable cooldown, issue #1920)
         # propagated straight out of send_dm_now uncaught: no FAILURE log row, no quit_gracefully
@@ -3199,7 +3205,8 @@ def send_dm_now(user_id: int, profile_url: str, message: str, person_name: str =
         if dm_sent:
             record_action(user_id, ACTION_DM)  # account-level governor (issue #626)
 
-        quit_gracefully(driver)  # Close the driver
+        if driver is not None:  # None when the breaker refused before Chrome started
+            quit_gracefully(driver)  # Close the driver
 
     return dm_sent
 

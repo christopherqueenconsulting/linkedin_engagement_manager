@@ -91,9 +91,18 @@ def get_current_profile(user_id: int, session_name: str = "Get Current Profile",
 
     user_email, user_password = get_user_password_pair_by_id(user_id)
 
-    driver, wait = get_driver_wait_pair(session_name=session_name, user_id=user_id, debug=debug,
-                                        debug_required=debug_required, needs_images=needs_images,
-                                        user_started=user_started)
+    try:
+        driver, wait = get_driver_wait_pair(session_name=session_name, user_id=user_id, debug=debug,
+                                            debug_required=debug_required, needs_images=needs_images,
+                                            user_started=user_started)
+    except LinkedInRateLimited as e:
+        # #3031 follow-up: the 429 breaker / manual pause now refuses here, BEFORE Chrome starts,
+        # where it used to refuse inside `login_to_linkedin`. Same expected back-off, same single
+        # shared WARNING and the same re-raise to every lane's own handler below; there is no
+        # driver to quit.
+        log_warning("LinkedIn session not started (rate limit, pause, or challenge cooldown)",
+                    exc=e, user_id=user_id)
+        raise
 
     # Login first — a failure here (e.g. HTTP 429 rate-limit, expired cookie) is fatal
     # for this run; abort cleanly so the caller backs off instead of hammering LinkedIn.
