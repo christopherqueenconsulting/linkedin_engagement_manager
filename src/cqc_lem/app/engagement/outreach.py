@@ -2407,10 +2407,15 @@ def automate_profile_viewer_engagement(self, user_id: int, loop_for_duration: in
                       exc=e, user_id=user_id, task_name="automate_profile_viewer_engagement")
         return f"Failed to start profile viewer engagement: {e}"
     except Exception as e:
-        log_error(
-            "Failed to get profile for profile viewer engagement",
-            exc=e, user_id=user_id, task_name="automate_profile_viewer_engagement",
-        )
+        if is_proxy_tunnel_failure(e):
+            # The proxy could not carry the navigation (#2587, #3024): nothing reached LinkedIn.
+            log_warning("Profile viewer engagement skipped — proxy failed", exc=e, user_id=user_id,
+                        task_name="automate_profile_viewer_engagement")
+        else:
+            log_error(
+                "Failed to get profile for profile viewer engagement",
+                exc=e, user_id=user_id, task_name="automate_profile_viewer_engagement",
+            )
         return f"Failed to start profile viewer engagement: {e}"
 
     # `result` is deliberately NOT seeded here: every path out of the block below assigns it (the
@@ -2548,7 +2553,12 @@ def automate_profile_viewer_engagement(self, user_id: int, loop_for_duration: in
                 # Call self again in the future
                 globals()[current_function_name].apply_async(kwargs=kwargs, countdown=future_forward)
     except Exception as e:
-        log_error("Error while engaging with profile viewers", exc=e, user_id=user_id, task_name="automate_profile_viewer_engagement")
+        if is_proxy_tunnel_failure(e):
+            log_warning("Profile viewer engagement stopped — proxy failed", exc=e, user_id=user_id,
+                        task_name="automate_profile_viewer_engagement")
+        else:
+            log_error("Error while engaging with profile viewers", exc=e, user_id=user_id,
+                      task_name="automate_profile_viewer_engagement")
         result = f"Error while engaging with profile viewers: {e}"
     finally:
         quit_gracefully(driver)
