@@ -107,6 +107,12 @@ BUILTIN_EXCLUDED_PREFIXES = (
     # cycle). The warning exists for its page snippet, and the beat that hits it re-dispatches
     # every few minutes, so escalating it filed a defect against handled behaviour (#2856).
     "Login form fields never appeared",
+    # `rate_limit.mark_rate_limited`'s trip line. A tripped 429 breaker is a self-clearing
+    # back-off doing its job (escalating cooldown, already shipped as a `track_rate_limit_trip`
+    # event with its own dashboard tile and alert), and a throttled egress IP re-trips it on
+    # schedule, so repetition carries no new information. Escalating it filed a code defect
+    # against working protection (#3040).
+    "LinkedIn 429 circuit breaker OPEN",
 )
 
 
