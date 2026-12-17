@@ -118,10 +118,10 @@ class TestAutoCheckScheduledDms:
              patch(f"{_RS}.get_active_user_ids", return_value=[1]), \
              patch(f"{_RS}.get_user_ids_with_dms_in_flight", return_value=set()), \
              patch(f"{_RS}.update_scheduled_dm_status") as upd, \
-             patch(f"{_RS}.send_scheduled_dm") as task:
+             patch(f"{_RS}.send_scheduled_dm_batch") as task:
             out = rs.auto_check_scheduled_dms()
         task.apply_async.assert_called_once()
-        assert task.apply_async.call_args.kwargs["kwargs"] == {"dm_id": 3}
+        assert task.apply_async.call_args.kwargs["kwargs"] == {"user_id": 1, "dm_ids": [3]}
         from cqc_lem.utilities.db import ScheduledDmStatus
         upd.assert_called_once_with(3, ScheduledDmStatus.SCHEDULED)
         assert "Scheduled 1" in out
@@ -134,7 +134,7 @@ class TestAutoCheckScheduledDms:
              patch(f"{_RS}.get_active_user_ids", return_value=[1]), \
              patch(f"{_RS}.get_user_ids_with_dms_in_flight", return_value=set()), \
              patch(f"{_RS}.update_scheduled_dm_status") as upd, \
-             patch(f"{_RS}.send_scheduled_dm") as task:
+             patch(f"{_RS}.send_scheduled_dm_batch") as task:
             out = rs.auto_check_scheduled_dms()
         task.apply_async.assert_not_called()
         upd.assert_not_called()
@@ -156,66 +156,76 @@ class TestAutoCheckScheduledDms:
         upd.assert_not_called()
         assert "re-queued 1 orphaned" in out
 
-    def _run(self, due, in_flight=frozenset(), gap=600):
+    def _run(self, due, in_flight=frozenset()):
         from cqc_lem.app import run_scheduler as rs
         with patch(f"{_RS}.get_due_scheduled_dms", return_value=due), \
              patch(f"{_RS}.get_orphaned_scheduled_dms", return_value=[]), \
              patch(f"{_RS}.get_active_user_ids", return_value=[1, 2]), \
              patch(f"{_RS}.get_user_ids_with_dms_in_flight", return_value=set(in_flight)), \
-             patch(f"{_RS}.dm_send_gap_seconds", return_value=gap), \
              patch(f"{_RS}.update_scheduled_dm_status") as upd, \
-             patch(f"{_RS}.send_scheduled_dm") as task:
+             patch(f"{_RS}.send_scheduled_dm_batch") as task:
             out = rs.auto_check_scheduled_dms()
-        etas = {c.kwargs["kwargs"]["dm_id"]: c.kwargs["eta"] for c in task.apply_async.call_args_list}
-        return out, etas, upd
+        batches = {c.kwargs["kwargs"]["user_id"]: c.kwargs["kwargs"]["dm_ids"]
+                   for c in task.apply_async.call_args_list}
+        return out, batches, upd, task
 
-    def test_consecutive_sends_in_one_run_are_separated_by_the_drawn_gap(self):
-        # Issue #2103: seven overdue DMs left in 4m50s. One user's backlog is now staggered by the
-        # human_pacing draw rather than every eta landing in the past at once.
+    def test_one_users_due_dms_share_one_dispatch(self):
+        # #3037: one task, one browser session per user rather than one login per message.
         due = [(10, _recent(60), 1), (11, _recent(50), 1), (12, _recent(40), 1)]
-        _, etas, _ = self._run(due, gap=600)
-        ordered = [etas[10], etas[11], etas[12]]
-        assert all((b - a).total_seconds() >= 600 for a, b in zip(ordered, ordered[1:]))
+        _, batches, _, task = self._run(due)
+        assert batches == {1: [10, 11, 12]}
+        task.apply_async.assert_called_once()
 
-    def test_stagger_is_per_user(self):
-        slot = _recent(30)
-        due = [(10, slot, 1), (20, slot, 2)]
-        _, etas, _ = self._run(due, gap=600)
-        assert etas[10] == etas[20]  # a second user's DM is not queued behind the first user's
+    def test_each_user_gets_their_own_batch(self):
+        due = [(10, _recent(30), 1), (20, _recent(30), 2)]
+        _, batches, _, task = self._run(due)
+        assert batches == {1: [10], 2: [20]}
+        assert task.apply_async.call_count == 2
 
-    def test_future_slot_is_kept_when_later_than_the_gap(self):
+    def test_batch_eta_is_the_latest_slot_so_no_dm_leaves_early(self):
         slot = datetime.now(timezone.utc) + timedelta(hours=1)
         due = [(10, _recent(), 1), (11, slot, 1)]
-        _, etas, _ = self._run(due, gap=60)
-        assert etas[11] == slot
+        _, _, _, task = self._run(due)
+        assert task.apply_async.call_args.kwargs["eta"] == slot
 
     def test_stale_due_dm_returns_to_pending_and_is_not_dispatched(self):
         from cqc_lem.utilities.db import ScheduledDmStatus
         due = [(10, datetime.now(timezone.utc) - timedelta(days=3), 1), (11, _recent(), 1)]
-        out, etas, upd = self._run(due)
-        assert list(etas) == [11]
+        out, batches, upd, _ = self._run(due)
+        assert batches == {1: [11]}
         upd.assert_any_call(10, ScheduledDmStatus.PENDING)
         assert "returned 1 stale" in out
 
     def test_user_with_a_batch_in_flight_gets_no_new_dispatch(self):
         due = [(10, _recent(), 1), (20, _recent(), 2)]
-        _, etas, upd = self._run(due, in_flight={1})
-        assert list(etas) == [20]
+        _, batches, upd, _ = self._run(due, in_flight={1})
+        assert batches == {2: [20]}
         assert all(c.args[0] != 10 for c in upd.call_args_list)  # left 'approved'
 
-    def test_dm_past_the_spacing_window_stays_approved(self):
-        # An eta beyond the orphan reaper's window would be re-queued early by the reaper, so the
-        # run stops staggering there and leaves the rest for a later scan.
-        due = [(i, _recent(), 1) for i in range(10, 20)]
-        _, etas, upd = self._run(due, gap=30 * 60)
-        assert 0 < len(etas) < 10
-        dispatched = set(etas)
-        assert all(c.args[0] in dispatched for c in upd.call_args_list)
+    def test_dms_past_the_batch_cap_stay_approved(self):
+        from cqc_lem.app.engagement.outreach import SCHEDULED_DM_BATCH_MAX_COUNT
+        due = [(i, _recent(), 1) for i in range(10, 10 + SCHEDULED_DM_BATCH_MAX_COUNT + 3)]
+        _, batches, upd, _ = self._run(due)
+        assert len(batches[1]) == SCHEDULED_DM_BATCH_MAX_COUNT
+        assert {c.args[0] for c in upd.call_args_list} == set(batches[1])
+
+    def test_followup_beat_runs_hourly_not_every_30_minutes(self):
+        from cqc_lem.app.my_celery import app
+        entry = app.conf.beat_schedule["send-due-dm-followups"]
+        assert entry["task"] == "cqc_lem.app.run_scheduler.auto_send_due_followups"
+        assert entry["schedule"]._orig_minute == "0"
+        assert entry["schedule"]._orig_hour == "*"
+
+    def test_golden_hour_sweep_cadence_is_untouched(self):
+        from cqc_lem.app.my_celery import app
+        sweeps = [k for k in app.conf.beat_schedule if "golden" in k]
+        assert sweeps  # present; this PR does not move them
 
 
     def test_reaper_requeues_one_orphan_per_user_per_run(self):
         # Issue #2103: a restart loses a user's whole staggered batch; re-queueing every orphan at
-        # once would send it as the burst the stagger exists to prevent.
+        # once would send it as the burst the stagger exists to prevent. (The orphan path still
+        # re-queues the single-DM task: its wire name stays registered, #3037.)
         from cqc_lem.app import run_scheduler as rs
         t = datetime(2026, 9, 1, 9, tzinfo=timezone.utc)
         orphan = [(7, t, 1), (8, t, 1), (9, t, 2)]

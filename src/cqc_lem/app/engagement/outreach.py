@@ -74,6 +74,7 @@ from selenium.webdriver.support.wait import WebDriverWait
 # and `_fire_funnel_stage` hand a drafted comment to the feed cluster's `comment_on_post`, and
 # `engage_with_profile_viewer` / `_fire_funnel_stage` hand an invite to the connect rail. Neither
 # `app.engagement.feed` nor `app.engagement.invites` imports anything back, so the edge runs one way.
+from cqc_lem.app.celeryconfig import task_soft_time_limit
 from cqc_lem.app.engagement.feed import comment_on_post
 from cqc_lem.app.engagement.invites import invite_to_connect
 from cqc_lem.app.my_celery import app as shared_task
@@ -230,6 +231,7 @@ from cqc_lem.utilities.engagement_window import (
 from cqc_lem.utilities.human_pacing import (
     ACTION_COMMENT,
     ACTION_DM,
+    dm_send_gap_seconds,
     engagement_caps_from_prefs,
     pace_read,
     record_action,
@@ -3139,6 +3141,66 @@ def _click_dm_send(driver: WebDriver, wait, user_id: int = None) -> bool:
     return False
 
 
+def _attempt_dm_in_session(driver: WebDriver, wait, user_id: int, profile_url: str, message: str,
+                           person_name: str = None) -> bool:
+    """Open the addressed composer, type and send ONE DM in a logged-in session.
+
+    True only when the message LANDED, never because Send took a click.
+    """
+    composer = open_addressed_composer(driver, wait, profile_url, person_name=person_name,
+                                       user_id=user_id)
+    if not composer.addressed:
+        # INFO, not a warning: an unaddressed composer is an expected no-op (someone we cannot
+        # message directly, issue #2841), so a warning would only file a defect. Not DEBUG
+        # either: prod runs at INFO, and DEBUG left six scheduled DMs failing after a full
+        # login with no reason on record (#3032). INFO never escalates.
+        log_info(f"No composer addressed to {profile_url} ({composer.reason}); not sending",
+                 user_id=user_id, action_type="dm")
+        return False
+
+    _type_dm_into_composer(driver, wait, message)
+    time.sleep(2)  # so the send button can become active
+    if _click_dm_send(driver, wait, user_id=user_id):
+        return _dm_send_landed(driver, message, user_id=user_id, profile_url=profile_url)
+    return False
+
+
+def _note_dm_exception(e: Exception, user_id: int) -> bool:
+    """Log a failed DM attempt at the level its cause deserves; True when the tab crashed.
+
+    ERROR only for the unexpected: this lane failed silently for weeks because every send logged
+    its failure at INFO, which never reaches PostHog and so never escalated (issue #1030).
+    """
+    if isinstance(e, LinkedInRateLimited):
+        # A known, self-clearing back-off (429 breaker, manual pause, challenge cooldown, #1920).
+        # WARNING never escalates: `log_escalation._is_self_clearing_backoff` keys off the TYPE.
+        log_warning("DM send skipped — LinkedIn rate-limited or cooling down", exc=e,
+                    user_id=user_id, action_type="dm")
+    elif isinstance(e, TimeoutException):
+        # Send never became clickable: nothing sent, the FAILURE row is the durable record, a later
+        # run retries — an expected best-effort miss (issue #2850).
+        log_warning("DM send skipped — Send button not found", exc=e, user_id=user_id,
+                    action_type="dm")
+    elif is_proxy_tunnel_failure(e):
+        # The proxy could not open its tunnel (#2587): transient, nothing reached LinkedIn.
+        log_warning("DM send skipped — proxy tunnel failed", exc=e, user_id=user_id,
+                    action_type="dm")
+    elif note_tab_crash(e, task_name="send_dm_now", user_id=user_id, action_type="dm"):
+        return True  # expected transient, already WARNed once (#2421)
+    else:
+        log_error("DM send failed", exc=e, user_id=user_id, action_type="dm")
+    return False
+
+
+def _record_dm_attempt(user_id: int, profile_url: str, message: str, dm_sent: bool) -> None:
+    """Write the DM log row for one attempt and charge the account-level governor on a landed send."""
+    insert_new_log(user_id=user_id, action_type=LogActionType.DM,
+                   result=LogResultType.SUCCESS if dm_sent else LogResultType.FAILURE,
+                   post_url=profile_url, message=message)
+    if dm_sent:
+        record_action(user_id, ACTION_DM)  # account-level governor (issue #626)
+
+
 def send_dm_now(user_id: int, profile_url: str, message: str, person_name: str = None) -> bool:
     """Core DM send: open a composer addressed to this person, type + send a DM (must be a 1st-degree
     connection), log the result. Returns True on success. Shared by send_private_dm (trigger-driven),
@@ -3188,65 +3250,75 @@ def send_dm_now(user_id: int, profile_url: str, message: str, person_name: str =
         # filing a fresh $exception every time the breaker was open, issue #1975). It is inside the
         # try now so the same finally and except branches every other failure here already gets.
         login_to_linkedin(driver, wait, user_email, user_password)
-
-        composer = open_addressed_composer(driver, wait, profile_url, person_name=person_name,
-                                           user_id=user_id)
-        if not composer.addressed:
-            # INFO, not a warning: an unaddressed composer is an expected no-op (someone we cannot
-            # message directly, issue #2841), so a warning would only file a defect. Not DEBUG
-            # either: prod runs at INFO, and DEBUG left six scheduled DMs failing after a full
-            # login with no reason on record (#3032). INFO never escalates.
-            log_info(f"No composer addressed to {profile_url} ({composer.reason}); not sending",
-                     user_id=user_id, action_type="dm")
-        else:
-            _type_dm_into_composer(driver, wait, message)
-
-            # Sleep so send button can become active
-            time.sleep(2)
-
-            if _click_dm_send(driver, wait, user_id=user_id):
-                dm_sent = _dm_send_landed(driver, message, user_id=user_id,
-                                          profile_url=profile_url)
-
-    except LinkedInRateLimited as e:
-        # A known, self-clearing back-off (429 breaker, manual pause, or a per-account
-        # challenge-unsolvable cooldown, issue #1920) — not a fresh failure to page on. WARNING
-        # here never escalates: `log_escalation._is_self_clearing_backoff` keys off the exception
-        # TYPE, not the message, so this stays out of PostHog error tracking however often it fires.
-        log_warning("DM send skipped — LinkedIn rate-limited or cooling down", exc=e,
-                    user_id=user_id, action_type="dm")
-
-    except TimeoutException as e:
-        # The Send button never became findable/clickable after the text was typed (disabled, or the
-        # composer changed under us). Nothing was sent, the FAILURE row below is the durable record,
-        # and a later run retries — an expected best-effort miss, so one escalating warning rather than
-        # a `$exception` on every occurrence (issue #2850).
-        log_warning("DM send skipped — Send button not found", exc=e, user_id=user_id,
-                    action_type="dm")
+        dm_sent = _attempt_dm_in_session(driver, wait, user_id, profile_url, message, person_name)
 
     except Exception as e:
-        # ERROR, not myprint: this lane failed silently for weeks because every send logged its
-        # failure at INFO, which never reaches PostHog and so never escalated (issue #1030). A
-        # crashed tab — which the message-thread reader now re-raises (issue #2421) — is the
-        # expected transient that WARNs once instead.
-        if is_proxy_tunnel_failure(e):
-            # The proxy could not open its tunnel (#2587): transient, nothing reached LinkedIn.
-            log_warning("DM send skipped — proxy tunnel failed", exc=e, user_id=user_id,
-                        action_type="dm")
-        elif not note_tab_crash(e, task_name="send_dm_now", user_id=user_id, action_type="dm"):
-            log_error("DM send failed", exc=e, user_id=user_id, action_type="dm")
+        _note_dm_exception(e, user_id)
 
     finally:
-        # Update DB logs with DM Sent
-        insert_new_log(user_id=user_id, action_type=LogActionType.DM,
-                       result=LogResultType.SUCCESS if dm_sent else LogResultType.FAILURE,
-                       post_url=profile_url, message=message)
-        if dm_sent:
-            record_action(user_id, ACTION_DM)  # account-level governor (issue #626)
-
+        _record_dm_attempt(user_id, profile_url, message, dm_sent)
         quit_gracefully(driver)  # Close the driver
 
     return dm_sent
+
+
+def send_dms_in_one_session(user_id: int, items: list, max_seconds: float) -> dict:
+    """Send several DMs through ONE browser session; return `{dm_id: landed}` for the ones REACHED.
+
+    `items` are dicts with `dm_id`, `profile_url`, `message`, optional `person_name`. An item the
+    loop never got to (count/duration cap, breaker, crash, login failure) is simply absent from the
+    result, so the caller can leave it untouched — only a REACHED item ever reads sent or failed.
+    The gap between two DMs is `dm_send_gap_seconds(user, previous dm)`: the same seeded draw the
+    scheduler staggers by, so batching never re-rolls pacing (#2103). A LinkedInRateLimited raised
+    BEFORE the browser opens propagates (nothing was sent); one mid-batch stops the loop.
+    """
+    outcomes: dict = {}
+    sendable = []
+    for item in items:
+        refusal = outbound_refusal_reason(item["message"], surface=OUTBOUND_SURFACE_DM)
+        if refusal:
+            log_warning(f"Refusing to send an unsendable DM to {item['profile_url']}: {refusal}",
+                        user_id=user_id, action_type="dm")
+            outcomes[item["dm_id"]] = False
+        else:
+            sendable.append(item)
+    if not sendable:
+        return outcomes
+
+    user_email, user_password = get_user_password_pair_by_id(user_id)
+    driver, wait = get_driver_wait_pair(session_name='Private DM batch', user_id=user_id,
+                                        needs_images=True)
+    started = time.monotonic()
+    try:
+        login_to_linkedin(driver, wait, user_email, user_password)
+        previous = None
+        for item in sendable:
+            if previous is not None:
+                gap = dm_send_gap_seconds(user_id, previous)
+                if time.monotonic() - started + gap > max_seconds:
+                    break
+                time.sleep(gap)
+            previous = item["dm_id"]
+            log_info("Sending DM: " + item["message"])
+            sent = False
+            crashed = False
+            try:
+                sent = _attempt_dm_in_session(driver, wait, user_id, item["profile_url"],
+                                              item["message"], item.get("person_name"))
+            except LinkedInRateLimited as e:
+                _note_dm_exception(e, user_id)
+                break  # not reached: nothing was typed, leave the row for a later run
+            except Exception as e:
+                crashed = _note_dm_exception(e, user_id)
+            _record_dm_attempt(user_id, item["profile_url"], item["message"], sent)
+            outcomes[item["dm_id"]] = sent
+            if crashed:
+                break
+    except Exception as e:
+        _note_dm_exception(e, user_id)
+    finally:
+        quit_gracefully(driver)
+    return outcomes
 
 
 @shared_task.task(name='cqc_lem.app.run_automation.send_private_dm',
@@ -3365,16 +3437,109 @@ def send_scheduled_dm(self, dm_id: int):
         # best-effort miss, and the row is FAILED for a human to see (#3032).
         log_info(f"send_scheduled_dm: DM {dm_id} failed after login; marked failed",
                  user_id=user_id, action_type="dm", task_name="send_scheduled_dm")
-    if dm_sent and dm.get("source") == SCHEDULED_DM_SOURCE_PROFILE_VIEWER:
-        # The direct-dispatch branch starts the 'profile_viewer' ladder the moment it sends, so the
-        # gated branch has to start it the moment it LANDS (issue #1137) — otherwise gating the lane
-        # would also silently drop its follow-ups and the reply check that turns a reply into a
-        # nurture draft. Started here and not at draft time: a draft nobody approves must never
-        # queue follow-ups for a conversation that never began.
-        enqueue_next_followup(user_id, dm["recipient_profile_url"],
-                              dm.get("recipient_name") or "", "profile_viewer", 0)
+    _start_viewer_ladder_if_landed(dm, user_id, dm_sent)
     return lane_result(TaskOutcome.LANDED if dm_sent else TaskOutcome.FAILED,
                        f"Scheduled DM {dm_id} -> {'sent' if dm_sent else 'failed'}")
+
+
+def _start_viewer_ladder_if_landed(dm: dict, user_id: int, dm_sent: bool) -> None:
+    """Start the 'profile_viewer' follow-up ladder for a scheduled DM the moment it LANDS (#1137).
+
+    The direct-dispatch branch starts it when it sends, so the gated branch must too — otherwise
+    gating the lane would silently drop its follow-ups and the reply check that turns a reply into
+    a nurture draft. Started here, not at draft time: a draft nobody approves must never queue
+    follow-ups for a conversation that never began.
+    """
+    if dm_sent and dm.get("source") == SCHEDULED_DM_SOURCE_PROFILE_VIEWER:
+        enqueue_next_followup(user_id, dm["recipient_profile_url"],
+                              dm.get("recipient_name") or "", "profile_viewer", 0)
+
+
+# A batch opens ONE session and keeps it for at most this long. Bounded by the soft task limit
+# (minus margin) so the task, its QueueOnce lock and the visibility timeout all outlive it.
+SCHEDULED_DM_BATCH_MAX_SECONDS = min(30 * 60, max(60, task_soft_time_limit - 10 * 60))
+SCHEDULED_DM_BATCH_MAX_COUNT = 5
+
+
+@shared_task.task(name='cqc_lem.app.run_automation.send_scheduled_dm_batch',
+                  bind=True, base=QueueOnce, once={'graceful': True, 'keys': ['user_id']},
+                  reject_on_worker_lost=True, rate_limit='2/m', queue='se_outreach')
+def send_scheduled_dm_batch(self, user_id: int, dm_ids: list):
+    """Send one user's due, approved scheduled DMs through ONE browser session (#3037).
+
+    Same per-row rules as `send_scheduled_dm` (re-read at run time, sandbox dry run, stale slot,
+    daily cap), but the session is shared and bounded by `SCHEDULED_DM_BATCH_MAX_COUNT` DMs and
+    `SCHEDULED_DM_BATCH_MAX_SECONDS`. A row the batch never reached goes back to 'approved' — it is
+    never marked sent or failed on the strength of an attempt that did not happen.
+    """
+    from cqc_lem.utilities.db import (
+        ScheduledDmStatus,
+        count_dms_sent_today,
+        get_scheduled_dm,
+        update_scheduled_dm_status,
+    )
+    if sandbox_dry_run(user_id, "send_scheduled_dm_batch"):
+        for dm_id in dm_ids:
+            dm = get_scheduled_dm(dm_id)
+            if dm and dm["user_id"] == user_id and dm["status"] in (
+                    ScheduledDmStatus.APPROVED, ScheduledDmStatus.SCHEDULED):
+                update_scheduled_dm_status(dm_id, ScheduledDmStatus.SENT)
+        return lane_result(TaskOutcome.NO_OP, f"Scheduled DM batch: {SANDBOX_DRY_RUN_MESSAGE}")
+    if skipped := skip_browser_lane(user_id, "send_scheduled_dm_batch"):
+        return skipped
+
+    rows = []
+    for dm_id in dm_ids:
+        dm = get_scheduled_dm(dm_id)
+        if not dm or dm["user_id"] != user_id or dm["status"] not in (
+                ScheduledDmStatus.APPROVED, ScheduledDmStatus.SCHEDULED):
+            continue
+        if scheduled_dm_is_stale(dm.get("scheduled_time")):
+            update_scheduled_dm_status(dm_id, ScheduledDmStatus.PENDING)
+            continue
+        rows.append((dm_id, dm))
+
+    prefs = get_engagement_preferences(user_id)
+    budget = max(0, remaining_actions(user_id, ACTION_DM, int(prefs.get("max_dms_per_day") or 0),
+                                      count_dms_sent_today(user_id),
+                                      caps=engagement_caps_from_prefs(prefs)))
+    take = rows[:min(budget, SCHEDULED_DM_BATCH_MAX_COUNT)]
+    for dm_id, _dm in rows[len(take):]:
+        update_scheduled_dm_status(dm_id, ScheduledDmStatus.APPROVED)  # retry on the next scan
+    if not take:
+        return lane_result(TaskOutcome.NO_OP, "Scheduled DM batch: nothing sendable (or daily cap reached)")
+
+    by_id = dict(take)
+    try:
+        outcomes = send_dms_in_one_session(
+            user_id,
+            [{"dm_id": dm_id, "profile_url": dm["recipient_profile_url"], "message": dm["message"]}
+             for dm_id, dm in take],
+            SCHEDULED_DM_BATCH_MAX_SECONDS)
+    except LinkedInRateLimited as e:
+        log_debug(f"send_scheduled_dm_batch: throttled, deferring {len(take)} DM(s): {e}",
+                  user_id=user_id, action_type="dm", task_name="send_scheduled_dm_batch")
+        outcomes = {}
+    except DemoModeError:
+        for dm_id, _dm in take:  # 'pending' needs a human; nothing is ever replayed (#2372)
+            update_scheduled_dm_status(dm_id, ScheduledDmStatus.PENDING)
+        return lane_result(TaskOutcome.NO_OP, "Scheduled DM batch held at pending (DEMO_MODE)")
+
+    sent_count = 0
+    for dm_id, dm in take:
+        if dm_id not in outcomes:
+            update_scheduled_dm_status(dm_id, ScheduledDmStatus.APPROVED)  # never reached
+            continue
+        landed = outcomes[dm_id]
+        update_scheduled_dm_status(dm_id, ScheduledDmStatus.SENT if landed else ScheduledDmStatus.FAILED)
+        _start_viewer_ladder_if_landed(by_id[dm_id], user_id, landed)
+        sent_count += landed
+    reached = len(outcomes)
+    if not reached:
+        return lane_result(TaskOutcome.NO_OP, f"Scheduled DM batch: 0 of {len(take)} reached")
+    return lane_result(TaskOutcome.LANDED if sent_count else TaskOutcome.FAILED,
+                       f"Scheduled DM batch: {sent_count} sent, {reached - sent_count} failed, "
+                       f"{len(take) - reached} deferred")
 
 
 def _reply_to_person_on_post(driver, wait, post_url: str, person_profile_url: str, text: str,

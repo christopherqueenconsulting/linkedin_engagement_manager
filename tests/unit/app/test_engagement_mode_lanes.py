@@ -68,6 +68,10 @@ _SKIP_LANES = [
      {"cqc_lem.utilities.db.get_scheduled_dm":
       {"status": "approved", "user_id": 1, "scheduled_time": None,
        "recipient_profile_url": "u", "message": "m"}}),
+    (_OUT, "send_scheduled_dm_batch", {"user_id": 1, "dm_ids": [5]},
+     {"cqc_lem.utilities.db.get_scheduled_dm":
+      {"status": "approved", "user_id": 1, "scheduled_time": None,
+       "recipient_profile_url": "u", "message": "m"}}),
     (_OUT, "send_lead_response", {"signal_id": 5},
      {f"{_OUT}.get_lead_signal":
       {"status": "approved", "user_id": 1, "draft_response": "hi", "channel": "dm",
@@ -234,6 +238,7 @@ class TestNoBrowserForAnAccountWithoutAUsableProxy:
 
 _DRY_RUN_WRITERS = {
     "send_scheduled_dm": "cqc_lem.utilities.db.update_scheduled_dm_status",
+    "send_scheduled_dm_batch": "cqc_lem.utilities.db.update_scheduled_dm_status",
     "send_connection_request": "cqc_lem.utilities.db.update_connection_request_status",
     "send_lead_response": f"{_OUT}.update_lead_signal",
     "send_catchup_touch": f"{_OUT}.update_catchup_touch_status",
@@ -397,6 +402,7 @@ class TestApiPublishingIsNotGated:
 _KNOWN_SESSION_HELPERS = {
     "invite_to_connect_now",          # invite_to_connect / send_roster_connect_invite / send_connection_request
     "send_dm_now",                    # send_private_dm / send_scheduled_dm / send_lead_response / ...
+    "send_dms_in_one_session",        # send_scheduled_dm_batch
     "_send_lead_response",            # send_lead_response
     "_swap_post_stats_session",       # auto_scrape_post_stats
     "_run_comment_followups_sweep",   # sweep_comment_followups

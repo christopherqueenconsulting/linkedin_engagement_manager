@@ -346,6 +346,7 @@ class TestThePublishHelpersRefuseBeforeTheNetwork:
 
 _DRY_RUN_LANES = [
     ("app/engagement/outreach.py", "send_scheduled_dm"),
+    ("app/engagement/outreach.py", "send_scheduled_dm_batch"),
     ("app/engagement/outreach.py", "send_catchup_touch"),
     ("app/engagement/outreach.py", "_send_lead_response"),
     ("app/engagement/invites.py", "send_connection_request"),
@@ -1045,7 +1046,7 @@ class TestTheGateRunsBeforeAnyHttpCall:
 # #2527: a task queued with an ETA decides at RUN time, not at enqueue time
 # ---------------------------------------------------------------------------
 
-_ETA_TASKS = {"post_to_linkedin", "send_scheduled_dm", "send_catchup_touch"}
+_ETA_TASKS = {"post_to_linkedin", "send_scheduled_dm_batch", "send_catchup_touch"}
 
 
 class TestEtaQueuedSendsReReadAtRunTime:
@@ -1066,8 +1067,8 @@ class TestEtaQueuedSendsReReadAtRunTime:
             kw = next((k.value for k in node.keywords if k.arg == "kwargs"), None)
             if isinstance(kw, ast.Dict):
                 keys = {k.value for k in kw.keys if isinstance(k, ast.Constant)}
-                assert keys <= {"user_id", "post_id", "dm_id", "touch_id"}, (name, keys)
-        assert {"post_to_linkedin", "send_scheduled_dm", "send_catchup_touch"} <= seen, seen
+                assert keys <= {"user_id", "post_id", "dm_id", "dm_ids", "touch_id"}, (name, keys)
+        assert {"post_to_linkedin", "send_scheduled_dm_batch", "send_catchup_touch"} <= seen, seen
 
     @pytest.mark.parametrize("rel,name", [("app/engagement/posting.py", "post_to_linkedin"),
                                           ("app/engagement/outreach.py", "send_scheduled_dm"),

@@ -75,6 +75,7 @@ FROZEN_TASK_NAMES = frozenset({
     "cqc_lem.app.run_automation.engage_with_profile_viewer",
     "cqc_lem.app.run_automation.send_private_dm",
     "cqc_lem.app.run_automation.send_scheduled_dm",
+    "cqc_lem.app.run_automation.send_scheduled_dm_batch",
     "cqc_lem.app.run_automation.send_lead_response",
     "cqc_lem.app.run_automation.scan_connection_candidates",
     "cqc_lem.app.run_automation.scrape_held_icp_candidates",
