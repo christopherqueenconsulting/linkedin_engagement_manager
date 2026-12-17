@@ -153,7 +153,7 @@ app.conf.update(
         },
         'send-due-dm-followups': {
             'task': 'cqc_lem.app.run_scheduler.auto_send_due_followups',
-            'schedule': crontab(minute='*/30')  # Send due multi-touch DM follow-ups every 30 min
+            'schedule': crontab(minute='0')  # Send due multi-touch DM follow-ups hourly (#3037)
         },
         'process-outreach-funnel': {
             'task': 'cqc_lem.app.run_scheduler.auto_process_outreach_funnel',

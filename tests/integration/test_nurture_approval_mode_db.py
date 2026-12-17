@@ -101,9 +101,10 @@ def test_auto_approve_files_an_approved_draft_the_scanner_dispatches(user_id, mo
     with patch.object(run_scheduler, "get_active_user_ids", return_value=[user_id]), \
          patch.object(run_scheduler, "skip_browser_lane", return_value=False), \
          patch.object(run_scheduler, "get_user_ids_with_dms_in_flight", return_value=set()), \
-         patch.object(run_scheduler, "send_scheduled_dm") as send:
+         patch.object(run_scheduler, "send_scheduled_dm_batch") as send:
         run_scheduler.auto_check_scheduled_dms.run()
-    dispatched = [c.kwargs.get("kwargs", {}).get("dm_id") for c in send.apply_async.call_args_list]
+    dispatched = [i for c in send.apply_async.call_args_list
+                  for i in c.kwargs.get("kwargs", {}).get("dm_ids", [])]
     assert dm_id in dispatched
     assert _status(dm_id) == "scheduled"
 
@@ -118,8 +119,9 @@ def test_a_new_user_defaults_to_review_and_the_scanner_ignores_the_draft(user_id
     with patch.object(run_scheduler, "get_active_user_ids", return_value=[user_id]), \
          patch.object(run_scheduler, "skip_browser_lane", return_value=False), \
          patch.object(run_scheduler, "get_user_ids_with_dms_in_flight", return_value=set()), \
-         patch.object(run_scheduler, "send_scheduled_dm") as send:
+         patch.object(run_scheduler, "send_scheduled_dm_batch") as send:
         run_scheduler.auto_check_scheduled_dms.run()
-    dispatched = [c.kwargs.get("kwargs", {}).get("dm_id") for c in send.apply_async.call_args_list]
+    dispatched = [i for c in send.apply_async.call_args_list
+                  for i in c.kwargs.get("kwargs", {}).get("dm_ids", [])]
     assert dm_id not in dispatched
     assert _status(dm_id) == "pending"

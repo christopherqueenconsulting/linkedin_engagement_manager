@@ -21,6 +21,7 @@
   "cqc_lem.app.run_automation.send_private_dm",
   "cqc_lem.app.run_automation.send_roster_connect_invite",
   "cqc_lem.app.run_automation.send_scheduled_dm",
+  "cqc_lem.app.run_automation.send_scheduled_dm_batch",
   "cqc_lem.app.run_automation.sweep_comment_followups",
   "cqc_lem.app.run_automation.sweep_reply_comments",
   "cqc_lem.app.run_automation.update_stale_profile",

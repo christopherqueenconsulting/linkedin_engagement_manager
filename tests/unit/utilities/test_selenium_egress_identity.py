@@ -144,6 +144,7 @@ class TestNeedsImagesExemptionIsScoped:
 
     _ALLOWED = {
         ("app/engagement/outreach.py", "send_dm_now"),
+        ("app/engagement/outreach.py", "send_dms_in_one_session"),
         ("app/engagement/outreach.py", "process_user_followups"),
         # #2096 — recommendation/mention readers on SDUI profile + notifications surfaces.
         ("app/engagement/outreach.py", "automate_appreciation_dms_for_user"),

@@ -38,6 +38,7 @@ from cqc_lem.app.engagement.outreach import (
     CATCHUP_STATUS_INACTIVE,
     CATCHUP_STATUS_NOTHING_TO_SEND,
     CATCHUP_STATUS_SPACED,
+    SCHEDULED_DM_BATCH_MAX_COUNT,
     CATCHUP_STATUS_THROTTLED,
     automate_appreciation_dms_for_user,
     automate_profile_viewer_engagement,
@@ -45,6 +46,7 @@ from cqc_lem.app.engagement.outreach import (
     scheduled_dm_is_stale,
     send_catchup_touch,
     send_scheduled_dm,
+    send_scheduled_dm_batch,
 )
 from cqc_lem.app.engagement.posting import (
     auto_publish_occasion_post,
@@ -425,11 +427,9 @@ def auto_check_scheduled_posts(self):
                 f"{len(stranded)} abandoned native-publish claim(s)")
 
 
-# The orphan reaper re-queues a 'scheduled' DM 2h after its status write, so a staggered eta must
-# land well inside that window or the reaper would send it early and break the spacing (#2103).
-# The broker's visibility_timeout is the tighter bound, as for catch-up touches (#2141).
+# The orphan reaper re-queues a 'scheduled' DM 2h after its status write; a batch runs for at most
+# SCHEDULED_DM_BATCH_MAX_SECONDS, well inside that window (#2103, #3037).
 _DM_ORPHAN_LOOKBACK_HOURS = 2
-_MAX_DM_STAGGER_SECONDS = max(0, min(_DM_ORPHAN_LOOKBACK_HOURS * 3600, visibility_timeout) - 15 * 60)
 
 # A jittered countdown (#626) must stay under the broker's visibility_timeout: with task_acks_late an
 # eta task is unacked until it runs, so a longer one is redelivered and runs TWICE — a second full
@@ -449,15 +449,17 @@ def auto_check_scheduled_dms(self):
     the per-day DM cap is enforced at send time in send_scheduled_dm.
 
     Issue #2103: a DM too far past its slot goes back to 'pending' rather than sending, and one
-    user's DMs are staggered by a `dm_send_gap_seconds` draw so a backlog never leaves in a burst.
-    A DM whose staggered eta would cross `_MAX_DM_STAGGER_SECONDS` stays 'approved' for a later
-    scan, and a user with a batch still in flight gets no new one until it drains.
+    user's DMs are spaced by a `dm_send_gap_seconds` draw so a backlog never leaves in a burst.
+    Issue #3037: a user's due DMs (at most `SCHEDULED_DM_BATCH_MAX_COUNT`) go out as ONE
+    `send_scheduled_dm_batch` task sharing a browser session, which applies that spacing between
+    sends. The rest stay 'approved' for a later scan, and a user with a batch still in flight gets
+    no new one until it drains.
     """
     dms = get_due_scheduled_dms(post_time_delta_minutes=CQC_LEM_POST_TIME_DELTA_MINUTES)
     active_user_ids = set(get_active_user_ids()) if dms else set()
     in_flight_user_ids = get_user_ids_with_dms_in_flight() if dms else set()
     now = datetime.now(timezone.utc)
-    next_slot: dict = {}  # user_id -> earliest eta for that user's next DM in this run
+    batches: dict = {}  # user_id -> [(dm_id, scheduled_time)] to send in ONE session this run
 
     dispatched = stale = 0
     for dm_id, scheduled_time, user_id in dms:
@@ -479,18 +481,25 @@ def auto_check_scheduled_dms(self):
             log_debug(f"Scheduled DM {dm_id} held — an earlier batch is still in flight",
                       user_id=user_id, task_name="auto_check_scheduled_dms")
             continue
-        eta = max(scheduled_time, next_slot.get(user_id, scheduled_time))
-        if (eta - now).total_seconds() > _MAX_DM_STAGGER_SECONDS:
-            log_debug(f"Scheduled DM {dm_id} left approved — this run's spacing window is full",
+        batch = batches.setdefault(user_id, [])
+        if len(batch) >= SCHEDULED_DM_BATCH_MAX_COUNT:
+            log_debug(f"Scheduled DM {dm_id} left approved — this run's batch is full",
                       user_id=user_id, task_name="auto_check_scheduled_dms")
             continue
-        next_slot[user_id] = max(eta, now) + timedelta(seconds=dm_send_gap_seconds(user_id, dm_id))
-        # Mark 'scheduled' so it isn't re-dispatched on the next scan, then send at its eta.
-        update_scheduled_dm_status(dm_id, ScheduledDmStatus.SCHEDULED)
-        send_scheduled_dm.apply_async(kwargs={'dm_id': dm_id}, eta=eta)
-        log_info(f"Scheduled DM {dm_id} queued for {eta}",
+        batch.append((dm_id, scheduled_time))
+
+    # One task, one browser session per user (#3037). The spacing between the DMs is applied
+    # inside the session from the same seeded `dm_send_gap_seconds` draw, so it is never redrawn.
+    for user_id, batch in batches.items():
+        eta = max(t for _id, t in batch)  # a DM never leaves before its own slot
+        dm_ids = [i for i, _t in batch]
+        # Mark 'scheduled' so they aren't re-dispatched on the next scan, then send at the eta.
+        for dm_id in dm_ids:
+            update_scheduled_dm_status(dm_id, ScheduledDmStatus.SCHEDULED)
+        send_scheduled_dm_batch.apply_async(kwargs={'user_id': user_id, 'dm_ids': dm_ids}, eta=eta)
+        log_info(f"Scheduled DM batch {dm_ids} queued for {eta}",
                  user_id=user_id, task_name="auto_check_scheduled_dms")
-        dispatched += 1
+        dispatched += len(dm_ids)
 
     # Re-queue DMs stuck in 'scheduled' whose send task was lost (e.g. on container restart) —
     # mirrors the orphaned-post recovery above. The 2-hour gap is measured from the status write,
