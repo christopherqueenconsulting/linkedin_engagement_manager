@@ -107,6 +107,12 @@ BUILTIN_EXCLUDED_PREFIXES = (
     # cycle). The warning exists for its page snippet, and the beat that hits it re-dispatches
     # every few minutes, so escalating it filed a defect against handled behaviour (#2856).
     "Login form fields never appeared",
+    # `rate_limit.mark_rate_limited`'s trip line. The breaker opening IS the 429 handling working:
+    # it already ships as a `rate_limit_trip` event (the dashboard tile + spike alert, #650) and the
+    # cooldown doubles per consecutive trip so the doom loop cannot sustain itself. Repetition adds
+    # nothing the event does not carry, so escalating it filed a code defect against the
+    # safety control doing its job (#3041).
+    "LinkedIn 429 circuit breaker OPEN for ",
 )
 
 

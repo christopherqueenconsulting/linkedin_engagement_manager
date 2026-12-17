@@ -276,6 +276,17 @@ def test_login_form_timeout_warning_never_escalates():
         assert _note(msg, [3]) is not None
 
 
+def test_429_breaker_trip_warning_never_escalates():
+    """A breaker trip is the safety control working and ships as its own event (#3041)."""
+    msg = ("LinkedIn 429 circuit breaker OPEN for 3600s (consecutive trip #2) "
+           "— Selenium engagement paused")
+
+    assert _note(msg, [3]) is None
+    esc.reset_state()
+    with patch.object(esc, "BUILTIN_EXCLUDED_PREFIXES", ()):
+        assert _note(msg, [3]) is not None
+
+
 def test_env_exclusions_add_to_the_builtins(monkeypatch):
     """An override must not be able to drop the capture_exception re-entrancy guard."""
     monkeypatch.setenv("LOG_ESCALATE_EXCLUDE", "Custom noise")
