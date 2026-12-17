@@ -88,12 +88,18 @@ class TestSendDmsInOneSession:
             out = outreach.send_dms_in_one_session(1, [_item(1), _item(2)], 3600)
         assert out == {1: False}
 
-    def test_login_failure_reaches_nothing(self):
+    def test_login_failure_fails_every_row_so_it_is_not_retried_each_scan(self):
         with _Session([True]) as s:
             s.m["login"].side_effect = RuntimeError("login")
+            out = outreach.send_dms_in_one_session(1, [_item(1), _item(2)], 3600)
+        assert out == {1: False, 2: False}
+        s.m["quit"].assert_called_once()
+
+    def test_login_rate_limit_leaves_rows_unreached(self):
+        with _Session([True]) as s:
+            s.m["login"].side_effect = LinkedInRateLimited("429")
             out = outreach.send_dms_in_one_session(1, [_item(1)], 3600)
         assert out == {}
-        s.m["quit"].assert_called_once()
 
     def test_refused_body_fails_without_opening_a_browser(self):
         with _Session([]) as s:

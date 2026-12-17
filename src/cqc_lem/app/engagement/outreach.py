@@ -3290,7 +3290,18 @@ def send_dms_in_one_session(user_id: int, items: list, max_seconds: float) -> di
                                         needs_images=True)
     started = time.monotonic()
     try:
-        login_to_linkedin(driver, wait, user_email, user_password)
+        try:
+            login_to_linkedin(driver, wait, user_email, user_password)
+        except LinkedInRateLimited:
+            raise
+        except Exception as e:
+            # A failed login is a failed attempt, as send_dm_now has always treated it. Leaving
+            # the rows unreached would re-run the login on every scan of a broken account.
+            _note_dm_exception(e, user_id)
+            for item in sendable:
+                _record_dm_attempt(user_id, item["profile_url"], item["message"], False)
+                outcomes[item["dm_id"]] = False
+            return outcomes
         previous = None
         for item in sendable:
             if previous is not None:
