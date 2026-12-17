@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.237.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.236.0...v0.237.0) (2026-12-17)
+
+
+### Features
+
+* **sessions:** batch scheduled DMs in one browser session, hourly follow-ups (closes [#3037](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3037)) ([#3043](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3043)) ([eeb1232](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/eeb123255eb0530abf5c288e00025c2f0c8cbe1c))
+
+
+### Bug Fixes
+
+* **errors:** never escalate the 429 breaker trip warning (closes [#3040](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3040)) ([#3042](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3042)) ([ddf57fb](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/ddf57fb411c980cd3828d06a6232350456bc97a2))
+
 ## [0.236.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.235.1...v0.236.0) (2026-12-16)
 
 
