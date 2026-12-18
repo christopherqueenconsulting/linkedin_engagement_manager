@@ -12,6 +12,10 @@ import Section from './Section'
 // Design pass 2026-11-24: the strip is the page's summary of the safety posture, so it carries the
 // four statements alone. Each one's detail is stated in full in the safety section below, and
 // repeating those sentences here put the same claim on the page twice.
+//
+// Owner decision 2026-12-18 (ruling 314): the "small first cohort" banner is gone. No cohort size
+// or cap is recorded for LEM, so the line could not be checked. The hairline above the list went
+// with it, because it only divided the banner from the list.
 const PROOF: string[] = [
   'Posts wait for your approval',
   'Engagement you send yourself',
@@ -22,11 +26,8 @@ const PROOF: string[] = [
 export default function ProofStrip() {
   return (
     <Section analyticsName="proof" tone="tinted" className="py-10 sm:py-12">
-      <p className="text-sm font-semibold text-fg-muted">
-        Early access — we are onboarding a small first cohort
-      </p>
       {/* One quiet row of plain statements with a drawn check, not a grid of cards. */}
-      <ul className="mt-5 grid gap-x-8 gap-y-3 border-t border-hairline pt-5 sm:grid-cols-2 lg:flex lg:justify-between">
+      <ul className="grid gap-x-8 gap-y-3 sm:grid-cols-2 lg:flex lg:justify-between">
         {PROOF.map((title) => (
           <li key={title} className="flex items-start gap-3 text-base font-semibold text-fg">
             <Icon name="check" className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
