@@ -13,7 +13,7 @@ const STEPS = [
   },
   {
     title: 'Approve posts, send the suggestions you like',
-    body: 'A 30-day plan lands for review. Approve what you like and edit what you do not; approved posts publish at their slots. Comment and reply suggestions wait for you to send them.',
+    body: 'A 30-day plan lands for review. Approve what you like and edit what you do not; approved posts publish at their slots. Comment and DM suggestions wait for you to send them.',
   },
 ]
 

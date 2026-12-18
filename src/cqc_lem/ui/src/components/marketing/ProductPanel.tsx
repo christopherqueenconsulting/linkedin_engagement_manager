@@ -86,7 +86,7 @@ function Row({
 }
 
 // The engagement beat's own visual (design pass r2): it used to repeat the hero's comment card. It
-// draws the beat's other two suggestion kinds, a reply on your own post and a follow-up DM, each
+// draws the beat's other two suggestion kinds, a feed comment and a follow-up DM, each
 // waiting for you to send it. The quoted lines are sample text and claim nothing about LEM.
 function Suggestion({
   icon,
@@ -126,10 +126,10 @@ function FollowUpPane() {
     <>
       <Suggestion
         icon="reply"
-        context="Comment on your post"
-        quote="Do you share the checklist from this post?"
-        kind="Suggested reply"
-        draft="Happy to. It is a one-pager; I will send it over."
+        context="Post in your feed"
+        quote="We cut our onboarding checklist from twelve steps to five."
+        kind="Suggested comment"
+        draft="Which of the seven did you cut first? That is usually the hard call."
       />
       <Suggestion
         icon="mail"
@@ -232,7 +232,7 @@ export default function ProductPanel({ variant }: { variant: PanelVariant }) {
   if (variant === 'engagement') {
     return (
       <Panel
-        label="Diagram of LEM engagement suggestions: a suggested reply to a comment on your post and a suggested follow-up DM, each waiting for you to send it."
+        label="Diagram of LEM engagement suggestions: a suggested comment on a post in your feed and a suggested follow-up DM, each waiting for you to send it."
         caption="Example suggestions with sample text"
       >
         <FollowUpPane />

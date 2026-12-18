@@ -25,7 +25,7 @@ export default function Hero() {
               are pinned by Landing.test.tsx. 16px on a phone (the pack's phone body size). */}
           <p className="mt-6 max-w-measure text-base leading-relaxed text-fg-muted sm:text-lg">
             LEM writes and schedules a month of posts in your voice and publishes each one only after
-            you approve it. It also suggests comments, replies and follow-ups, which you review and
+            you approve it. It also suggests comments and follow-ups, which you review and
             send yourself. LEM never asks for your LinkedIn password.
           </p>
           <div className="mt-8 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-6">
