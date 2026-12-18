@@ -13,9 +13,10 @@ import Section from './Section'
 // four statements alone. Each one's detail is stated in full in the safety section below, and
 // repeating those sentences here put the same claim on the page twice.
 //
-// Owner decision 2026-12-18 (ruling 314): the "small first cohort" banner is gone. No cohort size
-// or cap is recorded for LEM, so the line could not be checked. The hairline above the list went
-// with it, because it only divided the banner from the list.
+// Owner decision 2026-12-18 (ruling 314): the "small first cohort" banner is gone. It named no
+// number, and the trial cohort cap (issue #2377) is set from env and not published, so a reader
+// could not check it. The hairline above the list went with it, because it only divided the
+// banner from the list.
 const PROOF: string[] = [
   'Posts wait for your approval',
   'Engagement you send yourself',

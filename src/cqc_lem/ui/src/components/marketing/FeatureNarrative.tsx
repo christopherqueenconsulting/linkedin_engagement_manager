@@ -12,7 +12,9 @@ import Section, { SectionHeading } from './Section'
 // Design pass r2: no small label above each beat (the section heading already names the four).
 // Round 2 also cut four points that the beat's panel draws (the 30-day plan, the 70/20/10 mix,
 // the two-to-seven weekly range, the reply suggestions). Owner decision 2026-12-18 (ruling 314)
-// restored them word for word: a drawn panel is not readable text for a screen reader or a crawler.
+// restored them, because a drawn panel is not readable text for a screen reader or a crawler.
+// Three are back word for word. The reply point stays cut: no lane stores a reply suggestion
+// yet (issue #3049), so the line would claim something that has not shipped.
 // Owner decision 2026-11-24 (the density override in brand/lem/DESIGN.md): every beat keeps its
 // full body and every point. The points read as a compact ruled list, one line per capability, so
 // the beat stays scannable without hiding anything behind a toggle.
@@ -53,7 +55,6 @@ const BEATS: {
     body: 'The half that actually earns reach: commenting on the right posts and following up. LEM drafts these as suggestions; you review them and send the ones you want yourself.',
     points: [
       'Comment suggestions for posts that match your topics, keywords, authors and minimum-reaction rules',
-      'Suggested replies to comments on your own posts',
       'Suggested appreciation and follow-up DMs',
     ],
     panel: 'engagement',
