@@ -14,7 +14,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 _SH = pathlib.Path(__file__).resolve().parents[3] / "scripts" / "weekly_model_check.sh"
-_SOURCE_LINE = re.compile(r'^\s*set -a; source <\(sudo -n grep -E "(?P<pattern>[^"]+)"', re.M)
+_SOURCE_LINE = re.compile(r'^\s*set -a; source <\(priv grep -E "(?P<pattern>[^"]+)"', re.M)
 
 
 def _allowlist() -> str:

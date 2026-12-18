@@ -14,6 +14,9 @@
 # Safe by construction: the target version is probe-verified before use, the unit suite must pass
 # before prod is touched, the change is smoke-tested against LinkedIn after the restart, and a
 # timestamped .env backup is restored automatically if anything fails.
+# priv: run a command through sudo -n (the lem crontab) or directly when LEM_NO_SUDO=1 (the deploy user:
+# docker group for docker, a group-readable /opt/lem/.env). Default keeps today's behaviour.
+priv(){ if [ "${LEM_NO_SUDO:-}" = "1" ]; then "$@"; else sudo -n "$@"; fi; }
 set -uo pipefail
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/lem/.local/bin"
 
@@ -23,7 +26,7 @@ REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 ENV_FILE="/opt/lem/.env"
 DIR="${LI_VERSION_CHECK_DIR:-/home/lem/li-version-check}"
 LOG="$DIR/li_version_check.log"
-COMPOSE="sudo -n docker compose -f /opt/lem/docker-compose.yml -f /opt/lem/docker-compose.prod.yml"
+COMPOSE="priv docker compose -f /opt/lem/docker-compose.yml -f /opt/lem/docker-compose.prod.yml"
 APP_SERVICES_BASE="celery_worker celery_worker_selenium celery_worker_selenium_prepost celery_worker_selenium_outreach celery_worker_selenium_content celery_beat flower"
 MIN_HEADROOM="${MIN_HEADROOM:-2}"
 # DRY_RUN=1 plans and runs the unit gate, but never writes .env, recreates containers, opens a
@@ -45,7 +48,7 @@ APP_SERVICES="$APP_CONTAINER $APP_SERVICES_BASE"
 alert(){  # log + best-effort email to the admin; never fails the run
   log "ALERT: $1"
   [ "$DRY_RUN" = "1" ] && { log "DRY_RUN: skipping alert email"; return 0; }
-  sudo -n docker exec -i "$APP_CONTAINER" python - "$1" <<'PY' >>"$LOG" 2>&1 || true
+  priv docker exec -i "$APP_CONTAINER" python - "$1" <<'PY' >>"$LOG" 2>&1 || true
 import os, sys
 msg = sys.argv[1]
 try:
@@ -60,7 +63,7 @@ PY
 }
 
 plan_json(){  # probe LinkedIn from inside the app container (it has the DB token); $1=current version
-  sudo -n docker exec -i "$APP_CONTAINER" python - --plan-json --current "$1" --min-headroom "$MIN_HEADROOM" \
+  priv docker exec -i "$APP_CONTAINER" python - --plan-json --current "$1" --min-headroom "$MIN_HEADROOM" \
     < "$REPO/scripts/linkedin_version_check.py" 2>>"$LOG"
 }
 
@@ -77,7 +80,7 @@ wait_healthy(){  # 0 once no app container is still starting (bounded wait)
   # separately, instead of letting a broken pipeline look identical to "grep found nothing".
   local i out
   for i in $(seq 1 60); do
-    if ! out="$(sudo -n docker ps --format '{{.Status}}' 2>/dev/null)"; then
+    if ! out="$(priv docker ps --format '{{.Status}}' 2>/dev/null)"; then
       log "wait_healthy: docker ps failed (attempt $i) — retrying"
       sleep 5; continue
     fi
@@ -95,7 +98,7 @@ smoke(){  # $1=expected version — the DEPLOYED containers must carry it AND Li
   # An exec failure is reported as such, but still fails the smoke test — the safe direction,
   # since the caller rolls back rather than trusting an unverifiable container.
   for service in "$APP_CONTAINER" celery_worker; do
-    if ! got="$(sudo -n docker exec "$service" printenv LI_API_VERSION 2>/dev/null)"; then
+    if ! got="$(priv docker exec "$service" printenv LI_API_VERSION 2>/dev/null)"; then
       log "smoke: could not read LI_API_VERSION from $service (exec failed)"; return 1
     fi
     if [ "$got" != "$want" ]; then
@@ -103,7 +106,7 @@ smoke(){  # $1=expected version — the DEPLOYED containers must carry it AND Li
     fi
   done
   # A live versioned call with the deployed pin — this is the failure the whole job exists to catch.
-  if ! sudo -n docker exec -i "$APP_CONTAINER" python - <<'PY' >>"$LOG" 2>&1
+  if ! priv docker exec -i "$APP_CONTAINER" python - <<'PY' >>"$LOG" 2>&1
 import sys, requests
 from cqc_lem.utilities.db import get_user_access_token
 from cqc_lem.utilities.env_constants import LI_API_VERSION
@@ -144,7 +147,7 @@ open_pr(){  # mirror the bump into the repo via an EPHEMERAL worktree — never 
 }
 
 log "=== weekly LinkedIn API-version check start ==="
-CURRENT="$(sudo -n grep -E "^LI_API_VERSION=" "$ENV_FILE" | head -1 | cut -d= -f2)"
+CURRENT="$(priv grep -E "^LI_API_VERSION=" "$ENV_FILE" | head -1 | cut -d= -f2)"
 log "configured LI_API_VERSION=${CURRENT:-<unset>}"
 
 PLAN="$(plan_json "$CURRENT")"
@@ -185,11 +188,11 @@ if [ "$DRY_RUN" = "1" ]; then
 fi
 
 BK="$ENV_FILE.bak.$(date -u +%Y%m%dT%H%M%SZ)"
-sudo -n cp -a "$ENV_FILE" "$BK"; log "backed up env -> $BK"
-if sudo -n grep -qE "^LI_API_VERSION=" "$ENV_FILE"; then
-  sudo -n sed -i "s/^LI_API_VERSION=.*$/LI_API_VERSION=$TARGET/" "$ENV_FILE"
+priv cp -a "$ENV_FILE" "$BK"; log "backed up env -> $BK"
+if priv grep -qE "^LI_API_VERSION=" "$ENV_FILE"; then
+  priv sed -i "s/^LI_API_VERSION=.*$/LI_API_VERSION=$TARGET/" "$ENV_FILE"
 else  # key absent entirely — append it, or the bump would be a silent no-op
-  echo "LI_API_VERSION=$TARGET" | sudo -n tee -a "$ENV_FILE" >/dev/null
+  echo "LI_API_VERSION=$TARGET" | priv tee -a "$ENV_FILE" >/dev/null
 fi
 log "set LI_API_VERSION=$TARGET in $ENV_FILE"
 
@@ -202,7 +205,7 @@ if smoke "$TARGET"; then
   alert "LinkedIn API version bumped ${CURRENT:-<unset>} -> $TARGET and verified live. Reason: $REASON. PR opened to sync the repo defaults."
 else
   log "smoke FAILED — rolling back to $BK"
-  sudo -n cp -a "$BK" "$ENV_FILE"
+  priv cp -a "$BK" "$ENV_FILE"
   recreate_apps
   wait_healthy || true
   alert "LinkedIn API-version bump to $TARGET FAILED smoke-test — rolled back to ${CURRENT:-<unset>}. Manual review needed."

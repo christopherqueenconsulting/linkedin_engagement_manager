@@ -22,6 +22,9 @@
 # Safe by construction: a replacement is provider-verified before use, changes are smoke-tested
 # before they're kept, and deploy.sh resets .litellm before its checkout so an on-box hotfix can
 # never block a release.
+# priv: run a command through sudo -n (the lem crontab) or directly when LEM_NO_SUDO=1 (the deploy user:
+# docker group for docker, a group-readable /opt/lem/.env). Default keeps today's behaviour.
+priv(){ if [ "${LEM_NO_SUDO:-}" = "1" ]; then "$@"; else sudo -n "$@"; fi; }
 set -uo pipefail
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/lem/.local/bin"
 
@@ -33,7 +36,7 @@ MAP="$REPO/.litellm/model_upgrades.yaml"
 SNAP="$REPO/.litellm/ollama_catalog_snapshot.json"
 DIR="/home/lem/model-check"
 LOG="$DIR/model_check.log"
-COMPOSE="sudo -n docker compose -f /opt/lem/docker-compose.yml -f /opt/lem/docker-compose.prod.yml"
+COMPOSE="priv docker compose -f /opt/lem/docker-compose.yml -f /opt/lem/docker-compose.prod.yml"
 TIERS="lem-simple lem-medium lem-complex lem-router"
 mkdir -p "$DIR"
 
@@ -48,7 +51,7 @@ APP_CONTAINER="${APP_CONTAINER:-$(active_api_container)}"  # never web_app — t
 
 alert(){  # log + best-effort email to the admin; never fails the run
   log "ALERT: $1"
-  sudo -n docker exec -i "$APP_CONTAINER" python - "$1" <<'PY' >>"$LOG" 2>&1 || true
+  priv docker exec -i "$APP_CONTAINER" python - "$1" <<'PY' >>"$LOG" 2>&1 || true
 import os, sys
 msg = sys.argv[1]
 try:
@@ -67,7 +70,7 @@ restart_litellm(){ log "restarting litellm"; $COMPOSE restart litellm >>"$LOG" 2
 tier_ok(){  # $1=tier -> 0 if a completion succeeds within 3 tries
   local t="$1" i
   for i in 1 2 3; do
-    if sudo -n docker exec "$APP_CONTAINER" python -c "
+    if priv docker exec "$APP_CONTAINER" python -c "
 from cqc_lem.utilities.ai.client import client
 client.chat.completions.create(model='$t', messages=[{'role':'user','content':'ok'}], max_tokens=3)
 " >/dev/null 2>&1; then return 0; fi
@@ -158,7 +161,7 @@ mutate_benchmark(){  # render the run we ALREADY measured into the worktree (iss
 
 log "=== weekly model-health check start ==="
 # Provider creds for the planner's direct probes.
-set -a; source <(sudo -n grep -E "^(OLLAMA_CLOUD_URL|OLLAMA_CLOUD_API_KEY)=" /opt/lem/.env); set +a
+set -a; source <(priv grep -E "^(OLLAMA_CLOUD_URL|OLLAMA_CLOUD_API_KEY)=" /opt/lem/.env); set +a
 
 cd "$REPO"
 # The upgrade map this run READS is the cron clone's copy, and last week's pre-approved mapping only
@@ -179,10 +182,10 @@ fi
 
 if [ "$NSWAP" -gt 0 ]; then
   BK="$BOX_CFG.bak.$(date -u +%Y%m%dT%H%M%SZ)"
-  sudo -n cp -a "$BOX_CFG" "$BK"; log "backed up box config -> $BK"
+  priv cp -a "$BOX_CFG" "$BK"; log "backed up box config -> $BK"
   TMP=$(mktemp)
   "${PY[@]}" scripts/model_health_check.py --apply "$TMP" --config "$BOX_CFG" --map "$MAP" >>"$LOG" 2>&1
-  sudo -n cp "$TMP" "$BOX_CFG"; rm -f "$TMP"
+  priv cp "$TMP" "$BOX_CFG"; rm -f "$TMP"
   restart_litellm
   if smoke; then
     log "swaps verified — keeping"
@@ -192,7 +195,7 @@ if [ "$NSWAP" -gt 0 ]; then
     alert "Applied + verified $NSWAP model swap(s); PR opened to make it durable."
   else
     log "smoke FAILED after swaps — rolling back to $BK"
-    sudo -n cp "$BK" "$BOX_CFG"; restart_litellm
+    priv cp "$BK" "$BOX_CFG"; restart_litellm
     alert "Model swap smoke-test FAILED — rolled back. Manual review needed."
     exit 1
   fi
@@ -283,7 +286,7 @@ import sys, json; print((json.load(sys.stdin).get('pr') or {}).get('body') or ''
   # POSTHOG_PERSONAL_API_KEY is deliberately NOT sourced any more — it was revoked on 2026-08-31,
   # so sourcing it would hand this lane a dead credential; posthog_keys.py still names it as the
   # fallback for environments that have one.
-  set -a; source <(sudo -n grep -E "^(BENCHMARK_[A-Z_]+|POSTHOG_API_KEY|POSTHOG_HOST|POSTHOG_BENCHMARK_API_KEY|POSTHOG_PROJECT_ID)=" /opt/lem/.env) 2>/dev/null; set +a
+  set -a; source <(priv grep -E "^(BENCHMARK_[A-Z_]+|POSTHOG_API_KEY|POSTHOG_HOST|POSTHOG_BENCHMARK_API_KEY|POSTHOG_PROJECT_ID)=" /opt/lem/.env) 2>/dev/null; set +a
   if [ "${BENCHMARK_ENABLED:-false}" != "true" ]; then
     log "benchmark: BENCHMARK_ENABLED not set — skipping"
   else
@@ -343,7 +346,7 @@ fi
 # alert + agent:ready issues, NEVER a swap; the snapshot the registry reads goes out as a PR.
 # OPENAI_API_KEY makes the OpenAI list authoritative (what our key can call); without it the scan
 # falls back to LiteLLM's public cost map and can never report a model as gone.
-set -a; source <(sudo -n grep -E "^(OPENAI_API_KEY|PERPLEXITY_API_KEY|BENCHMARK_[A-Z_]+|MODEL_EVAL_[A-Z_]+)=" /opt/lem/.env) 2>/dev/null; set +a
+set -a; source <(priv grep -E "^(OPENAI_API_KEY|PERPLEXITY_API_KEY|BENCHMARK_[A-Z_]+|MODEL_EVAL_[A-Z_]+)=" /opt/lem/.env) 2>/dev/null; set +a
 PROV="$("${PY[@]}" scripts/model_health_check.py --provider-json --config "$BOX_CFG" 2>>"$LOG")"
 if [ -z "$PROV" ]; then
   log "provider scan produced no output — skipping"
