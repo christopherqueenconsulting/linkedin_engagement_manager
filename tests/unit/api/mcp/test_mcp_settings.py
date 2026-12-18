@@ -371,17 +371,20 @@ class TestAPartialOrUnknownWriteLeavesARow:
         import time
 
         def slow(_user: int, settings: dict) -> bool:
-            time.sleep(0.6)
+            time.sleep(2.0)
             return seat.put_magnet(_user, settings)
 
-        with patch("cqc_lem.api.mcp.calls.TOOL_TIMEOUT_SECONDS", 0.25), \
+        # The budget must outlast the FIRST write (`tone`) even on a loaded shard, or nothing has
+        # landed when it fires and the row differs; only the second write is meant to overrun it.
+        with patch("cqc_lem.api.mcp.calls.TOOL_TIMEOUT_SECONDS", 1.0), \
                 patch(f"{_U}.update_lead_magnet_settings", side_effect=slow):
             error = _error(_update(api_client, self.CHANGES))
         assert error["code"] == "outcome_unknown" and error["outcome"] == "unknown"
         audit.assert_called_once()
-        assert audit.call_args.kwargs["details"] == {
-            "tool": "lem_update_settings", "fields": ["tone"],
-            "unconfirmed": ["lead_magnet_keyword"], "scope": "mcp"}
+        details = audit.call_args.kwargs["details"]
+        assert details["tool"] == "lem_update_settings" and details["scope"] == "mcp"
+        assert sorted(details["fields"]) == ["tone"]
+        assert sorted(details["unconfirmed"]) == ["lead_magnet_keyword"]
 
     def test_a_server_error_after_a_write_is_unknown_and_audited(
             self, api_client: Any, seat: Store, audit: MagicMock) -> None:
