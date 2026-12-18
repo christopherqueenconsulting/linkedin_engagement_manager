@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.238.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.237.0...v0.238.0) (2026-12-18)
+
+
+### Features
+
+* **mcp:** grade-on-save, provenance, held lane, judge fence for agent posts (refs [#2927](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2927)) ([#2930](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2930)) ([cb9c8cb](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/cb9c8cb5b58baa9fcacd2b8bab410200ba63cbdd))
+* **pipeline:** ship Codex config to the box and make smoke_parity.sh runnable as-is (closes [#2795](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2795)) ([d7e9682](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/d7e9682634100e3aa6e459de6986394fb5a30c81))
+* **pipeline:** ship Codex config to the box, make smoke_parity.sh runnable as-is (closes [#2795](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2795)) ([#2926](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2926)) ([d7e9682](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/d7e9682634100e3aa6e459de6986394fb5a30c81))
+
+
+### Bug Fixes
+
+* **ui:** stop claiming own-post reply suggestions no lane stores (closes [#3049](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3049)) ([#3052](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3052)) ([01477aa](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/01477aaf669ac032783340293ebf067c0136e56e))
+
 ## [0.237.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.236.0...v0.237.0) (2026-12-17)
 
 
