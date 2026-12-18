@@ -673,6 +673,8 @@ class TestYouTubePublish:
 class TestProduceTutorial:
     def _patched(self, monkeypatch, duration="4.0"):
         monkeypatch.setattr(vt.shutil, "which", lambda name: f"/usr/bin/{name}")
+        # These tests mock the `audio.speech` path; the default is the websocket realtime one.
+        monkeypatch.setattr(vt, "TUTORIAL_TTS_PROVIDER", "openai")
         element = MagicMock()
         element.text = "Powerful Features"
         return element
