@@ -187,6 +187,7 @@ class TestBulkUpdateChecksEveryId:
 
     def test_ownership_is_asked_for_the_whole_list(self, api_client, signed_in):
         with patch(f"{_M}.user_owns_posts", return_value=True) as owns, \
+             patch(f"{_M}.get_agent_created_post_ids", return_value=[]), \
              patch(f"{_M}.bulk_update_posts", return_value=True):
             resp = api_client.post("/api/posts/bulk_update/",
                                json={"session_token": SESSION_TOKEN,

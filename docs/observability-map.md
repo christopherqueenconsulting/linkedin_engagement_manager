@@ -27,6 +27,7 @@ value a call site passes that way reaches PostHog untouched and the contract can
 why `track_task` names `state` — the Celery-failure alert's filter — as an argument of its own.
 
 ## End-user MCP server (epic #2682) — `docs/mcp-server.md`
+The #2927 grade-on-save adds no event: its spend is the daily AI cap plus the `MCP_SPEND_REVIEW` sub-cap.
 Two LEM events through `_emit`: `mcp_tool_call` (one per tool call, on `str(user_id)`; `tool`,
 `outcome`, `client_name` and `scope` are labels, `latency_ms`, `inner_status` and `inner_calls`
 numbers) and `mcp_auth_refused` (one per request the gate turns away, anonymous, `reason` a label).

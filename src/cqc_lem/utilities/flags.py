@@ -92,6 +92,7 @@ MCP_SERVER = "mcp-server-enabled"
 MCP_SERVER_WRITES = "mcp-server-writes"
 MCP_SETTINGS_WRITES = "mcp-settings-writes"
 MCP_STORY_DRAFTS = "mcp-story-drafts"
+MCP_POST_REVIEW = "mcp-post-review"
 MCP_OAUTH = "mcp-oauth"
 COMMENT_CANDIDATE_DRAFTS = "comment-candidate-drafts-enabled"
 VOICE_EXEMPLARS = "voice-exemplars-enabled"
@@ -358,6 +359,18 @@ FLAGS: Dict[str, FlagSpec] = {
                          "listed and a call is refused. Group-1 settings (voice, targeting, "
                          "strategy, cadence, assets) apply directly; a gate-loosening field is only "
                          "ever a request that the user approves in LEM."),
+        ),
+        FlagSpec(
+            key=MCP_POST_REVIEW,
+            env_var="MCP_POST_REVIEW_ENABLED",
+            default=False,
+            owner="platform",
+            description=("Grade-on-save for MCP post drafts (issue #2927, epic #2923): after "
+                         "`lem_draft_post` / `lem_revise_post_draft` save a text post, LEM grades "
+                         "it in the background (quality gates, preference format, authenticity "
+                         "and dwell) and records the findings on the post. Never changes its "
+                         "status. Spend is bounded by the daily AI cap and `MCP_SPEND_REVIEW`. "
+                         "OFF by default; the provenance controls are not behind it."),
         ),
         FlagSpec(
             key=MCP_STORY_DRAFTS,

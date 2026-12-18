@@ -225,6 +225,7 @@ class TestStatusDemotion:
              patch(f"{_RCP}.get_user_preferences",
                    return_value={"auto_schedule_posts": auto_schedule}), \
              patch(f"{_RCP}._post_missing_required_asset", return_value=False), \
+             patch(f"{_RCP}._agent_created_post", return_value=False), \
              patch(f"{_RCP}.update_db_post_content"), \
              patch(f"{_RCP}.authenticity_gate_enabled", return_value=gate_enabled), \
              patch(f"{_RCP}.authenticity_score_min", return_value=score_min), \

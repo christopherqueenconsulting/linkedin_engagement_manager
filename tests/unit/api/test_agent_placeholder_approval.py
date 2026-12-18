@@ -94,6 +94,7 @@ class TestBulkUpdate:
     def test_a_mixed_batch_approves_the_human_drafts_and_skips_the_placeholder(
             self, api_client: Any, signed_in: int) -> None:
         with patch(f"{_MAIN}.get_placeholder_post_ids", return_value=[34]) as held, \
+                patch(f"{_MAIN}.get_agent_created_post_ids", return_value=[]), \
                 patch(f"{_MAIN}.bulk_update_posts", return_value=True) as write:
             resp = api_client.post("/api/posts/bulk_update/", json={
                 "session_token": SESSION_TOKEN, "post_ids": [33, 34, 35], "status": "approved"})

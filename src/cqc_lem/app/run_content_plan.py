@@ -20,6 +20,7 @@ user's own blog or sitemap so a post can be written from something they actually
 import calendar
 import copy
 import dataclasses
+import hashlib
 import json
 import os
 import random
@@ -290,6 +291,7 @@ from cqc_lem.utilities.quality_gates import (
     similarity_finding,
     slide_slop_finding,
     slop_finding,
+    unscored_finding,
 )
 from cqc_lem.utilities.selenium_util import get_driver_wait_pair, quit_gracefully
 from cqc_lem.utilities.trial_access import trial_lapsed
@@ -3934,6 +3936,22 @@ def _persist_gate_findings(user_id: int, post_id: int, findings: list[dict],
                     post_id=post_id, task_name="create_content")
 
 
+def _agent_created_post(post_id: Optional[int]) -> bool:
+    """Did an MCP agent write this post's text? An unreadable row counts as yes (issue #2927).
+
+    Holding costs the owner one review; promoting an unread agent post is the harm, so a failed
+    read fails toward the hold.
+    """
+    if post_id is None:
+        return False
+    from cqc_lem.utilities.db import OwnershipUnprovable, get_post_created_via
+
+    try:
+        return get_post_created_via(post_id) == "mcp"
+    except OwnershipUnprovable:
+        return True
+
+
 def _may_auto_approve(user_id: int, post_id: int, auto_schedule: bool,
                       findings: list[dict]) -> bool:
     """The ONE approve decision (issue #1134), shared by generation time and the re-score.
@@ -3959,6 +3977,11 @@ def _may_auto_approve(user_id: int, post_id: int, auto_schedule: bool,
         True when the post may go APPROVED without a human reading it.
     """
     if not auto_schedule or demoting_findings(findings):
+        return False
+    if _agent_created_post(post_id):
+        # An agent wrote this text and no human has read it: a passing re-score is not an approval.
+        log_info("Holding an agent-created post for the owner's approval", user_id=user_id,
+                 post_id=post_id, task_name="create_content")
         return False
     if _curated_post_needs_review(user_id, post_id):
         # A curated post comments on someone else's content: only its owner approves it.
@@ -4154,6 +4177,137 @@ def review_post_text(user_id: int, content: str) -> dict:
                             "chars": len(body), "over_limit": len(body) > POST_CHAR_LIMIT},
         "not_applicable": ["promo_artifact: unclassified"],
     }
+
+
+def _grade_ai_tier(user_id: int, post_id: int, content: str, prefs: dict,
+                   task: str) -> tuple[list[dict], Optional[int], Optional[str]]:
+    """The spend-bearing half of an agent post's grade: similarity and the strict authenticity judge.
+
+    Admitted only when the daily AI cap and one `MCP_SPEND_REVIEW` unit are both claimed; a refusal
+    is a reason code, never a fail-open score.
+
+    Args:
+        user_id: The post's owner.
+        post_id: The post being graded.
+        content: The exact text that was graded.
+        prefs: The owner's engagement preferences.
+        task: The task name, for log context.
+
+    Returns:
+        `(findings, authenticity_score, unscored_reason)`. The score is None whenever the judge did
+        not produce a reading, and `unscored_reason` then says why.
+    """
+    from cqc_lem.api.mcp.limits import LimitsUnavailable
+    from cqc_lem.api.mcp.spend import SPEND_REVIEW, claim_spend
+    from cqc_lem.utilities.ai_spend_cap import DailyAICapReached, admit_pipeline, enforce
+
+    try:
+        enforce(user_id)
+    except DailyAICapReached:
+        log_debug("Daily AI cap reached; grading deterministically only", user_id=user_id,
+                  post_id=post_id, task_name=task)
+        return [], None, "daily_ai_cap"
+    try:
+        if not claim_spend(user_id, SPEND_REVIEW):
+            log_debug("MCP review sub-cap reached; grading deterministically only",
+                      user_id=user_id, post_id=post_id, task_name=task)
+            return [], None, "review_cap"
+    except LimitsUnavailable:
+        log_debug("MCP review sub-cap unreadable; grading deterministically only", user_id=user_id,
+                  post_id=post_id, task_name=task)
+        return [], None, "review_cap_unreadable"
+
+    findings: list[dict] = []
+    score: Optional[int] = None
+    reason: Optional[str] = "judge_unavailable"
+    with admit_pipeline(user_id):
+        recent = get_recent_post_texts(user_id, exclude_post_id=post_id)
+        if recent:
+            sim = post_similarity_report(content, recent, prefs)
+            if sim["too_similar"]:
+                findings.append(similarity_finding(sim["score"], sim["threshold"], sim["match"],
+                                                   measure=sim["measure"]))
+        profile = load_profile_for_user(user_id)
+        try:
+            stored = get_profile_synthesis(user_id)
+        except Exception as e:
+            log_debug("Profile synthesis unreadable for an agent post grade", error=str(e),
+                      user_id=user_id, task_name=task)
+            stored = None
+        result = score_authenticity(content, profile=profile,
+                                    profile_synthesis=stored[0] if stored else None, prefs=prefs,
+                                    strict=True)
+    if result is not None:
+        score, reason = int(result["score"]), None
+        threshold = authenticity_score_min(prefs)
+        if authenticity_gate_enabled() and score < threshold:
+            findings.append(authenticity_finding(score, threshold, result.get("reasons")))
+    else:
+        log_info("Agent post judge returned no reading: unscored", user_id=user_id,
+                 post_id=post_id, task_name=task)
+    return findings, score, reason
+
+
+def grade_agent_post(post_id: int, content_sha256: str) -> Optional[dict]:
+    """Grade the text an MCP agent stored and record the result on the post (issue #2927).
+
+    Deterministic tier first (`review_post_text` with preference findings, and dwell), then, when
+    its spend is admitted, similarity and the strict authenticity judge. The result is persisted
+    by `persist_agent_post_grade`, whose WHERE clause requires the row to be PENDING and to still
+    hash to `content_sha256`: a human edit or approval in between makes this a DEBUG no-op. It
+    never writes status, so no grade can approve a post.
+
+    Args:
+        post_id: The agent's post.
+        content_sha256: Hex SHA-256 of the text the caller stored.
+
+    Returns:
+        `{findings, authenticity_score, dwell_score}` as persisted, or None when nothing was.
+    """
+    from cqc_lem.api.mcp.limits import KillState, kill_env_set, read_kill_key
+    from cqc_lem.utilities.db import persist_agent_post_grade
+    from cqc_lem.utilities.flags import MCP_POST_REVIEW, flag_enabled
+
+    task = "grade_agent_post"
+    found = _agent_post(post_id)
+    if not found:
+        log_debug("Agent post to grade is gone or unreadable", post_id=post_id, task_name=task)
+        return None
+    user_id, row = found
+    content = row.get("content") or ""
+    if (not _is_pending_text(row) or row.get("created_via") != "mcp"
+            or hashlib.sha256(content.encode("utf-8")).hexdigest() != content_sha256):
+        log_debug("Agent post changed since it was queued for grading; not grading",
+                  user_id=user_id, post_id=post_id, task_name=task)
+        return None
+    if not flag_enabled(MCP_POST_REVIEW, user_id):
+        log_debug("mcp-post-review is off for this account; not grading", user_id=user_id,
+                  post_id=post_id, task_name=task)
+        return None
+
+    review = review_post_text(user_id, content)
+    findings = list(review["findings"])
+    dwell = review["dwell"]["score"]
+    score: Optional[int] = None
+    if kill_env_set() or read_kill_key() is not KillState.OFF:
+        unscored = "mcp_kill_switch"
+    else:
+        extra, score, unscored = _grade_ai_tier(user_id, post_id, content,
+                                                get_engagement_preferences(user_id) or {}, task)
+        findings.extend(extra)
+    if score is None:
+        findings.append(unscored_finding(unscored or "judge_unavailable"))
+    if not persist_agent_post_grade(post_id, user_id, content_sha256, findings, score, dwell):
+        log_debug("Agent post changed while it was graded; nothing recorded", user_id=user_id,
+                  post_id=post_id, task_name=task)
+        return None
+    return {"findings": findings, "authenticity_score": score, "dwell_score": dwell}
+
+
+@shared_task.task
+def grade_agent_post_task(post_id: int, content_sha256: str) -> Optional[dict]:
+    """Celery wrapper: grade-on-save of an MCP agent's post (judge + embedding calls)."""
+    return grade_agent_post(post_id, content_sha256)
 
 
 def rescore_post(post_id: int) -> dict:

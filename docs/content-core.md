@@ -1062,6 +1062,16 @@ Post-only: comments already run `comment_filler_openers()` against a tighter, ad
 WARN because a templated opener can still carry a real specific, and no substring match can tell.
 Full audit: `docs/content-quality-audits/text.md`.
 
+## Grade-on-save for agent posts (issue #2927, `run_content_plan.grade_agent_post`)
+
+A post an MCP agent stores verbatim gets the same review LEM's own posts do, behind `mcp-post-review`:
+the deterministic tier with `preference_findings=True`, then (only when the daily AI cap and one
+`MCP_SPEND_REVIEW` unit are claimed) similarity, `score_authenticity(strict=True)` and dwell.
+`persist_agent_post_grade` writes only `WHERE status='pending' AND SHA2(content,256)=%s`, so a human
+edit in between makes it a no-op. A judge that returns `None` or a refused unit records the advisory
+`unscored` finding and leaves `authenticity_score` NULL. `score_authenticity` fences the post in
+`<<<POST … POST>>>` as untrusted data and reads up to 3,000 characters (LinkedIn's limit).
+
 ## Content mix (70/20/10) governor
 
 Every planned post carries a mix class in `posts.content_mix`:

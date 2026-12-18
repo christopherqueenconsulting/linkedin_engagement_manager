@@ -129,17 +129,17 @@ class TestInsertPost:
     def test_inserting_approved_records_the_author(self, fake_cursor):
         sql, params = self._insert(fake_cursor, PostStatus.APPROVED, user_approver(3))
         assert "approved_by, approved_at" in sql
-        assert params[-2] == "user:3"
-        assert params[-1] is not None
+        assert params[-3] == "user:3"
+        assert params[-2] is not None
 
     def test_inserting_a_draft_records_no_actor(self, fake_cursor):
         _, params = self._insert(fake_cursor, PostStatus.PENDING, user_approver(3))
-        assert params[-2:] == (None, None)
+        assert params[-3:-1] == (None, None)
 
     def test_inserting_approved_without_an_actor_warns(self, fake_cursor):
         with patch(f"{_POSTS}.log_warning") as warn:
             _, params = self._insert(fake_cursor, PostStatus.APPROVED, None)
-        assert params[-2:] == (None, None)
+        assert params[-3:-1] == (None, None)
         warn.assert_called_once()
 
 
