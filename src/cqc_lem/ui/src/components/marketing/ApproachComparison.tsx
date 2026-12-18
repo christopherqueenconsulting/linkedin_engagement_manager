@@ -24,7 +24,7 @@ const ROWS: { capability: string; cells: [Cell, Cell, Cell] }[] = [
   { capability: 'Writes in your own voice', cells: [true, 'Generic unless you prompt it every time', true] },
   { capability: 'Plans a month across a buyer journey', cells: [false, false, true] },
   { capability: 'Publishes at your golden hours', cells: ['If you are free at the time', false, true] },
-  { capability: 'Suggests comments and replies you send yourself', cells: ['You write each one', 'Only for posts you paste in', true] },
+  { capability: 'Suggests comments you send yourself', cells: ['You write each one', 'Only for posts you paste in', true] },
   { capability: 'Suggests DM follow-ups', cells: ['If you remember', false, true] },
   { capability: 'Approval before a post is published', cells: [true, true, true] },
   { capability: 'Shows how each published post performed', cells: [false, false, true] },

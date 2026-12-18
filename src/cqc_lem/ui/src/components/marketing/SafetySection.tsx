@@ -22,7 +22,7 @@ const CLAIMS: { title: string; body: string }[] = [
   },
   {
     title: 'Engagement stays in your hands',
-    body: 'Comments, replies, follow-ups and DMs arrive as suggestions. You review them and send the ones you want yourself; LEM does not send them for you.',
+    body: 'Comments, follow-ups and DMs arrive as suggestions. You review them and send the ones you want yourself; LEM does not send them for you.',
   },
   {
     title: 'Quality gates before you see a draft',
