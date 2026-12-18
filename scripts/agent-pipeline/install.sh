@@ -72,6 +72,11 @@ files() {
   # also ships review_threads.sh, gh_safe.sh, git_commit.sh and git_push.sh, the helpers the profile
   # allows by their installed paths (review threads; every gh write; the only commit/push paths).
   for f in "$SRC"/config/*.json; do [ -e "$f" ] && echo "config/$(basename "$f")"; done
+  # The Codex lane reads two more files from $BASE/config (#2795): the exec-policy rules, without
+  # which run_lane.sh REFUSES every Codex dispatch (EX_SETUP, so no fallback to Sonnet), and the
+  # config.toml template that gives Codex graft. Both were added after this glob was written and
+  # never reached the box, because nothing but the .json glob named them.
+  for f in "$SRC"/config/*.toml "$SRC"/config/*.rules; do [ -e "$f" ] && echo "config/$(basename "$f")"; done
   # v2 daemon, shipped by the SAME installer as v1 on purpose: during migration both runners live
   # on this box, and two sync mechanisms is how one of them silently goes stale — the exact drift
   # (an unversioned run_lane.sh, a 900-line status.sh git had never seen) this file was rewritten

@@ -1,6 +1,7 @@
 """Model router phase 4 (#2562): harness parity, subagent aliases, review replay report, queue safety."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -58,6 +59,52 @@ def test_codex_config_installed_when_absent_or_managed(tmp_path):
 
 def test_hand_edited_codex_config_is_never_overwritten(tmp_path):
     assert _install(tmp_path, 'model = "mine"\n') == 'model = "mine"\n'
+
+
+# ------------------------------------------------------------------ smoke_parity.sh runs as-is (#2795)
+
+
+def _smoke_fixture(tmp_path: Path) -> tuple[Path, Path, dict]:
+    """An installed BASE with no codex-home, a fresh worktree with no graft/, fake binaries."""
+    dest = tmp_path / "base"
+    env = {**os.environ, "LEM_PIPELINE_DEST": str(dest)}
+    subprocess.run(["bash", str(PIPELINE / "install.sh")], check=True, capture_output=True, env=env,
+                   stdin=subprocess.DEVNULL)
+    (dest / "config.env").write_text(f'REPO="{tmp_path / "repo"}"\nCLIPROXY_BASE_URL="http://proxy.invalid/v1"\n')
+    (dest / "secrets.env").write_text("CLIPROXY_AUTH_TOKEN=s3cret-token-value\n")
+    (tmp_path / "repo" / "graft").mkdir(parents=True)
+    (tmp_path / "repo" / "graft" / "INDEX.md").write_text("# index\n")
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    (wt / ".gitignore").write_text("graft/\n")
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    reply = '{"result": "ok graft_find_code returned 3"}'
+    fakes = {
+        "claude": f"#!/bin/sh\necho '{reply}'\n",
+        "codex": f"#!/bin/sh\necho '{reply}'\n",
+        "graft": "#!/bin/sh\nexit 0\n",
+    }
+    for name, body in fakes.items():
+        (bins / name).write_text(body)
+        (bins / name).chmod(0o755)
+    run_env = {k: v for k, v in os.environ.items() if not k.startswith("CLIPROXY_")}
+    run_env.update(PATH=f"{bins}{os.pathsep}{os.environ['PATH']}", BASE=str(dest), CODEX_BIN=str(bins / "codex"))
+    return dest, wt, run_env
+
+
+def test_smoke_passes_on_a_fresh_worktree_and_a_box_with_no_codex_home(tmp_path):
+    dest, wt, env = _smoke_fixture(tmp_path)
+    assert not (wt / "graft").exists() and not (dest / "codex-home").exists()
+    proc = subprocess.run(["bash", str(PIPELINE / "v2" / "smoke_parity.sh"), str(wt), "both"],
+                          capture_output=True, text=True, env=env, timeout=120, stdin=subprocess.DEVNULL)
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert "PASS  graft index present" in out
+    assert "PASS  codex: " in out and "config.toml names mcp_servers.graft" in out
+    assert (dest / "codex-home" / "rules" / "default.rules").is_file()
+    assert "s3cret-token-value" not in out, "the smoke must never echo a secret"
 
 
 # ------------------------------------------------------------------ subagent alias on a non-Claude lane

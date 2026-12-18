@@ -13,6 +13,7 @@ so the box's real crontab is never touched.
 """
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -110,6 +111,48 @@ def test_force_overwrites_and_then_sync_is_clean(box):
     after = _run(box, "--sync")
     assert after.returncode == 0, after.stdout + after.stderr
     assert "0 refused" in after.stdout
+
+
+CODEX_CONFIG_FILES = ("codex-pipeline.config.toml", "codex-review.rules")
+
+
+def test_first_install_and_sync_ship_the_codex_config_files(box):
+    """#2795: `config/*.json` was the only config glob, so the Codex rules never reached the box."""
+    src, dest, _ = box
+    assert _run(box).returncode == 0
+    for name in CODEX_CONFIG_FILES:
+        assert (dest / "config" / name).read_text() == (src / "config" / name).read_text()
+
+    rules = src / "config" / "codex-review.rules"
+    rules.write_text(rules.read_text() + "\n# repo moved on\n")
+    (dest / "config" / "codex-pipeline.config.toml").unlink()
+    proc = _run(box, "--sync")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "# repo moved on" in (dest / "config" / "codex-review.rules").read_text()
+    assert (dest / "config" / "codex-pipeline.config.toml").exists()
+
+
+def test_sync_still_refuses_a_box_edited_codex_rules_file(box):
+    src, dest, _ = box
+    assert _run(box).returncode == 0
+    box_copy = dest / "config" / "codex-review.rules"
+    box_copy.write_text(box_copy.read_text() + "\n# box-local\n")
+    rules = src / "config" / "codex-review.rules"
+    rules.write_text(rules.read_text() + "\n# repo moved on\n")
+    proc = _run(box, "--sync")
+    assert proc.returncode == 1 and "config/codex-review.rules" in proc.stdout
+    assert "# box-local" in box_copy.read_text()
+
+
+def test_every_config_file_run_lane_reads_is_in_the_installer_manifest(box):
+    """Derived from the script, so the next config file added to run_lane.sh cannot be forgotten."""
+    src, dest, _ = box
+    text = (src / "lib" / "run_lane.sh").read_text(encoding="utf-8")
+    read = set(re.findall(r"\$BASE/config/([A-Za-z0-9._-]+\.[A-Za-z]+)", text))
+    assert {"claude-headless.json", *CODEX_CONFIG_FILES} <= read, read
+    assert _run(box).returncode == 0
+    missing = sorted(n for n in read if not (dest / "config" / n).is_file())
+    assert not missing, f"run_lane.sh reads {missing} from $BASE/config but install.sh does not ship it"
 
 
 def test_sync_without_an_install_is_refused(box):
