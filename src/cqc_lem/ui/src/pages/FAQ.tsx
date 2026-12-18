@@ -21,7 +21,7 @@ const SPA_ENTRIES: FaqEntry[] = [
     id: -1,
     question: 'What does LEM actually do?',
     answer:
-      "LEM writes and schedules your LinkedIn posts in your voice and publishes each one through LinkedIn's API only after you approve it. For engagement it suggests comments on relevant posts in your feed, replies to comments on your own posts, and appreciation and follow-up DMs; you review them and send the ones you want yourself. LEM does not comment, reply or message on your behalf.",
+      "LEM writes and schedules your LinkedIn posts in your voice and publishes each one through LinkedIn's API only after you approve it. For engagement it suggests comments on relevant posts in your feed, and appreciation and follow-up DMs; you review them and send the ones you want yourself. LEM does not comment, reply or message on your behalf.",
   },
   {
     id: -2,

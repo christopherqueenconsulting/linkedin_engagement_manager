@@ -11,7 +11,7 @@ import Section, { SectionHeading } from './Section'
 //
 // Design pass r2: no small label above each beat (the section heading already names the four), and
 // a point that the beat's own panel draws is not listed again beside it (the 30-day plan and the
-// 70/20/10 mix, the two-to-seven weekly range, the reply suggestions).
+// 70/20/10 mix, the two-to-seven weekly range). Own-post reply suggestions are NOT claimed: no lane stores one (#3049).
 // Owner decision 2026-11-24 (the density override in brand/lem/DESIGN.md): every beat keeps its
 // full body and every point. The points read as a compact ruled list, one line per capability, so
 // the beat stays scannable without hiding anything behind a toggle.
@@ -46,7 +46,7 @@ const BEATS: {
   {
     key: 'engagement',
     title: 'The daily hour, cut down to a review',
-    body: 'The half that actually earns reach: commenting on the right posts, answering the people who answer you, and following up. LEM drafts these as suggestions; you review them and send the ones you want yourself.',
+    body: 'The half that actually earns reach: commenting on the right posts and following up. LEM drafts these as suggestions; you review them and send the ones you want yourself.',
     points: [
       'Comment suggestions for posts that match your topics, keywords, authors and minimum-reaction rules',
       'Suggested appreciation and follow-up DMs',
