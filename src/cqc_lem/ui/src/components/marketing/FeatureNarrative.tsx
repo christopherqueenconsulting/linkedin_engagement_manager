@@ -9,9 +9,12 @@ import Section, { SectionHeading } from './Section'
 // write it, schedule it, engage with it, then measure what it earned. Since #2366 the engagement
 // beat describes suggestions the user sends, never actions LEM takes on their behalf.
 //
-// Design pass r2: no small label above each beat (the section heading already names the four), and
-// a point that the beat's own panel draws is not listed again beside it (the 30-day plan and the
-// 70/20/10 mix, the two-to-seven weekly range). Own-post reply suggestions are NOT claimed: no lane stores one (#3049).
+// Design pass r2: no small label above each beat (the section heading already names the four).
+// Round 2 also cut four points that the beat's panel draws (the 30-day plan, the 70/20/10 mix,
+// the two-to-seven weekly range, the reply suggestions). Owner decision 2026-12-18 (ruling 314)
+// restored them, because a drawn panel is not readable text for a screen reader or a crawler.
+// Three are back word for word. The reply point stays cut: no lane stores a reply suggestion
+// yet (issue #3049), so the line would claim something that has not shipped.
 // Owner decision 2026-11-24 (the density override in brand/lem/DESIGN.md): every beat keeps its
 // full body and every point. The points read as a compact ruled list, one line per capability, so
 // the beat stays scannable without hiding anything behind a toggle.
@@ -27,7 +30,9 @@ const BEATS: {
     title: 'Content that sounds like you, not like a content tool',
     body: 'A voice profile distilled from your own posts and profile drives every draft, and the plan is built around a buyer journey rather than a topic list.',
     points: [
+      'A 30-day plan across awareness, consideration and decision stages',
       'Thought leadership, industry commentary, personal story, carousels, native video and newsletters',
+      'A 70/20/10 value / authority / promo mix, so the feed is not a pitch',
       'A quality contract and slop lint that block the tells before you ever see the draft',
     ],
     panel: 'plan',
@@ -37,6 +42,7 @@ const BEATS: {
     title: 'Published when your audience is actually there',
     body: 'Slots are placed against your golden and peak hours in your own timezone, on the days you allow — not whenever the job happened to run.',
     points: [
+      'Two to seven posts a week; three by default',
       'Posting days you choose — weekdays out of the box, weekends opt in',
       'Golden-hour placement measured from real publish time, never the time it was scheduled for',
       'Self-healing carousels and asset backfill, so a broken draft does not become a silent day',
