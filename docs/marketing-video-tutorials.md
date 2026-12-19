@@ -49,10 +49,10 @@ answerable per video:
 
 ## Voice, captions, publishing
 
-- TTS provider is `TUTORIAL_TTS_PROVIDER` — OpenAI (`lem-tts`, `TUTORIAL_TTS_MODEL` /
-  `TUTORIAL_TTS_VOICE`) by default, ElevenLabs (`ELEVENLABS_*`) as the alternative, and
-  `openai-realtime` (`lem-tts-realtime`, `TUTORIAL_TTS_REALTIME_*`) for tts-1's websocket-only
-  successor — PCM encoded to mp3, fails closed on an error, an unfinished response or no audio
+- TTS provider is `TUTORIAL_TTS_PROVIDER` — `openai-realtime` (`lem-tts-realtime`,
+  `TUTORIAL_TTS_REALTIME_*`) by default since #2258, OpenAI tts-1 (`lem-tts`, `TUTORIAL_TTS_MODEL` /
+  `TUTORIAL_TTS_VOICE`, sunsets 2027-01-06) as the revert path, and ElevenLabs (`ELEVENLABS_*`) as
+  the alternative. Realtime is tts-1's websocket-only successor — PCM encoded to mp3, fails closed on an error, an unfinished response or no audio
   (#2258; `docs/model-benchmarks/README.md`).
 - ffmpeg produces the MP4 with branded intro/outro plus a `.srt`; `TUTORIAL_BURN_CAPTIONS` decides
   whether captions are burned in. A 9:16 clip is derived for shorts, and

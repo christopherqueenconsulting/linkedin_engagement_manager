@@ -384,6 +384,10 @@ class TestVoiceOver:
         with pytest.raises(vt.TutorialRenderError, match="elevenlabs"):
             vt.synthesize_segment("hello", str(tmp_path / "x.mp3"))
 
+    def test_default_provider_is_realtime(self):
+        from cqc_lem.utilities import env_constants
+        assert env_constants.TUTORIAL_TTS_PROVIDER == "openai-realtime"
+
     def test_cost_rates_differ_per_provider(self):
         assert vt.tts_cost_usd(1000, "openai") == pytest.approx(0.015)
         assert vt.tts_cost_usd(1000, "elevenlabs") == pytest.approx(0.15)
@@ -669,6 +673,8 @@ class TestYouTubePublish:
 class TestProduceTutorial:
     def _patched(self, monkeypatch, duration="4.0"):
         monkeypatch.setattr(vt.shutil, "which", lambda name: f"/usr/bin/{name}")
+        # These tests mock the `audio.speech` path; the default is the websocket realtime one.
+        monkeypatch.setattr(vt, "TUTORIAL_TTS_PROVIDER", "openai")
         element = MagicMock()
         element.text = "Powerful Features"
         return element
