@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.238.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.238.0...v0.238.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **landing:** restore three feature points, drop the cohort banner ([#3048](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3048)) ([7a0bed7](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/7a0bed72e62a4a8748c4a10ec716b94427070030))
+
 ## [0.238.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.237.0...v0.238.0) (2026-12-18)
 
 
