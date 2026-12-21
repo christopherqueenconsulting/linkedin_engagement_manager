@@ -4396,6 +4396,12 @@ def auto_sync_user_groups(self, user_id: int):
         # with images blocked never mounts <main> at all, live-confirmed on 2026-08-31.
         driver, wait, user_email, my_profile = get_current_profile(user_id=user_id, session_name="Sync Groups",
                                                                     needs_images=True)
+    except LinkedInRateLimited as e:
+        # A known, self-clearing back-off (429 breaker, pause, challenge cooldown) — not a fresh
+        # failure, so a recurrence-escalating warning rather than a `$exception` (#3058).
+        log_warning("Group sync skipped — LinkedIn rate-limited or cooling down", exc=e,
+                    user_id=user_id, task_name="auto_sync_user_groups")
+        return f"Skipped — rate limited: {e}"
     except Exception as e:
         if isinstance(e, TimeoutException) and "Finding Username Field" in str(e):
             # Login form never rendered; `login_to_linkedin` already warned where it was detected and
