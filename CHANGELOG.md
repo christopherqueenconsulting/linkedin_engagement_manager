@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.238.2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.238.1...v0.238.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **errors:** warn, not error, when the 429 breaker blocks Sync Groups (closes [#3058](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3058)) ([#3059](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3059)) ([8cab628](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/8cab62848662bbd011ba9903dfa93e1328362271))
+
 ## [0.238.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.238.0...v0.238.1) (2026-12-19)
 
 
