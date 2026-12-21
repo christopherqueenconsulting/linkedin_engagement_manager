@@ -17,6 +17,9 @@
 # This lives in the repo (not only on the box) so the snapshot is reviewable and versioned; point
 # the host cron at this file through scripts/run_at_deployed_tag.sh (docs/host-crons.md).
 # Overridable: PERF_DIR, LEM_ENV_FILE, LEM_ROOT, MARGIN_CONTAINER.
+# priv: run a command through sudo -n (the lem crontab) or directly when LEM_NO_SUDO=1 (the deploy user:
+# docker group for docker, a group-readable /opt/lem/.env). Default keeps today's behaviour.
+priv(){ if [ "${LEM_NO_SUDO:-}" = "1" ]; then "$@"; else sudo -n "$@"; fi; }
 set -uo pipefail
 DIR="${PERF_DIR:-/home/lem/perf-tracking}"
 LOG="$DIR/metrics.jsonl"
@@ -29,7 +32,7 @@ MARGIN_CONTAINER="${MARGIN_CONTAINER:-$(active_api_container)}"
 # One .env value the way compose reads it (#2431): the LAST assignment wins, and surrounding quotes
 # and a trailing ` # comment` are not part of the value. A bare grep|cut kept every duplicate line and
 # any quotes, so a credential that compose reads fine reached the mysql client mangled.
-envv(){ sudo -n grep -E "^$1=" "$ENVF" 2>/dev/null | tail -n1 | cut -d= -f2- | \
+envv(){ priv grep -E "^$1=" "$ENVF" 2>/dev/null | tail -n1 | cut -d= -f2- | \
   sed -E "s/^['\"](.*)['\"][[:space:]]*(#.*)?$/\1/; t; s/[[:space:]]+(#.*)?$//"; }
 DBU=$(envv MYSQL_USER)
 DBP=$(envv MYSQL_PASSWORD)
@@ -44,7 +47,7 @@ PWF=$(mktemp)                       # mktemp creates 0600
 QERR=$(mktemp)                      # the queries' stderr: an unreadable count must name its cause
 trap 'rm -f "$PWF" "$QERR"' EXIT
 printf 'MYSQL_PWD=%s\n' "$DBP" > "$PWF"
-q(){ sudo -n docker exec --env-file "$PWF" "$DBH" mysql -u"$DBU" -N -B -e "$1" 2>>"$QERR" \
+q(){ priv docker exec --env-file "$PWF" "$DBH" mysql -u"$DBU" -N -B -e "$1" 2>>"$QERR" \
   | grep -vi "using a password" | head -1; }
 # A count that could not be read is null, never 0 ("unscored is never zero"). metrics.jsonl has
 # all-zero d1 and cumulative rows from 2026-10-08 through 2026-10-15 (posts_tracked was 61 on
@@ -95,7 +98,7 @@ fi
 # stderr is kept (last line only) so a null block says WHY — 48 nulls went unexplained under #2109.
 ERRF=$(mktemp)
 trap 'rm -f "$PWF" "$QERR" "$ERRF"' EXIT
-margin=$(sudo -n docker exec "$MARGIN_CONTAINER" python -m cqc_lem.utilities.margin --daily-json 2>"$ERRF" | tail -1)
+margin=$(priv docker exec "$MARGIN_CONTAINER" python -m cqc_lem.utilities.margin --daily-json 2>"$ERRF" | tail -1)
 if ! printf '%s' "${margin:-}" | python3 -c "import json,sys; json.loads(sys.stdin.read())" 2>/dev/null; then
   echo "[$(date -u +%FT%TZ)] margin block unavailable from $MARGIN_CONTAINER: $(tail -1 "$ERRF")" >> "$DIR/snapshot.log"
   margin=null
