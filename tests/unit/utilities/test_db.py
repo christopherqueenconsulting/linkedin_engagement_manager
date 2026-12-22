@@ -1274,6 +1274,55 @@ class TestUpdateUserPreferences:
 
 
 @pytest.mark.unit
+class TestAdminStaysActive:
+    """An `is_admin = 1` account never pays, so Stripe state must not take it out of any lane (#3074)."""
+
+    def test_active_gate_lets_admin_through_subscription_check(self, mock_database_connection):
+        from cqc_lem.utilities.db import get_active_user_ids
+
+        with patch("cqc_lem.platform.db.connection.get_db_connection") as mock_conn:
+            mock_conn.return_value = mock_database_connection["connection"]
+            mock_database_connection["cursor"].fetchall.return_value = []
+
+            get_active_user_ids()
+
+            sql = mock_database_connection["cursor"].execute.call_args[0][0]
+            assert "is_admin = 1" in sql
+            # The admin bypass sits inside the subscription clause, not beside the other gates.
+            assert sql.index("is_admin = 1") < sql.index("subscription_status = 'active'")
+            assert sql.index("is_admin = 1") > sql.index("Must have an active or unexpired")
+            # The other gates (token, disabled) still apply to an admin.
+            assert "disabled_at IS NULL" in sql
+            assert "linkedin_connection_status = 'connected'" in sql
+
+    def test_token_gate_lets_admin_through_subscription_check(self, mock_database_connection):
+        from cqc_lem.utilities.db import get_linkedin_token_user_ids
+
+        with patch("cqc_lem.platform.db.connection.get_db_connection") as mock_conn:
+            mock_conn.return_value = mock_database_connection["connection"]
+            mock_database_connection["cursor"].fetchall.return_value = [(1,)]
+
+            assert get_linkedin_token_user_ids() == [1]
+
+            sql = mock_database_connection["cursor"].execute.call_args[0][0]
+            assert sql.index("is_admin = 1") < sql.index("subscription_status = 'active'")
+
+    @pytest.mark.parametrize("tier", [None, "starter"])
+    def test_stripe_writer_never_matches_an_admin(self, mock_database_connection, tier):
+        from cqc_lem.utilities.db import update_subscription_from_stripe
+
+        with patch("cqc_lem.platform.db.connection.get_db_connection") as mock_conn:
+            mock_conn.return_value = mock_database_connection["connection"]
+            mock_database_connection["cursor"].rowcount = 0
+
+            result = update_subscription_from_stripe("cus_admin", "cancelled", tier, None)
+
+            assert result is False
+            sql = mock_database_connection["cursor"].execute.call_args[0][0]
+            assert "stripe_customer_id = %s AND is_admin = 0" in sql
+
+
+@pytest.mark.unit
 class TestGetActiveUserIds:
     def test_returns_user_ids_from_query(self, mock_database_connection):
         from cqc_lem.utilities.db import get_active_user_ids
