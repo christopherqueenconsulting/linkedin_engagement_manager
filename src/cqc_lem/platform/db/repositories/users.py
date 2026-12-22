@@ -757,7 +757,8 @@ def get_active_user_ids():
     A user is active when ALL of:
       1. Has a valid LinkedIn connection (linkedin_connection_status = 'connected'
          AND access_token not expired)
-      2. Has an active subscription OR an unexpired trial
+      2. Has an active subscription OR an unexpired trial — or is an admin (`is_admin = 1`),
+         who never pays and stays active whatever `subscription_status` says
       3. Has logged in within their configured inactivate delay
          (NULL delay = never auto-inactivate)
       4. Is not admin-disabled (issue #1603) — the ONE per-user gate every lane reads through
@@ -774,9 +775,11 @@ def get_active_user_ids():
                     AND access_token_created_at IS NOT NULL
                     AND access_token_created_at + INTERVAL access_token_expires_in SECOND > NOW()
 
-                    -- Must have an active or unexpired trial subscription
+                    -- Must have an active or unexpired trial subscription. An admin
+                    -- (`is_admin = 1`) never pays, so Stripe state cannot take one out.
                     AND (
-                        subscription_status = 'active'
+                        is_admin = 1
+                        OR subscription_status = 'active'
                         OR (
                             subscription_status = 'trial'
                             AND (trial_ends_at IS NULL OR trial_ends_at > NOW())
@@ -815,7 +818,8 @@ def get_linkedin_token_user_ids() -> list[int]:
                 WHERE linkedin_connection_status = 'connected'
                   AND access_token IS NOT NULL
                   AND (
-                        subscription_status = 'active'
+                        is_admin = 1
+                        OR subscription_status = 'active'
                         OR (
                             subscription_status = 'trial'
                             AND (trial_ends_at IS NULL OR trial_ends_at > NOW())
@@ -1536,6 +1540,9 @@ def update_subscription_from_stripe(
 
     When tier is None (e.g. subscription deleted) we preserve the existing tier so
     historical data is retained. Pass an explicit empty string to clear it.
+
+    Admins (`is_admin = 1`) never pay, so their Stripe-owned columns are never written: a
+    `customer.subscription.deleted` for an admin's customer matches no row and returns False.
     """
     try:
         with db_cursor(commit=True) as cursor:
@@ -1546,7 +1553,7 @@ def update_subscription_from_stripe(
                            subscription_tier = %s,
                            stripe_subscription_id = %s,
                            subscription_current_period_end = %s
-                       WHERE stripe_customer_id = %s""",
+                       WHERE stripe_customer_id = %s AND is_admin = 0""",
                     (status, tier, subscription_id, current_period_end, stripe_customer_id),
                 )
             else:
@@ -1556,7 +1563,7 @@ def update_subscription_from_stripe(
                        SET subscription_status = %s,
                            stripe_subscription_id = %s,
                            subscription_current_period_end = %s
-                       WHERE stripe_customer_id = %s""",
+                       WHERE stripe_customer_id = %s AND is_admin = 0""",
                     (status, subscription_id, current_period_end, stripe_customer_id),
                 )
             return cursor.rowcount > 0
