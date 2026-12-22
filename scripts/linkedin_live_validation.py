@@ -79,6 +79,7 @@ import time
 from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, urlparse
 
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
@@ -535,6 +536,7 @@ _PROBE_CAPABILITY_SYMBOLS = {
     "occasion_composer.occasion_word_scan": "_occasion_word_scan",
     "occasion_composer.occasion_screen": "_occasion_screen_evidence",
     "article_editor.cover_controls": "article_cover_evidence",
+    "clean_jar": "probe_clean_jar",
 }
 
 
@@ -8125,6 +8127,298 @@ def _sweep_own_profile(driver, user_id: int) -> str:
     return _own_profile_url(driver, user_id) or ""
 
 
+# ───────────────────── clean-jar attribution probe (--clean-jar) ─────────────────────
+# Question it answers in ONE read-only run: when the feed answers a stored-cookie session with a
+# 429, does the 429 follow the stored cookie JAR or the Selenium CLIENT?
+#
+#   1. CONTROL   — no cookies at all, the public login page. If even this does not render, the
+#                  client / egress is what is blocked and the jar is not on trial.
+#   2. CLEAN JAR — a fresh browser state holding ONLY the stored `li_at` + `JSESSIONID`, then the
+#                  feed. Signed in means the OTHER stored cookies (bcookie / bscookie / lidc / li_rm /
+#                  liap, minted by earlier Selenium sessions) were the problem; a 429 here with a
+#                  control that rendered points at `li_at` itself or at the client's signals on an
+#                  authenticated request.
+#
+# It deliberately does NOT go through `get_current_profile` / `login_to_linkedin`: those load the
+# WHOLE jar, may sign in with the password, and persist cookies back. This path installs two stored
+# cookies in the browser and writes nothing anywhere — no `store_cookies`, no breaker write, no
+# password. Cookie VALUES are never printed: names only, and any value that surfaces in a page
+# sample is scrubbed from it.
+CLEAN_JAR_COOKIE_NAMES = ("li_at", "JSESSIONID")
+CLEAN_JAR_ORIGIN = "https://www.linkedin.com/"
+CLEAN_JAR_LOGIN_URL = "https://www.linkedin.com/login"
+CLEAN_JAR_BODY_SAMPLE_CHARS = 200
+_CLEAN_JAR_SIGNED_IN_PATHS = ("/feed", "/home", "/mynetwork", "/jobs", "/messaging",
+                              "/notifications", "/in/", "/search")
+_CLEAN_JAR_CHALLENGE_PATHS = ("/checkpoint", "/authwall", "/challenge", "/captcha",
+                              "/security-verification")
+_CLEAN_JAR_SIGNED_OUT_PATHS = ("/login", "/uas/")
+_CLEAN_JAR_LOGIN_FORM_CSS = "input#username, input[name='session_key']"
+_EMAIL_LIKE = re.compile(r"[\w.+%-]{1,64}@[\w-]{1,255}(?:\.[\w-]{1,63})+")
+_LONG_TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+/=.:%]{24,}")
+
+
+def mask_page_sample(text: Optional[str], secrets=(), limit: int = CLEAN_JAR_BODY_SAMPLE_CHARS) -> str:
+    """The first `limit` characters of visible page text, safe to paste into a public issue.
+
+    Masking runs over the WHOLE text before the cut, so a token straddling the boundary cannot
+    survive as an unmasked prefix. Any `secrets` (the stored cookie values) are scrubbed first.
+    """
+    cleaned = re.sub(r"\s+", " ", text or "").strip()
+    for secret in secrets:
+        if secret and len(str(secret)) >= 6:
+            cleaned = cleaned.replace(str(secret), "[cookie]")
+    cleaned = _EMAIL_LIKE.sub("[email]", cleaned)
+    cleaned = _LONG_TOKEN_LIKE.sub("[token]", cleaned)
+    return cleaned[:limit]
+
+
+def _page_error_class(body: str) -> Optional[str]:
+    """The error page a body is, using production's own classifiers, or None.
+
+    Redirect loop is tested first: that page also carries an `ERR_` code, so the transport test
+    would otherwise claim it (the same ordering `login_to_linkedin` relies on).
+    """
+    from cqc_lem.utilities.linkedin.helper import (
+        _text_is_rate_limited,
+        _text_is_redirect_loop,
+        _text_is_transport_error,
+    )
+    if _text_is_redirect_loop(body):
+        return "redirect_loop"
+    if _text_is_transport_error(body):
+        return "transport_error"
+    if _text_is_rate_limited(body):
+        return "rate_limited_429"
+    return None
+
+
+def classify_control_page(url: str, body: str, form_present: bool,
+                          navigation_failed: bool = False) -> str:
+    """Grade the cookie-less login-page visit.
+
+    One of login_form_rendered / rate_limited_429 / redirect_loop / transport_error / unknown.
+    """
+    if navigation_failed:
+        return "transport_error"
+    error = _page_error_class(body)
+    if error:
+        return error
+    if form_present:
+        return "login_form_rendered"
+    return "unknown"
+
+
+def classify_feed_page(url: str, body: str, navigation_failed: bool = False) -> str:
+    """Grade the clean-jar feed visit.
+
+    One of signed_in / rate_limited_429 / redirect_loop / transport_error / challenge /
+    signed_out / unknown.
+
+    `signed_out` (bounced to the login page) is the one value beyond the original brief: a feed
+    that bounces to login means `li_at` was REJECTED, which is neither a 429 nor a challenge and
+    would otherwise be lost inside `unknown`. Being signed in is never decided from the URL alone —
+    an error body at /feed is an error, not a session.
+    """
+    if navigation_failed:
+        return "transport_error"
+    error = _page_error_class(body)
+    if error:
+        return error
+    path = urlparse(url or "").path or "/"
+    if any(path.startswith(p) for p in _CLEAN_JAR_CHALLENGE_PATHS):
+        return "challenge"
+    if any(path.startswith(p) for p in _CLEAN_JAR_SIGNED_OUT_PATHS):
+        return "signed_out"
+    if any(path.startswith(p) for p in _CLEAN_JAR_SIGNED_IN_PATHS) and (body or "").strip():
+        return "signed_in"
+    return "unknown"
+
+
+def clean_jar_verdict(control: str, clean: str, cookies_present: bool) -> tuple:
+    """`(state, attribution, verdict)` for the two readings.
+
+    `drift` is claimed only against the control: the page loads cookie-less and does NOT load with
+    just `li_at` + `JSESSIONID`. A control that did not render grounds nothing about the jar, so
+    the run is `unknown` (and says the client / egress is the suspect, which is itself the answer
+    to the question the flag exists for).
+    """
+    if control != "login_form_rendered":
+        return (STATE_UNKNOWN, "client_or_egress",
+                f"control (no cookies, public login page) was {control}, not the login form — the "
+                "block does not need any cookie, so it follows the client or its egress, not the "
+                "stored jar")
+    if not cookies_present:
+        return (STATE_UNKNOWN, "undetermined",
+                "control rendered the login form, but no stored li_at was readable, so the clean-jar "
+                "step did not run")
+    if clean == "signed_in":
+        return (STATE_OK, "other_stored_cookies",
+                "control rendered and li_at + JSESSIONID alone sign in — the client is NOT blocked "
+                "and li_at is good, so the rest of the stored jar (bcookie / bscookie / lidc / "
+                "li_rm / liap) is what draws the 429")
+    if clean in ("rate_limited_429", "redirect_loop", "challenge", "signed_out"):
+        return (STATE_DRIFT, "li_at_or_client",
+                f"control rendered the login form but li_at + JSESSIONID alone gave {clean} — the "
+                "extra stored cookies are NOT the cause; it is li_at itself or the client's signals "
+                "on an authenticated request")
+    return (STATE_UNKNOWN, "undetermined",
+            f"control rendered the login form but the clean-jar feed read was {clean}; re-run")
+
+
+def _visit_page(driver, url: str, sleep: Callable) -> dict:
+    """Navigate to `url` and read what rendered. Never raises on a navigation failure.
+
+    A failed `get` is reported by exception CLASS only: the message of a Chrome network error can
+    carry the egress details this report must not.
+    """
+    failed = False
+    try:
+        driver.get(url)
+    except WebDriverException as e:
+        failed = True
+        log_debug(f"clean-jar navigation failed ({type(e).__name__})")
+    sleep(3)
+    try:
+        current = str(driver.current_url or "")
+    except Exception:
+        current = ""
+    try:
+        body = driver.find_element(By.TAG_NAME, "body").text or ""
+    except Exception:
+        body = ""
+    return {"url": current, "body": body, "failed": failed}
+
+
+def _step_reading(page: dict, classification: str, secrets) -> dict:
+    return {"class": classification,
+            "final_path": urlparse(page["url"]).path or "/",
+            "body_sample": mask_page_sample(page["body"], secrets)}
+
+
+def probe_clean_jar(driver, stored_cookies: Optional[list], sleep: Callable = time.sleep) -> dict:
+    """Run the CONTROL then the CLEAN JAR step in this one session and grade both.
+
+    `stored_cookies` is what `get_cookies` returned for the user (None = the read failed). Only
+    `CLEAN_JAR_COOKIE_NAMES` are ever installed. Writes nothing: no cookie persistence, no breaker
+    write, no password sign-in; cookie values appear nowhere in the result.
+    """
+    from cqc_lem.utilities.linkedin.helper import hard_clear_cookies
+    from cqc_lem.utilities.selenium_util import load_cookies
+
+    wanted = [c for c in (stored_cookies or []) if c.get("name") in CLEAN_JAR_COOKIE_NAMES]
+    secrets = [c.get("value") for c in wanted]
+    stored_names = sorted({c.get("name") for c in (stored_cookies or []) if c.get("name")})
+
+    page = _visit_page(driver, CLEAN_JAR_LOGIN_URL, sleep)
+    try:
+        form_present = bool(driver.find_elements(By.CSS_SELECTOR, _CLEAN_JAR_LOGIN_FORM_CSS))
+    except Exception:
+        form_present = False
+    control_class = classify_control_page(page["url"], page["body"], form_present, page["failed"])
+    control = _step_reading(page, control_class, secrets)
+    control["login_form_found"] = form_present
+
+    jar = {"stored_cookie_names": stored_names, "stored_cookies_readable": stored_cookies is not None,
+           "installed_cookie_names": [], "class": "not_run"}
+    have_li_at = any(c.get("name") == "li_at" for c in wanted)
+    if control_class in ("rate_limited_429", "redirect_loop"):
+        # The cookie-less page is already throttled, so the answer (client or egress) is in and a
+        # second request would only deepen the throttle the breaker exists to let decay.
+        jar["class"] = "not_run_control_blocked"
+    elif have_li_at:
+        # Fresh state: the control may have set cookies of its own, and hard_clear_cookies works
+        # even from an error page where the scoped delete is a silent no-op.
+        hard_clear_cookies(driver)
+        if "linkedin.com" not in (page["url"] or ""):
+            # Chrome only accepts a cookie for the origin it is ON.
+            _visit_page(driver, CLEAN_JAR_ORIGIN, sleep)
+        try:
+            load_cookies(driver, wanted)
+            jar["installed_cookie_names"] = sorted(c["name"] for c in wanted)
+        except Exception as e:
+            jar["class"] = "cookie_install_failed"
+            jar["error"] = type(e).__name__
+        if jar["class"] != "cookie_install_failed":
+            feed = _visit_page(driver, FEED_URL, sleep)
+            jar.update(_step_reading(
+                feed, classify_feed_page(feed["url"], feed["body"], feed["failed"]), secrets))
+    elif stored_cookies is None:
+        jar["class"] = "stored_cookies_unreadable"
+    else:
+        jar["class"] = "no_stored_li_at"
+
+    state, attribution, verdict = clean_jar_verdict(control_class, jar["class"], have_li_at)
+    return graded({"control": control, "clean_jar": jar, "attribution": attribution}, state, verdict)
+
+
+def open_clean_jar_session(get_driver_wait_pair: Callable, user_id: int, require_debug_node: bool):
+    """Open a BARE browser for the clean-jar probe, pinned like `open_probe_session` pins its own.
+
+    No login, no cookie load, no profile scrape — `get_current_profile` does all three and the
+    first is exactly what this probe must not do. Refusals match `open_probe_session` so a caller
+    sees one vocabulary.
+    """
+    kwargs = {"session_name": "Live Validation Clean Jar", "user_id": user_id, "debug": True}
+    supported = "debug_required" in inspect.signature(get_driver_wait_pair).parameters
+    if require_debug_node:
+        if not supported:
+            raise ProbeRefused({
+                "refused": True, "reason": "debug_node_pin_unsupported", "wait_seconds": 0,
+                "detail": "the deployed image predates the debug-node pin (#1301), so this run "
+                          "cannot be kept off the production Chrome slots",
+                "action": "wait for the release that ships it, then re-run"})
+        kwargs["debug_required"] = True
+    try:
+        driver, _wait = get_driver_wait_pair(**kwargs)
+    except Exception as e:
+        if type(e).__name__ != "DebugNodeUnavailable":
+            raise
+        raise ProbeRefused({
+            "refused": True, "reason": "debug_node_unavailable", "wait_seconds": 0,
+            "detail": str(e),
+            "action": "the watchable node is busy or absent; re-run later rather than spending a "
+                      "slot the engagement lanes need"}) from e
+    return driver, {"debug_node_pin": "required" if require_debug_node else "best-effort",
+                    "debug_node_pin_supported": supported, "login": "none (bare browser)"}
+
+
+def read_stored_cookies(user_id: int) -> Optional[list]:
+    """Read the user's stored cookie rows (values held in memory only); None when unreadable."""
+    from cqc_lem.utilities.db import get_cookies, get_user_email
+    email = get_user_email(user_id)
+    if not email:
+        return None
+    return get_cookies("https://www.linkedin.com", email)
+
+
+def run_clean_jar(user_id: int, require_debug_node: bool, breaker: dict) -> int:
+    """The `--clean-jar` run, entered only AFTER `main` has read the breaker and not refused.
+
+    The stored cookies are read before Chrome opens so a DB fault costs no browser session.
+    """
+    from cqc_lem.utilities.selenium_util import get_driver_wait_pair, quit_gracefully
+
+    stored = read_stored_cookies(user_id)
+    try:
+        driver, session_reading = open_clean_jar_session(get_driver_wait_pair, user_id,
+                                                         require_debug_node)
+    except ProbeRefused as refused:
+        return emit_refusal(user_id, refused.refusal, breaker, guard_ledger())
+    install_read_only_guard()
+    report = {"user_id": user_id, "probe_script": probe_script_reading(), "session": session_reading}
+    try:
+        report["clean_jar"] = probe_clean_jar(driver, stored)
+    finally:
+        quit_gracefully(driver)
+    report["breaker"] = breaker
+    report["read_only_guard"] = guard_ledger()
+    print(REPORT_JSON_BEGIN)
+    print(json.dumps(report, indent=2))
+    print(REPORT_JSON_END)
+    return 0
+
+
 def build_parser() -> "argparse.ArgumentParser":
     """The CLI, built apart from `main` so the coverage matrix can be checked against it without
     running a browser: a `SURFACES` row naming a flag that does not exist is a surface nobody can
@@ -8284,10 +8578,37 @@ def build_parser() -> "argparse.ArgumentParser":
                         help="profile URL for the sweep's --profile-scrape leg; defaults to the "
                              "user's OWN profile, which carries no degree badge and therefore "
                              "leaves the degree half ungrounded")
+    parser.add_argument("--clean-jar", action="store_true",
+                        help="attribute the feed 429 in ONE read-only run: a cookie-less visit to "
+                             "the public login page (control), then a fresh browser holding ONLY "
+                             "the stored li_at + JSESSIONID visiting the feed. Tells a bad stored "
+                             "jar from a blocked client. Runs alone (no other probe flag), signs "
+                             "in with nothing, persists no cookie, writes no breaker state and "
+                             "prints cookie names only.")
     parser.add_argument("--surfaces", action="store_true",
                         help="print the Selenium surface / probe coverage matrix as JSON and exit "
                              "(no browser, no network)")
     return parser
+
+
+def _probe_requested(args) -> bool:
+    """True when any per-surface probe flag was passed.
+
+    Everything except `--sweep`, `--surfaces` and `--clean-jar`.
+    """
+    return bool(args.post_url or args.probe_composer or args.comment_outcome_url
+                or args.commenter_read is not None or args.dm_thread_url
+                or args.article_editor_url or args.feed_sort or args.reaction_probe
+                or args.roster_follow or args.roster_connect or args.appreciation_sources
+                or args.sent_invites or args.profile_views or args.connect_dialog
+                or args.profile_scrape or args.profile_experiences or args.catchup_cards
+                or args.profile_audit_fields
+                or args.group_composer or args.group_membership is not None
+                or args.occasion_composer is not None
+                or args.group_feed_composer is not None
+                or args.home_feed_composer
+                or args.company_invite or args.permalink_comment or args.newsletter_url
+                or args.newsletter_edition)
 
 
 def main(argv: Optional[list] = None) -> int:
@@ -8298,21 +8619,14 @@ def main(argv: Optional[list] = None) -> int:
         print(json.dumps({"surfaces": list(SURFACES), "sweep": list(SWEEP_ORDER)}, indent=2))
         return 0
 
-    if not (args.post_url or args.probe_composer or args.comment_outcome_url
-            or args.commenter_read is not None or args.dm_thread_url
-            or args.article_editor_url or args.feed_sort or args.reaction_probe
-            or args.roster_follow or args.roster_connect or args.appreciation_sources
-            or args.sent_invites or args.profile_views or args.connect_dialog
-            or args.profile_scrape or args.profile_experiences or args.catchup_cards
-            or args.profile_audit_fields
-            or args.group_composer or args.group_membership is not None
-            or args.occasion_composer is not None
-            or args.group_feed_composer is not None
-            or args.home_feed_composer
-            or args.company_invite or args.permalink_comment or args.newsletter_url
-            or args.newsletter_edition
-            or args.sweep):
-        parser.error("nothing to probe — pass --sweep, --surfaces, --post-url, "
+    if args.clean_jar:
+        # Alone on purpose: every other probe signs in through `get_current_profile`, which loads
+        # the WHOLE stored jar and persists cookies back — the opposite of what this one measures.
+        if _probe_requested(args) or args.sweep:
+            parser.error("--clean-jar runs alone: it opens a bare browser and loads no stored "
+                         "session, so it cannot share a run with any other probe")
+    elif not (_probe_requested(args) or args.sweep):
+        parser.error("nothing to probe — pass --sweep, --surfaces, --clean-jar, --post-url, "
                      "--comment-outcome-url, --commenter-read, "
                      "--dm-thread-url, --article-editor-url, --feed-sort, "
                      "--profile-views, --profile-scrape, --profile-experiences, "
@@ -8334,6 +8648,9 @@ def main(argv: Optional[list] = None) -> int:
     refusal = breaker_refusal(breaker)
     if refusal:
         return emit_refusal(args.user_id, refusal, breaker, guard_ledger())
+
+    if args.clean_jar:
+        return run_clean_jar(args.user_id, args.require_debug_node, breaker)
 
     from cqc_lem.utilities.linkedin.session import get_current_profile
     from cqc_lem.utilities.selenium_util import quit_gracefully
