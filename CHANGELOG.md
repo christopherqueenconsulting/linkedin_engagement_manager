@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.238.3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.238.2...v0.238.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ops:** raise Flower and LiteLLM memory limits, cap Flower task history ([#3064](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3064)) ([14f3269](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/14f326948b21a993276bed0ca9dfc73141e39d32))
+
 ## [0.238.2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.238.1...v0.238.2) (2026-12-21)
 
 
