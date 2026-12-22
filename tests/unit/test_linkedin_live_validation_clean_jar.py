@@ -482,6 +482,12 @@ class TestVerdict:
         assert llv.clean_jar_verdict("rate_limited_429", "rate_limited_429", True)[0] == llv.STATE_UNKNOWN
         assert llv.clean_jar_verdict("login_form_rendered", "rate_limited_429", True)[0] == llv.STATE_DRIFT
 
+    def test_a_failed_cookie_install_points_at_the_cookie_not_a_rerun(self):
+        state, attribution, verdict = llv.clean_jar_verdict(
+            "login_form_rendered", "cookie_install_failed", True)
+        assert (state, attribution) == (llv.STATE_UNKNOWN, "undetermined")
+        assert "re-run" not in verdict and "li_at" in verdict
+
 
 @pytest.mark.unit
 class TestOpenCleanJarSession:

@@ -8346,9 +8346,10 @@ def clean_jar_verdict(control: str, clean: str, cookies_present: bool) -> tuple:
     """`(state, attribution, verdict)` for the two readings.
 
     `drift` is claimed only against the control: the page loads cookie-less and does NOT load with
-    just `li_at` + `JSESSIONID`. A control that did not render grounds nothing about the jar, so
-    the run is `unknown` (and says the client / egress is the suspect, which is itself the answer
-    to the question the flag exists for).
+    just `li_at` + `JSESSIONID`. A control that was a 429, a loop or a transport error grounds
+    nothing about the jar, so the run is `unknown` / `client_or_egress` (the block needs no cookie,
+    which is itself the answer the flag exists for). A control that rendered a page matching
+    neither login signal is `unknown` / `undetermined`: the page itself needs a look first.
     """
     if control == "unknown":
         return (STATE_UNKNOWN, "undetermined",
@@ -8364,6 +8365,11 @@ def clean_jar_verdict(control: str, clean: str, cookies_present: bool) -> tuple:
         return (STATE_UNKNOWN, "undetermined",
                 "control rendered the login form, but no stored li_at was readable, so the clean-jar "
                 "step did not run")
+    if clean == "cookie_install_failed":
+        return (STATE_UNKNOWN, "undetermined",
+                "control rendered the login form, but li_at was not present in the browser after "
+                "install, so the clean-jar step did not run; check the stored li_at cookie, not "
+                "the client")
     if clean == "signed_in":
         return (STATE_OK, "other_stored_cookies",
                 "control rendered and li_at + JSESSIONID alone sign in — the client is NOT blocked "
