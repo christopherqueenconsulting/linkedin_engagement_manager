@@ -31,6 +31,13 @@ printf '%s - flower.persistence - INFO - resolved --db path: %s (FLOWER_PERSISTE
 # No --broker-api: it is the RabbitMQ management-API URL, meaningless on Redis, and flower >= 2.2
 # exits 1 on any non-http(s) value — passing the redis:// broker URL crash-looped Flower on 0.181.x.
 # --broker is a CELERY option, so it goes before `flower`, never after it.
+#
+# --max_tasks bounds the task events Flower keeps in memory. Flower's own default is 100000, which
+# filled a 512m container and its swap within about 36 minutes of a restart (2026-12-22,
+# docs/container-resource-limits.md). 10000 is one tenth of that and fits the container's limit with
+# room to spare; raise it via CELERY_FLOWER_MAX_TASKS in .env, not here. Workers are
+# capped separately by Flower's max_workers default, and offline workers are deliberately NOT purged
+# (docs/celery-flower-guide.md). The shelve file behind FLOWER_PERSISTENT is left as it was.
 celery --app cqc_lem.app.my_celery \
   --broker="${CELERY_BROKER_URL}" \
   flower \
@@ -38,5 +45,6 @@ celery --app cqc_lem.app.my_celery \
   --address=0.0.0.0 \
   --logging="INFO" \
   --logfile="/app/logs/flower.log" \
+  --max_tasks="${CELERY_FLOWER_MAX_TASKS:-10000}" \
   --state_save_interval="${CELERY_FLOWER_STATE_SAVE_INTERVAL}"
   #--basic_auth=admin:${CELERY_FLOWER_PASSWORD}

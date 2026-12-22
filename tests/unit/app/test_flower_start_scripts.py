@@ -37,6 +37,22 @@ class TestFlowerStartScripts:
                 value = arg.partition("=")[2]
                 assert value.startswith(("http://", "https://")), arg
 
+    def test_task_history_is_bounded_below_flowers_default(self, name: str) -> None:
+        """Flower keeps 100000 task events by default, which filled a 512m container (2026-12-22).
+
+        The cap is a ``flower`` option, so it goes after ``flower``, and its default must stay a
+        number under Flower's own so an unset ``CELERY_FLOWER_MAX_TASKS`` still bounds memory.
+        """
+        argv = _celery_argv((FLOWER_DIR / name).read_text())
+        flower_at = argv.index("flower")
+        caps = [(i, arg) for i, arg in enumerate(argv) if arg.startswith("--max_tasks=")]
+        assert len(caps) == 1, argv
+        at, arg = caps[0]
+        assert at > flower_at, argv
+        match = re.fullmatch(r"--max_tasks=\$\{CELERY_FLOWER_MAX_TASKS:-(\d+)\}", arg)
+        assert match, arg
+        assert 0 < int(match.group(1)) < 100000, arg
+
     def test_broker_is_a_celery_option_before_flower(self, name: str) -> None:
         argv = _celery_argv((FLOWER_DIR / name).read_text())
         flower_at = argv.index("flower")
