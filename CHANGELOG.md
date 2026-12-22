@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.239.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.238.3...v0.239.0) (2026-12-22)
+
+
+### Features
+
+* **tts:** default tutorial voice-over to openai-realtime (closes [#2258](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/2258)) ([#3047](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3047)) ([8eb9f32](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/8eb9f322db6c11bac1a013a51c8f6fb6c1697139))
+
+
+### Bug Fixes
+
+* **billing:** keep admin accounts active regardless of Stripe state (closes [#3074](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3074)) ([#3076](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3076)) ([49ecc8f](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/49ecc8f55847a3449c5d214c9f5b54947dd29540))
+
 ## [0.238.3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.238.2...v0.238.3) (2026-12-22)
 
 
