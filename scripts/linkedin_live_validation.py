@@ -8415,7 +8415,8 @@ def open_clean_jar_session(get_driver_wait_pair: Callable, user_id: int, require
             raise
         raise ProbeRefused({
             "refused": True, "reason": "debug_node_unavailable", "wait_seconds": 0,
-            "detail": str(e),
+            # Fixed text: the exception's own message names the node host and port.
+            "detail": "the watchable debug node is busy, absent or not registered",
             "action": "the watchable node is busy or absent; re-run later rather than spending a "
                       "slot the engagement lanes need"}) from e
     return driver, {"debug_node_pin": "required" if require_debug_node else "best-effort",
@@ -8434,6 +8435,15 @@ def read_stored_cookies(user_id: int) -> Optional[list]:
         # The class only: a decrypt or driver error must not put anything but its name in a report.
         log_debug(f"clean-jar could not read the stored cookies ({type(e).__name__})")
         return None
+
+
+def redact_breaker_reading(reading: dict) -> dict:
+    """A copy of the breaker reading whose free-text reason is safe to paste into a public issue.
+
+    `breaker_reading` interpolates a Redis client error verbatim, and that text can carry the
+    broker's host and port. The decision fields are untouched, so the refusal logic is unchanged.
+    """
+    return {**reading, "reason": mask_page_sample(str(reading.get("reason", "")), limit=300)}
 
 
 def run_clean_jar(user_id: int, require_debug_node: bool, breaker: dict) -> int:
@@ -8690,6 +8700,8 @@ def main(argv: Optional[list] = None) -> int:
     # genuinely stuck breaker clears the breaker itself — the state this reads — rather than
     # teaching the probe to ignore it.
     breaker = breaker_reading()
+    if args.clean_jar:
+        breaker = redact_breaker_reading(breaker)
     refusal = breaker_refusal(breaker)
     if refusal:
         return emit_refusal(args.user_id, refusal, breaker, guard_ledger())

@@ -513,6 +513,29 @@ class TestMainCleanJar:
         printed = capsys.readouterr().out
         assert "secret-ish" not in printed and "stored_cookies_unreadable" in printed
 
+    def test_a_refusal_never_prints_the_node_or_broker_address(self, monkeypatch, capsys):
+        monkeypatch.setattr(llv, "breaker_reading",
+                            lambda: {"readable": False, "open": False, "wait_seconds": 0,
+                                     "reason": "the breaker state could not be read "
+                                               "(ConnectionError: Error 111 connecting to "
+                                               "redis.internal:6379. Connection refused.)"})
+        assert llv.main(["--clean-jar"]) == llv.BREAKER_REFUSAL_EXIT_CODE
+        out = capsys.readouterr().out
+        assert "redis.internal" not in out and "6379" not in out
+        assert "rate_limit_breaker_unreadable" in out
+
+    def test_a_busy_node_refusal_carries_fixed_text_not_the_exception(self):
+        class DebugNodeUnavailable(RuntimeError):
+            pass
+
+        def pair(session_name, user_id, debug, debug_required=False):
+            raise DebugNodeUnavailable("debug node 10.0.0.5:4444 unavailable (registered=True)")
+
+        with pytest.raises(llv.ProbeRefused) as refused:
+            llv.open_clean_jar_session(pair, 1, require_debug_node=True)
+        assert "10.0.0.5" not in json.dumps(refused.value.refusal)
+        assert "4444" not in json.dumps(refused.value.refusal)
+
     def test_it_runs_alone(self):
         with pytest.raises(SystemExit):
             llv.main(["--clean-jar", "--feed-sort"])
