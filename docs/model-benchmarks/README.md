@@ -782,11 +782,11 @@ narrates through the `lem-tts-realtime` tier (`gpt-realtime-2.1-mini` over LiteL
 `/v1/realtime`): `_tts_realtime` instructs the model to read the text verbatim, streams 24 kHz PCM
 and encodes it to mp3, and bills the response's reported token usage at
 `TUTORIAL_TTS_REALTIME_COST_PER_1M_IN` / `_OUT` ($0.60 / $20.00, every output token at the audio
-rate, so a slight ceiling). The default provider is still `openai`, so `lem-tts` keeps serving
-`tts-1` until the owner has listened to side-by-side samples (#2472). Whether the model reads
-verbatim, and whether LiteLLM proxies this model's realtime session, are both checked by that
-first sample run. The `lem-tts` swap, its cost constant and the pinned price in
-`.litellm/model_prices_snapshot.json` change after that listen, not before it.
+rate, so a slight ceiling). Since the ea-lem decision on #2258 (Decision-Rights R2, 2026-12-18)
+`openai-realtime` is the DEFAULT provider; the listen against the #2809 sample script was skipped
+because `tts-1` sunsets 2027-01-06. `lem-tts` stays on `tts-1` as the revert path (set
+`TUTORIAL_TTS_PROVIDER=openai`) until it sunsets, and the realtime rate constants are the cost
+basis. A voice the owner later dislikes is a follow-up issue.
 
 ### Metered text candidates: OpenRouter or OpenAI (#2256)
 
