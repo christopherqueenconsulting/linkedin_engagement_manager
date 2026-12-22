@@ -7,9 +7,12 @@ packages. Every stub appends one line to a call log; the tests read that log to 
 script did and, above all, did not do.
 """
 
+import gzip
+import hashlib
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import textwrap
 import time
@@ -21,8 +24,10 @@ SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "ops" / "vps_maintena
 
 REAL_TOOLS = (
     "bash cat cut sort uniq tr sed awk grep mktemp diff comm find date ls wc df head tail rm "
-    "mkdir touch env basename dirname sleep"
+    "mkdir touch env basename dirname sleep gzip sha256sum git stat chmod tee readlink"
 ).split()
+
+INSTALL = "apt-get install --only-upgrade -y --no-remove -o Dpkg::Options::=--force-confold"
 
 # name -> shell body (after the call-log prelude). State lives in files under $STUB_STATE.
 STUBS = {
@@ -36,7 +41,17 @@ STUBS = {
         if [ "$1" = "showhold" ]; then cat "$STUB_STATE/held" 2>/dev/null || true; fi
     """,
     "apt-get": """
+        if [ "$1" = "-s" ]; then
+          echo "Inst docker-ce [5:29.9.2] (5:29.10.2 stable [amd64])"
+          exit 0
+        fi
         if [ "$1" = "install" ]; then
+          echo "STUB-APT-OUTPUT"
+          awk '/^SigIgn/ {print $2}' /proc/self/status > "$STUB_STATE/sigign"
+          readlink "/proc/$$/fd/0" > "$STUB_STATE/apt_stdin_target"
+          if [ -e "$STUB_STATE/apt_reads_stdin" ]; then
+            cat | wc -c > "$STUB_STATE/apt_stdin_bytes"
+          fi
           case " $* " in *" ${STUB_APT_FAIL:-NOPE} "*) echo "E: boom" >&2; exit 100 ;; esac
           touch "$STUB_STATE/installed"
         fi
@@ -72,6 +87,8 @@ STUBS = {
             else
               cat "$STUB_STATE/ps" 2>/dev/null || true
             fi ;;
+          info)
+            if [ -e "$STUB_STATE/live_restore_off" ]; then echo false; else echo true; fi ;;
           exec) [ -e "$STUB_STATE/health_fail" ] && exit 22; exit 0 ;;
         esac
     """,
@@ -113,10 +130,12 @@ class Box:
         self.calls = root / "calls.log"
         self.reboot_file = root / "reboot-required"
         self.daemon_json = root / "daemon.json"
+        self.uu_conf = root / "52lem-unattended.conf"
         self.bin.mkdir()
         self.state.mkdir()
         self.calls.write_text("")
         self.daemon_json.write_text('{"live-restore": true}')
+        self.uu_conf.write_text('Unattended-Upgrade::Automatic-Reboot-Time "08:00";\n')
         for tool in REAL_TOOLS:
             real = shutil.which(tool)
             assert real, f"test host lacks {tool}"
@@ -159,14 +178,27 @@ class Box:
     def flag(self, name: str) -> None:
         (self.state / name).write_text("")
 
-    def make_backup(self, age_hours: float = 1.0, empty: bool = False) -> Path:
-        backup = self.root / "backup.sql.gz"
-        backup.write_text("" if empty else "dump")
+    def make_backup(
+        self,
+        age_hours: float = 1.0,
+        empty: bool = False,
+        corrupt: bool = False,
+        name: str = "db-20261222T000000Z.sql.gz",
+        where: Path | None = None,
+    ) -> Path:
+        """Write a database dump stand-in: valid gzip unless told otherwise."""
+        backup = (where or self.root) / name
+        if empty:
+            backup.write_bytes(b"")
+        elif corrupt:
+            backup.write_bytes(b"this is not gzip data")
+        else:
+            backup.write_bytes(gzip.compress(b"CREATE TABLE t (id INT);\n"))
         stamp = time.time() - age_hours * 3600
         os.utime(backup, (stamp, stamp))
         return backup
 
-    def run(self, *args: str, uid: int = 1000, **extra_env: str) -> subprocess.CompletedProcess:
+    def env(self, uid: int, extra: dict) -> dict:
         env = {
             "PATH": str(self.bin),
             "HOME": str(self.root),
@@ -176,23 +208,43 @@ class Box:
             "LOG_DIR": str(self.log_dir),
             "REBOOT_REQUIRED_FILE": str(self.reboot_file),
             "DOCKER_DAEMON_JSON": str(self.daemon_json),
-            "UU_CONF": str(self.root / "no-such-52lem.conf"),
+            "UU_CONF": str(self.uu_conf),
             "UU_LOG": str(self.root / "no-such-uu.log"),
             "LEM_HEALTH_INTERVAL": "0",
             "LEM_HEALTH_TIMEOUT": "1",
             "MIN_FREE_ROOT_MB": "1",
             "MIN_FREE_BOOT_MB": "1",
+            # The test seam: without it --apply drops the gate-related overrides above.
+            "LEM_MAINT_TEST_OVERRIDES": "1",
+            "LEM_MAINT_EXPECT_UID": str(os.getuid()),
         }
-        env.update(extra_env)
+        env.update(extra)
+        return env
+
+    def run(self, *args: str, uid: int = 1000, **extra_env: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             [str(self.bin / "bash"), str(SCRIPT), *args],
             capture_output=True,
             text=True,
-            env=env,
+            env=self.env(uid, extra_env),
             timeout=60,
             # No controlling terminal, so the P2 "type yes" prompt cannot be answered.
             start_new_session=True,
             stdin=subprocess.DEVNULL,
+            check=False,
+        )
+
+    def run_piped(self, *args: str, uid: int = 0, **extra_env: str) -> subprocess.CompletedProcess:
+        """Run the way --ssh does: the script text arrives on stdin of `bash -s`."""
+        return subprocess.run(
+            [str(self.bin / "bash"), "-s", "--", *args],
+            # Trailing bytes after the script: a child that inherits stdin would read them.
+            input=SCRIPT.read_text() + "\nTRAILING-STDIN-BYTES\n",
+            capture_output=True,
+            text=True,
+            env=self.env(uid, extra_env),
+            timeout=60,
+            start_new_session=True,
             check=False,
         )
 
@@ -201,6 +253,15 @@ class Box:
 
     def calls_matching(self, needle: str) -> list:
         return [ln for ln in self.calls_text().splitlines() if needle in ln]
+
+    def real_apt_calls(self) -> list:
+        """apt-get calls that can change the box: everything except the read-only `-s` simulation."""
+        return [
+            ln for ln in self.calls_text().splitlines() if ln.startswith("apt-get") and not ln.startswith("apt-get -s")
+        ]
+
+    def run_logs(self) -> list:
+        return sorted(self.log_dir.glob("*-run.log"))
 
 
 @pytest.fixture
@@ -228,7 +289,7 @@ def test_dry_run_changes_nothing(box: Box, uid: int) -> None:
     assert proc.returncode == 0, out(proc)
     assert "DRY" in out(proc)
     assert "would run" in out(proc)
-    assert not box.calls_matching("apt-get"), box.calls_text()
+    assert not box.real_apt_calls(), box.calls_text()
     assert not box.calls_matching("apt-mark hold")
     assert not box.calls_matching("apt-mark unhold")
     assert not box.calls_matching("systemctl reboot")
@@ -252,8 +313,18 @@ def test_dry_run_groups_the_upgradable_list(box: Box) -> None:
     assert "cloud-init -> 26.2" in text
 
 
+def test_dry_run_continues_past_a_failed_check_but_apply_stops(box: Box) -> None:
+    box.set_ps(["web_api_blue|Up 2 hours (unhealthy)"])
+    dry = box.run()
+    assert dry.returncode == 1, out(dry)
+    assert "== P1" in out(dry) and "== P3" in out(dry)
+    applied = box.run("--apply", uid=0)
+    assert applied.returncode == 1, out(applied)
+    assert "== P1" not in out(applied)
+
+
 # ---------------------------------------------------------------------------------------------
-# --apply guard
+# --apply guard, log directory, signals
 # ---------------------------------------------------------------------------------------------
 
 
@@ -261,7 +332,7 @@ def test_apply_without_root_is_refused_with_exit_3(box: Box) -> None:
     proc = box.run("--apply", uid=1000)
     assert proc.returncode == 3, out(proc)
     assert "must run as root" in out(proc)
-    assert not box.calls_matching("apt-get")
+    assert not box.real_apt_calls()
     assert not box.log_dir.exists()
 
 
@@ -275,6 +346,104 @@ def test_apply_as_root_writes_snapshot_and_run_log(box: Box) -> None:
     assert "cloudflared\t2026.10.3" in before
 
 
+def test_log_dir_is_0750_and_files_are_0600(box: Box) -> None:
+    proc = box.run("--apply", "--phase", "0", uid=0)
+    assert proc.returncode == 0, out(proc)
+    assert stat.S_IMODE(box.log_dir.stat().st_mode) == 0o750
+    files = list(box.log_dir.iterdir())
+    assert files
+    for f in files:
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600, f
+
+
+def test_existing_log_dir_with_loose_mode_is_tightened(box: Box) -> None:
+    box.log_dir.mkdir(mode=0o777)
+    box.log_dir.chmod(0o777)
+    proc = box.run("--apply", "--phase", "0", uid=0)
+    assert proc.returncode == 0, out(proc)
+    assert stat.S_IMODE(box.log_dir.stat().st_mode) == 0o750
+
+
+def test_log_dir_owned_by_someone_else_is_refused(box: Box) -> None:
+    box.log_dir.mkdir()
+    # The expected owner is root (uid 0) in production; here say it is a uid that is not ours.
+    proc = box.run("--apply", "--phase", "0", uid=0, LEM_MAINT_EXPECT_UID=str(os.getuid() + 1))
+    assert proc.returncode == 3, out(proc)
+    assert "owned by uid" in out(proc)
+    assert not box.real_apt_calls()
+    assert not list(box.log_dir.iterdir())
+
+
+def test_log_dir_symlink_is_refused(box: Box) -> None:
+    target = box.root / "elsewhere"
+    target.mkdir()
+    box.log_dir.symlink_to(target)
+    proc = box.run("--apply", "--phase", "0", uid=0)
+    assert proc.returncode == 3, out(proc)
+    assert "symlink" in out(proc)
+    assert not list(target.iterdir())
+
+
+def test_log_dir_that_is_a_file_is_refused(box: Box) -> None:
+    box.log_dir.write_text("not a directory")
+    proc = box.run("--apply", "--phase", "0", uid=0)
+    assert proc.returncode == 3, out(proc)
+    assert "not a directory" in out(proc)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="would create the real log directory as root")
+def test_apply_ignores_gate_overrides_without_the_test_seam(box: Box) -> None:
+    proc = box.run("--apply", "--phase", "3", uid=0, LEM_MAINT_TEST_OVERRIDES="0")
+    assert "ignoring environment override LOG_DIR in --apply mode" in out(proc)
+    assert "ignoring environment override REBOOT_REQUIRED_FILE in --apply mode" in out(proc)
+    # The override was dropped, so nothing was written under the test's LOG_DIR.
+    assert not box.log_dir.exists()
+
+
+def test_dry_run_still_honours_overrides(box: Box) -> None:
+    proc = box.run("--phase", "0")
+    assert "ignoring environment override" not in out(proc)
+
+
+def test_apply_installs_hup_and_pipe_traps(box: Box) -> None:
+    proc = box.run("--apply", "--phase", "1", uid=0)
+    assert proc.returncode == 0, out(proc)
+    mask = int((box.state / "sigign").read_text().strip(), 16)
+    # SIGHUP is signal 1 (bit 0) and SIGPIPE is signal 13 (bit 12): both inherited as ignored.
+    assert mask & 0x1, hex(mask)
+    assert mask & (1 << 12), hex(mask)
+
+
+def test_apply_writes_child_output_to_the_run_log(box: Box) -> None:
+    proc = box.run("--apply", "--phase", "1", uid=0)
+    assert proc.returncode == 0, out(proc)
+    assert "STUB-APT-OUTPUT" in proc.stdout
+    (log,) = box.run_logs()
+    text = log.read_text()
+    assert "STUB-APT-OUTPUT" in text
+    assert INSTALL in text
+    assert "exit code: 0" in text
+
+
+def test_a_child_that_reads_stdin_cannot_swallow_the_script(box: Box) -> None:
+    box.flag("apt_reads_stdin")
+    proc = box.run_piped("--apply", "--phase", "1")
+    assert proc.returncode == 0, out(proc)
+    assert "== summary (apply)" in proc.stdout
+    assert proc.stdout.rstrip().endswith("exit code: 0")
+    # bash may already have buffered the whole script, so the proof is what apt-get was handed:
+    # /dev/null, never the pipe the script text arrived on.
+    assert (box.state / "apt_stdin_target").read_text().strip() == "/dev/null"
+    assert (box.state / "apt_stdin_bytes").read_text().strip() == "0"
+
+
+def test_piped_failure_still_reports_the_failure(box: Box) -> None:
+    box.flag("apt_reads_stdin")
+    proc = box.run_piped("--apply", "--phase", "1", STUB_APT_FAIL="cloudflared")
+    assert proc.returncode == 1, out(proc)
+    assert proc.stdout.rstrip().endswith("exit code: 1")
+
+
 # ---------------------------------------------------------------------------------------------
 # P1
 # ---------------------------------------------------------------------------------------------
@@ -283,11 +452,19 @@ def test_apply_as_root_writes_snapshot_and_run_log(box: Box) -> None:
 def test_p1_upgrades_one_package_at_a_time_in_order(box: Box) -> None:
     proc = box.run("--apply", "--phase", "1", uid=0)
     assert proc.returncode == 0, out(proc)
-    installs = box.calls_matching("apt-get install")
-    assert installs == [
-        "apt-get install --only-upgrade -y cloudflared",
-        "apt-get install --only-upgrade -y gh",
+    assert box.calls_matching("apt-get install") == [
+        f"{INSTALL} cloudflared",
+        f"{INSTALL} gh",
     ]
+
+
+def test_install_commands_carry_no_remove_and_force_confold(box: Box) -> None:
+    box.run("--apply", "--phase", "1", uid=0)
+    installs = box.calls_matching("apt-get install")
+    assert installs
+    for call in installs:
+        assert "--no-remove" in call
+        assert "-o Dpkg::Options::=--force-confold" in call
 
 
 def test_p1_failed_post_check_stops_and_prints_rollback(box: Box) -> None:
@@ -296,12 +473,13 @@ def test_p1_failed_post_check_stops_and_prints_rollback(box: Box) -> None:
     assert proc.returncode == 1, out(proc)
     assert "ROLLBACK: apt-get install -y --allow-downgrades cloudflared=2026.10.3" in out(proc)
     # The run stopped: gh (next in line) was never upgraded.
-    assert not box.calls_matching("-y gh")
+    assert not box.calls_matching("force-confold gh")
 
 
 def test_p1_failed_post_check_blocks_later_phases(box: Box) -> None:
     box.flag("cf_fail_after")
-    proc = box.run("--apply", "--phase", "1,2,3", "--confirm-backup", str(box.make_backup()), "--yes", uid=0)
+    backup = box.make_backup()
+    proc = box.run("--apply", "--phase", "1,2,3", "--confirm-backup", str(backup), "--yes", uid=0)
     assert proc.returncode == 1, out(proc)
     assert "== P2" not in out(proc)
     assert not box.calls_matching("docker-ce")
@@ -311,6 +489,15 @@ def test_p1_install_command_failure_prints_rollback(box: Box) -> None:
     proc = box.run("--apply", "--phase", "1", uid=0, STUB_APT_FAIL="cloudflared")
     assert proc.returncode == 1, out(proc)
     assert "ROLLBACK: apt-get install -y --allow-downgrades cloudflared=2026.10.3" in out(proc)
+
+
+def test_p1_cloudflared_container_tunnel_without_host_unit_passes(box: Box) -> None:
+    # The documented deploy runs the tunnel as a container; an inactive host unit is not a failure
+    # when it was inactive before the upgrade too.
+    box.flag("cf_inactive")
+    proc = box.run("--apply", "--phase", "1", uid=0)
+    assert proc.returncode == 0, out(proc)
+    assert box.calls_matching(f"{INSTALL} cloudflared")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -338,36 +525,83 @@ def test_p0_health_url_failure_is_a_failed_check(box: Box) -> None:
 # ---------------------------------------------------------------------------------------------
 
 
+def p2(box: Box, *extra: str, backup: Path | None = None, yes: bool = True, **env: str):
+    args = ["--apply", "--phase", "2"]
+    if backup is not None:
+        args += ["--confirm-backup", str(backup)]
+    if yes:
+        args.append("--yes")
+    return box.run(*args, *extra, uid=0, **env)
+
+
 def test_p2_refuses_without_backup(box: Box) -> None:
-    proc = box.run("--apply", "--phase", "2", "--yes", uid=0)
+    proc = p2(box)
     assert proc.returncode == 3, out(proc)
     assert "--confirm-backup" in out(proc)
     assert not box.calls_matching("apt-get install")
 
 
-@pytest.mark.parametrize("kind", ["missing", "empty", "stale"])
-def test_p2_refuses_a_bad_backup(box: Box, kind: str) -> None:
-    if kind == "missing":
-        backup = box.root / "nope"
-    elif kind == "empty":
-        backup = box.make_backup(empty=True)
-    else:
-        backup = box.make_backup(age_hours=48)
-    proc = box.run("--apply", "--phase", "2", "--confirm-backup", str(backup), "--yes", uid=0)
+def test_p2_refuses_a_missing_backup_path(box: Box) -> None:
+    proc = p2(box, backup=box.root / "nope")
     assert proc.returncode == 3, out(proc)
     assert not box.calls_matching("apt-get install")
 
 
-def test_p2_refuses_an_empty_backup_directory(box: Box) -> None:
+@pytest.mark.parametrize(
+    "case",
+    [
+        "file_empty",
+        "file_stale",
+        "file_corrupt",
+        "dir_empty",
+        "dir_only_chrome_archive",
+        "dir_fresh_empty_dump",
+        "dir_old_valid_dump",
+        "dir_fresh_corrupt_dump",
+    ],
+)
+def test_p2_refuses_every_weak_backup(box: Box, case: str) -> None:
     folder = box.root / "bk"
     folder.mkdir()
-    proc = box.run("--apply", "--phase", "2", "--confirm-backup", str(folder), "--yes", uid=0)
+    if case == "file_empty":
+        backup = box.make_backup(empty=True)
+    elif case == "file_stale":
+        backup = box.make_backup(age_hours=48)
+    elif case == "file_corrupt":
+        backup = box.make_backup(corrupt=True)
+    elif case == "dir_empty":
+        backup = folder
+    elif case == "dir_only_chrome_archive":
+        box.make_backup(name="chrome-profile-20261222.tar.gz", where=folder)
+        backup = folder
+    elif case == "dir_fresh_empty_dump":
+        box.make_backup(empty=True, where=folder)
+        backup = folder
+    elif case == "dir_old_valid_dump":
+        box.make_backup(age_hours=72, where=folder)
+        backup = folder
+    else:
+        box.make_backup(corrupt=True, where=folder)
+        backup = folder
+    proc = p2(box, backup=backup)
     assert proc.returncode == 3, out(proc)
+    assert "gate 3" in out(proc)
+    assert not box.calls_matching("apt-get install")
+
+
+def test_p2_accepts_a_directory_holding_a_fresh_valid_dump(box: Box) -> None:
+    folder = box.root / "bk"
+    folder.mkdir()
+    box.make_backup(where=folder)
+    box.make_backup(name="chrome-profile-1.tar.gz", corrupt=True, where=folder)
+    proc = p2(box, backup=folder)
+    assert proc.returncode == 0, out(proc)
+    assert box.calls_matching("apt-get install")
 
 
 def test_p2_refuses_without_confirmation(box: Box) -> None:
     backup = box.make_backup()
-    proc = box.run("--apply", "--phase", "2", "--confirm-backup", str(backup), uid=0)
+    proc = p2(box, backup=backup, yes=False)
     assert proc.returncode == 3, out(proc)
     assert "no confirmation" in out(proc)
     assert not box.calls_matching("apt-get install")
@@ -375,44 +609,72 @@ def test_p2_refuses_without_confirmation(box: Box) -> None:
 
 def test_p2_refuses_when_a_container_is_unhealthy(box: Box) -> None:
     box.set_ps(["web_api_blue|Restarting (1) 3 seconds ago"])
-    backup = box.make_backup()
-    proc = box.run("--apply", "--phase", "2", "--confirm-backup", str(backup), "--yes", uid=0)
+    proc = p2(box, backup=box.make_backup())
     assert proc.returncode == 3, out(proc)
     assert not box.calls_matching("apt-get install")
 
 
-def test_p2_refuses_when_live_restore_is_off(box: Box) -> None:
-    box.daemon_json.write_text('{"live-restore": false}')
-    backup = box.make_backup()
-    proc = box.run("--apply", "--phase", "2", "--confirm-backup", str(backup), "--yes", uid=0)
+def test_p2_refuses_when_the_running_daemon_has_no_live_restore(box: Box) -> None:
+    # daemon.json says true, but the daemon was never reloaded: docker info is the gate.
+    box.flag("live_restore_off")
+    assert "true" in box.daemon_json.read_text()
+    proc = p2(box, backup=box.make_backup())
     assert proc.returncode == 3, out(proc)
-    assert "live-restore" in out(proc)
+    assert "LiveRestoreEnabled=false" in out(proc)
+    assert not box.calls_matching("apt-get install")
+
+
+def test_p2_refuses_a_docker_ce_major_version_change(box: Box) -> None:
+    box.set_packages(
+        installed={"docker-ce": "5:29.9.2"},
+        upgradable={"docker-ce": "5:30.0.1"},
+        held=[],
+    )
+    proc = p2(box, backup=box.make_backup())
+    assert proc.returncode == 3, out(proc)
+    assert "major version changes (29 -> 30)" in out(proc)
     assert not box.calls_matching("apt-get install")
 
 
 def test_p2_runs_with_backup_and_yes_and_prints_pinned_rollback(box: Box) -> None:
-    backup = box.make_backup()
-    proc = box.run("--apply", "--phase", "2", "--confirm-backup", str(backup), "--yes", uid=0)
+    proc = p2(box, backup=box.make_backup())
     assert proc.returncode == 0, out(proc)
-    assert box.calls_matching("apt-get install --only-upgrade -y docker-ce")
+    assert box.calls_matching(f"{INSTALL} docker-ce")
     assert "apt-get install -y --allow-downgrades docker-ce=5:29.9.2" in out(proc)
     assert "P2 post-check passed" in out(proc)
+    assert "Inst docker-ce" in out(proc)
 
 
 def test_p2_post_check_fails_when_a_container_does_not_come_back(box: Box) -> None:
     (box.state / "ps_after").write_text("cloudflared|Up 1 second\n")
-    backup = box.make_backup()
-    proc = box.run("--apply", "--phase", "2", "--confirm-backup", str(backup), "--yes", uid=0)
+    proc = p2(box, backup=box.make_backup())
     assert proc.returncode == 1, out(proc)
     assert "web_api_blue" in out(proc)
     assert "ROLLBACK: apt-get install -y --allow-downgrades docker-ce=5:29.9.2" in out(proc)
+    # A package downgrade does not restart a missing container: the recovery command is printed
+    # in the failure output and again in the closing summary.
+    assert out(proc).count("cd /opt/lem && sudo ./scripts/compose.sh up -d") >= 2
 
 
-def test_p2_dry_run_reports_it_would_refuse_but_exits_zero(box: Box) -> None:
+def test_p2_dry_run_checks_the_gates_and_exits_zero(box: Box) -> None:
     proc = box.run("--phase", "2")
     assert proc.returncode == 0, out(proc)
     assert "WOULD REFUSE" in out(proc)
-    assert not box.calls_matching("apt-get")
+    assert "four gates" in out(proc)
+    assert "three gates" not in out(proc)
+    assert "gate 1: docker info reports LiveRestoreEnabled=true" in out(proc)
+    assert "simulation (apt-get -s)" in out(proc)
+    assert "Inst docker-ce" in out(proc)
+    assert not box.real_apt_calls()
+
+
+def test_p2_dry_run_reports_a_live_restore_refusal(box: Box) -> None:
+    box.flag("live_restore_off")
+    proc = box.run("--phase", "2", "--confirm-backup", str(box.make_backup()))
+    assert proc.returncode == 0, out(proc)
+    assert "WOULD REFUSE gate 1" in out(proc)
+    assert "gate 3" in out(proc)
+    assert not box.real_apt_calls()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -439,7 +701,7 @@ def test_cloud_init_flag_in_dry_run_changes_nothing(box: Box) -> None:
     proc = box.run("--include-cloud-init")
     assert proc.returncode == 0, out(proc)
     assert "MANUAL steps" in out(proc)
-    assert not box.calls_matching("apt-get")
+    assert not box.real_apt_calls()
     assert not box.calls_matching("apt-mark hold")
     assert not box.calls_matching("apt-mark unhold")
 
@@ -458,12 +720,30 @@ def test_p3_reports_only_without_the_reboot_flag(box: Box) -> None:
     assert not box.calls_matching("systemctl reboot")
 
 
+def test_p3_window_is_unknown_when_the_config_is_unreadable(box: Box) -> None:
+    box.reboot_file.write_text("*** System restart required ***")
+    proc = box.run("--phase", "3", UU_CONF=str(box.root / "missing.conf"))
+    assert proc.returncode == 0, out(proc)
+    assert "window: unknown" in out(proc)
+    assert "grep -H Automatic-Reboot /etc/apt/apt.conf.d/*" in out(proc)
+    assert "08:00" not in out(proc)
+
+
 def test_p3_reboots_only_when_required_and_asked(box: Box) -> None:
     box.reboot_file.write_text("*** System restart required ***")
     proc = box.run("--apply", "--phase", "3", "--reboot", uid=0)
     assert proc.returncode == 0, out(proc)
     assert box.calls_matching("systemctl reboot")
     assert "--phase post" in out(proc)
+
+
+def test_p3_follow_up_command_names_the_script_not_dollar_zero(box: Box) -> None:
+    box.reboot_file.write_text("*** System restart required ***")
+    proc = box.run_piped("--apply", "--phase", "3", "--reboot")
+    assert proc.returncode == 0, out(proc)
+    assert "scripts/ops/vps_maintenance.sh --apply --phase post" in out(proc)
+    assert "scripts/ops/vps_maintenance.sh --ssh <host> --apply --phase post" in out(proc)
+    assert "bash --apply" not in out(proc)
 
 
 def test_p3_never_reboots_when_nothing_requires_it(box: Box) -> None:
@@ -551,13 +831,14 @@ def test_phases_run_in_order_whatever_the_flag_order(box: Box) -> None:
 def test_usage_errors_exit_2(box: Box, args: list) -> None:
     proc = box.run(*args)
     assert proc.returncode == 2, out(proc)
-    assert not box.calls_matching("apt-get")
+    assert not box.real_apt_calls()
 
 
 def test_help_exits_zero(box: Box) -> None:
     proc = box.run("--help")
     assert proc.returncode == 0
     assert "Exit codes" in proc.stdout
+    assert "LEM_HEALTH_INTERVAL" in proc.stdout
 
 
 # ---------------------------------------------------------------------------------------------
@@ -575,13 +856,13 @@ def test_ssh_pipes_the_script_and_passes_args_through(box: Box) -> None:
     assert remote_args == ["--apply", "--phase", "0,1", "--confirm-backup", "/b k/x"]
     assert (box.state / "ssh_stdin").read_text() == SCRIPT.read_text()
     # The launcher ran nothing locally.
-    assert not box.calls_matching("apt-get")
+    assert not box.real_apt_calls()
 
 
-def test_p1_cloudflared_container_tunnel_without_host_unit_passes(box: Box) -> None:
-    # The documented deploy runs the tunnel as a container; an inactive host unit is not a failure
-    # when it was inactive before the upgrade too.
-    box.flag("cf_inactive")
-    proc = box.run("--apply", "--phase", "1", uid=0)
+def test_ssh_launcher_prints_the_sha256_of_what_it_sends(box: Box) -> None:
+    proc = box.run("--ssh", "ops@example.invalid", "--phase", "0")
     assert proc.returncode == 0, out(proc)
-    assert box.calls_matching("apt-get install --only-upgrade -y cloudflared")
+    digest = hashlib.sha256(SCRIPT.read_bytes()).hexdigest()
+    assert f"sha256={digest}" in proc.stderr
+    assert "git=" in proc.stderr
+    assert "ops@example.invalid" in proc.stderr

@@ -23,15 +23,18 @@ Usage: vps_maintenance.sh [options]
   --apply                 Make changes. Refuses unless run as root (use sudo).
   --phase LIST            Run only these phases: 0,1,2,3,post (comma list or repeat the flag).
   --ssh USER@HOST         Pipe this script to the host: ssh HOST 'sudo bash -s -- ARGS' < script.
-  --confirm-backup PATH   P2: an existing, non-empty backup file or directory, newer than 24 h.
+  --confirm-backup PATH   P2: a gzip-valid db-*.sql.gz dump, or a directory holding one, younger
+                          than 24 h. The path is read ON THE BOX, not on the Mac.
   --yes                   P2: skip the typed "yes" prompt (required when there is no terminal).
   --reboot                P3: reboot if /var/run/reboot-required exists (needs --apply).
   --include-cloud-init    Print the manual cloud-init steps. Does nothing else.
   --no-refresh            Apply mode: skip "apt-get update" before the preflight.
   -h, --help              This text.
 
-Environment (all optional): LOG_DIR, LEM_HEALTH_URL, LEM_HEALTH_PORT, LEM_API_PORT,
-LEM_HEALTH_CONTAINERS, LEM_HEALTH_TIMEOUT, LEM_HEALTH_INTERVAL, MIN_FREE_ROOT_MB, MIN_FREE_BOOT_MB.
+Environment (all optional): LEM_HEALTH_URL, LEM_HEALTH_PORT, LEM_API_PORT, LEM_HEALTH_CONTAINERS,
+LEM_HEALTH_TIMEOUT, LEM_HEALTH_INTERVAL. In a dry-run these also work: LOG_DIR, MIN_FREE_ROOT_MB,
+MIN_FREE_BOOT_MB, REBOOT_REQUIRED_FILE, DOCKER_DAEMON_JSON, UU_CONF, UU_LOG. In --apply mode those
+seven gate-related overrides are IGNORED (with a warning), so a stray variable cannot defeat a gate.
 Exit codes: 0 ok, 1 a check failed, 2 usage error, 3 refused.
 EOF
 }
@@ -112,7 +115,26 @@ if [ -n "$SSH_HOST" ]; then
   for a in ${FORWARD[@]+"${FORWARD[@]}"}; do
     quoted="${quoted} $(printf '%q' "$a")"
   done
-  echo "vps_maintenance.sh: piping this script to ${SSH_HOST} (sudo bash -s --${quoted})" >&2
+  sum=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    sum="$(sha256sum <"$0" | cut -d' ' -f1)"
+  elif command -v shasum >/dev/null 2>&1; then
+    sum="$(shasum -a 256 <"$0" | cut -d' ' -f1)"
+  fi
+  commit="unknown"
+  if command -v git >/dev/null 2>&1; then
+    here="$(cd "$(dirname "$0")" && pwd)"
+    commit="$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    if [ -n "$(git -C "$here" status --porcelain -- "$0" 2>/dev/null)" ]; then
+      commit="${commit}+MODIFIED"
+    fi
+    branch="$(git -C "$here" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+    if [ "$MODE" = "apply" ] && { [ "$branch" != "main" ] || [ "${commit%+MODIFIED}" != "$commit" ]; }; then
+      echo "vps_maintenance.sh: WARNING: --apply from branch '${branch}' at ${commit}; run a clean checkout of main." >&2  # preflight: ok
+    fi
+  fi
+  echo "vps_maintenance.sh: sending ${0} sha256=${sum:-unavailable} git=${commit} to ${SSH_HOST}" >&2
+  echo "vps_maintenance.sh: remote command: sudo bash -s --${quoted}" >&2
   exec ssh -o BatchMode=yes -- "$SSH_HOST" "sudo bash -s --${quoted}" < "$0"
 fi
 
@@ -121,6 +143,18 @@ fi
 PHASES="${PHASES#,}"
 if [ -z "$PHASES" ]; then
   PHASES="0,1,2,3"
+fi
+
+# Gate-related overrides exist for dry-runs and the unit tests. In --apply mode they are dropped so a
+# stray `sudo VAR=... script --apply` cannot defeat a gate. LEM_MAINT_TEST_OVERRIDES=1 is the test seam.
+if [ "$MODE" = "apply" ] && [ "${LEM_MAINT_TEST_OVERRIDES:-}" != "1" ]; then
+  for v in LOG_DIR MIN_FREE_ROOT_MB MIN_FREE_BOOT_MB REBOOT_REQUIRED_FILE DOCKER_DAEMON_JSON \
+    UU_CONF UU_LOG LEM_MAINT_EXPECT_UID; do
+    if [ -n "${!v:-}" ]; then
+      echo "WARN  ignoring environment override ${v} in --apply mode" >&2
+      unset "$v"
+    fi
+  done
 fi
 
 LOG_DIR="${LOG_DIR:-/var/log/lem-maintenance}"
@@ -146,6 +180,9 @@ LOW_RISK="cloudflared gh cloudflare-warp tailscale monarx-agent"
 
 # NEEDRESTART_MODE=l lists what needs a restart instead of restarting services behind our back.
 APT_ENV=(env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l)
+# --no-remove: never let a dependency change delete a package. --force-confold: keep local config
+# files instead of stopping at a dpkg conffile prompt nobody can answer.
+APT_INSTALL=(apt-get install --only-upgrade -y --no-remove -o Dpkg::Options::=--force-confold)
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_LOG=""
@@ -158,18 +195,16 @@ UPG_CACHE=""
 UPG_LOADED=0
 PRE_CF_UNIT=0
 PRE_CF_OK=0
+TEE_PID=""
 
 have() { command -v "$1" >/dev/null 2>&1; }
 is_apply() { [ "$MODE" = "apply" ]; }
 has_phase() { case ",${PHASES}," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 in_list() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
-say() {
-  echo "$*"
-  if [ -n "$RUN_LOG" ]; then
-    echo "$(date -u +%FT%TZ) $*" >>"$RUN_LOG"
-  fi
-}
+# In apply mode all stdout and stderr (ours and every child's) is teed into the run log, so say
+# only prints.
+say() { echo "$*"; }
 
 note_changed() { CHANGED="${CHANGED}${CHANGED:+$'\n'}  - $1"; }
 note_failed() { FAILED="${FAILED}${FAILED:+$'\n'}  - $1"; }
@@ -188,7 +223,7 @@ run_change() {
   shift
   if is_apply; then
     say "RUN   ${desc}: $*"
-    "$@"
+    "$@" </dev/null
   else
     say "DRY   would run: $*   (${desc})"
   fi
@@ -287,8 +322,9 @@ take_snapshot() {
   fi
   SNAPSHOT_DONE=1
   if is_apply; then
-    mkdir -p "$LOG_DIR"
-    dpkg-query -W -f='${Package}\t${Version}\n' >"$file" 2>/dev/null || true
+    # umask 077 only inside this subshell: children such as dpkg must keep their own umask.
+    # noclobber (set -C) makes the write fail instead of following a pre-planted file or symlink.
+    ( umask 077; set -C; dpkg-query -W -f='${Package}\t${Version}\n' >"$file" ) 2>/dev/null </dev/null || true
     say "INFO  before-snapshot of all package versions written to ${file}"
   else
     say "DRY   would write the before-snapshot of all package versions to ${file}"
@@ -432,6 +468,7 @@ version_cmd_for() {
 # postcheck_pkg PKG: 0 when the package still looks healthy after its upgrade.
 postcheck_pkg() {
   local pkg="$1" vcmd bin
+  local -a vparts
   case "$pkg" in
     cloudflared)
       # Demand only what was true before the upgrade: the host unit if it was active, else the
@@ -461,7 +498,8 @@ postcheck_pkg() {
       vcmd="$(version_cmd_for "$pkg")"
       bin="${vcmd%% *}"
       if [ -n "$bin" ] && have "$bin"; then
-        if ! $vcmd >/dev/null 2>&1; then
+        read -r -a vparts <<<"$vcmd"
+        if ! "${vparts[@]}" >/dev/null 2>&1; then
           say "FAIL  post-check: ${vcmd} failed"
           return 1
         fi
@@ -504,7 +542,7 @@ phase1() {
       if cloudflared_unit_active; then PRE_CF_UNIT=1; fi
       if cloudflared_ok; then PRE_CF_OK=1; fi
     fi
-    if ! run_change "upgrade ${pkg}" "${APT_ENV[@]}" apt-get install --only-upgrade -y "$pkg"; then
+    if ! run_change "upgrade ${pkg}" "${APT_ENV[@]}" "${APT_INSTALL[@]}" "$pkg"; then
       say "FAIL  apt-get could not upgrade ${pkg}"
       say "ROLLBACK: apt-get install -y --allow-downgrades ${pkg}=${old}"
       note_failed "P1 ${pkg} upgrade command failed"
@@ -529,16 +567,23 @@ phase1() {
 # ---------------------------------------------------------------------------------------------
 # P2 docker engine family (gated)
 # ---------------------------------------------------------------------------------------------
-backup_is_fresh() { # $1 = path
-  local p="$1"
+# A backup counts only if it is a gzip-valid database dump younger than 24 hours. For a directory
+# that means a non-empty db-*.sql.gz inside it (the newest by name; scripts/backup.sh stamps the
+# name), so a chrome-profile archive, a touched empty file or a rotated log never qualifies.
+backup_is_fresh() { # $1 = path, read on THIS host
+  local p="$1" f
   if [ -d "$p" ]; then
-    [ -n "$(ls -A "$p" 2>/dev/null)" ] || return 1
+    f="$(find "$p" -maxdepth 1 -type f -name 'db-*.sql.gz' -size +0 -mmin -1440 -print 2>/dev/null |
+      sort | tail -n 1)"
+    [ -n "$f" ] || return 1
   elif [ -f "$p" ]; then
     [ -s "$p" ] || return 1
+    [ -n "$(find "$p" -maxdepth 0 -mmin -1440 -print 2>/dev/null)" ] || return 1
+    f="$p"
   else
     return 1
   fi
-  [ -n "$(find "$p" -mmin -1440 -print 2>/dev/null | sed -n 1p)" ]
+  gzip -t "$f" 2>/dev/null
 }
 
 confirm_yes() {
@@ -566,8 +611,25 @@ refuse() { # $1 = message
   fi
 }
 
+# Major part of a Debian version: "5:29.9.2-1~ubuntu" -> 29 (epoch and the rest dropped).
+version_major() {
+  local v="${1#*:}"
+  echo "${v%%[.-]*}"
+}
+
+RECOVERY_CMD="cd /opt/lem && sudo ./scripts/compose.sh up -d"
+
+p2_failure_notes() { # $1 = rollback args, $2 = what failed
+  say "ROLLBACK: apt-get install -y --allow-downgrades${1}"
+  say "RECOVER: ${RECOVERY_CMD}   then check: docker ps ; curl health URL"
+  note_failed "P2 ${2}"
+  note_next "roll back with: apt-get install -y --allow-downgrades${1}"
+  note_next "bring the stack back: ${RECOVERY_CMD}, then docker ps and the health URL"
+  set_exit 1
+}
+
 phase2() {
-  local pkg todo="" rollback="" old cand held before after
+  local pkg todo="" rollback="" old cand held before after lr hint gate_bad=0 om cm
   say "== P2 docker engine family (gated) =="
   take_snapshot
   held="$(held_packages | tr '\n' ' ')"
@@ -585,39 +647,74 @@ phase2() {
     return 0
   fi
 
+  # Read-only simulation, in both modes, so collateral installs and removals are visible first.
+  say "INFO  simulation (apt-get -s), what apt would install or remove:"
+  # shellcheck disable=SC2086  # word-splitting $todo into package names is the point
+  apt-get -s install --only-upgrade --no-remove $todo </dev/null 2>&1 | grep -E '^(Inst|Remv)' || true
   if ! is_apply; then
-    say "DRY   would run (only after the three gates below pass): apt-get install --only-upgrade -y${todo}"
+    say "DRY   would run (only after the four gates below pass): ${APT_INSTALL[*]}${todo}"
+    say "DRY   the four gates are checked below in dry-run too, except the typed yes"
   fi
 
-  # Gate (a): a fresh, non-empty backup.
-  if [ -z "$BACKUP_PATH" ]; then
-    refuse "P2 needs --confirm-backup <path> to an existing, non-empty backup younger than 24 hours"
-    return 0
-  fi
-  if ! backup_is_fresh "$BACKUP_PATH"; then
-    refuse "backup ${BACKUP_PATH} is missing, empty, or older than 24 hours"
-    return 0
-  fi
-  say "OK    backup ${BACKUP_PATH} exists, is non-empty and is younger than 24 hours"
-
-  # Gate (b): the box must be healthy before we touch the engine.
+  # Gate 1: the RUNNING daemon has live-restore (docker info), and the docker-ce major is unchanged.
   if docker_usable; then
-    if [ -n "$(bad_containers)" ]; then
-      refuse "containers are unhealthy or restarting; fix them first"
-      return 0
+    lr="$(docker info --format '{{.LiveRestoreEnabled}}' 2>/dev/null || true)"
+    hint="no"
+    if grep -Eq '"live-restore"[[:space:]]*:[[:space:]]*true' "$DOCKER_DAEMON_JSON" 2>/dev/null; then
+      hint="yes"
+    fi
+    say "INFO  daemon.json says live-restore true: ${hint} (a hint only; docker info is the gate)"
+    if [ "$lr" = "true" ]; then
+      say "OK    gate 1: docker info reports LiveRestoreEnabled=true"
+    else
+      refuse "gate 1: docker info reports LiveRestoreEnabled=${lr:-unknown}; containers would stop with the daemon (see the runbook, live-restore)"  # preflight: ok
+      gate_bad=1
+    fi
+    if in_list docker-ce "$todo"; then
+      om="$(version_major "$(pkg_version docker-ce)")"
+      cm="$(version_major "$(candidate_version docker-ce)")"
+      if [ "$om" != "$cm" ]; then
+        refuse "gate 1: docker-ce major version changes (${om} -> ${cm}); live-restore does not cover that, plan an outage"  # preflight: ok
+        gate_bad=1
+      fi
     fi
   elif is_apply; then
-    refuse "docker is not usable, so container health cannot be verified"
-    return 0
+    refuse "gate 1: docker is not usable, so live-restore and container health cannot be verified"
+    gate_bad=1
+  else
+    say "SKIP  gates 1 and 2: docker not usable by this user"
   fi
-  if is_apply && ! grep -Eq '"live-restore"[[:space:]]*:[[:space:]]*true' "$DOCKER_DAEMON_JSON" 2>/dev/null; then
-    refuse "live-restore is not true in ${DOCKER_DAEMON_JSON}; containers would stop with the daemon"
-    return 0
-  fi
+  if is_apply && [ "$gate_bad" -eq 1 ]; then return 0; fi
 
-  # Gate (c): a human said yes.
+  # Gate 2: the box must be healthy before we touch the engine.
+  if docker_usable; then
+    if [ -n "$(bad_containers)" ]; then
+      refuse "gate 2: containers are unhealthy or restarting; fix them first"
+      gate_bad=1
+    else
+      say "OK    gate 2: no container is unhealthy or restarting"
+    fi
+  fi
+  if is_apply && [ "$gate_bad" -eq 1 ]; then return 0; fi
+
+  # Gate 3: a fresh, valid database dump (read on this host).
+  if [ -z "$BACKUP_PATH" ]; then
+    refuse "gate 3: P2 needs --confirm-backup <path>: a gzip-valid db-*.sql.gz dump (or a directory holding one) younger than 24 hours, on this host"  # preflight: ok
+    gate_bad=1
+  elif ! backup_is_fresh "$BACKUP_PATH"; then
+    refuse "gate 3: ${BACKUP_PATH} holds no gzip-valid, non-empty db-*.sql.gz dump younger than 24 hours"
+    gate_bad=1
+  else
+    say "OK    gate 3: ${BACKUP_PATH} holds a gzip-valid dump younger than 24 hours"
+  fi
+  if is_apply && [ "$gate_bad" -eq 1 ]; then return 0; fi
+
+  # Gate 4: the operator said yes (typed at a terminal, or --yes when there is none).
   if is_apply && ! confirm_yes; then
-    refuse "no confirmation: type yes at the prompt, or pass --yes when there is no terminal"
+    refuse "gate 4: no confirmation: type yes at the prompt, or pass --yes when there is no terminal"
+    return 0
+  fi
+  if ! is_apply; then
     return 0
   fi
 
@@ -627,37 +724,26 @@ phase2() {
   say "INFO  containers running before: $(wc -l <"$before" | tr -d ' ')"
 
   # shellcheck disable=SC2086  # word-splitting $todo into package names is the point
-  if ! run_change "upgrade docker engine family" "${APT_ENV[@]}" apt-get install --only-upgrade -y $todo; then
+  if ! run_change "upgrade docker engine family" "${APT_ENV[@]}" "${APT_INSTALL[@]}" $todo; then
     say "FAIL  apt-get could not upgrade the docker family"
-    say "ROLLBACK: apt-get install -y --allow-downgrades${rollback}"
-    note_failed "P2 docker upgrade command failed"
-    note_next "roll back with: apt-get install -y --allow-downgrades${rollback}"
-    set_exit 1
+    p2_failure_notes "$rollback" "docker upgrade command failed"
     rm -f "$before" "$after"
     return 0
   fi
 
-  if is_apply; then
-    note_changed "docker family:${todo}"
-    running_names >"$after" || true
-    say "INFO  container diff (before vs after):"
-    diff "$before" "$after" || true
-    if [ -n "$(comm -23 "$before" "$after")" ]; then
-      say "FAIL  these containers were running before and are not now: $(comm -23 "$before" "$after" | tr '\n' ' ')"
-      say "ROLLBACK: apt-get install -y --allow-downgrades${rollback}"
-      note_failed "P2 containers missing after the docker upgrade"
-      note_next "roll back with: apt-get install -y --allow-downgrades${rollback}"
-      set_exit 1
-    elif ! wait_health "$LEM_HEALTH_TIMEOUT"; then
-      say "FAIL  app health not 200 within ${LEM_HEALTH_TIMEOUT}s after the docker upgrade"
-      say "ROLLBACK: apt-get install -y --allow-downgrades${rollback}"
-      note_failed "P2 app health after the docker upgrade"
-      note_next "roll back with: apt-get install -y --allow-downgrades${rollback}"
-      set_exit 1
-    else
-      say "OK    P2 post-check passed: every container is back and health answers 200"
-      say "INFO  rollback if needed later: apt-get install -y --allow-downgrades${rollback}"
-    fi
+  note_changed "docker family:${todo}"
+  running_names >"$after" || true
+  say "INFO  container diff (before vs after):"
+  diff "$before" "$after" || true
+  if [ -n "$(comm -23 "$before" "$after")" ]; then
+    say "FAIL  these containers were running before and are not now: $(comm -23 "$before" "$after" | tr '\n' ' ')"
+    p2_failure_notes "$rollback" "containers missing after the docker upgrade"
+  elif ! wait_health "$LEM_HEALTH_TIMEOUT"; then
+    say "FAIL  app health not 200 within ${LEM_HEALTH_TIMEOUT}s after the docker upgrade"
+    p2_failure_notes "$rollback" "app health after the docker upgrade"
+  else
+    say "OK    P2 post-check passed: every container is back and health answers 200"
+    say "INFO  rollback if needed later: apt-get install -y --allow-downgrades${rollback}"
   fi
   rm -f "$before" "$after"
 }
@@ -670,7 +756,8 @@ next_reboot_window() {
   t="$(sed -n 's/^[[:space:]]*Unattended-Upgrade::Automatic-Reboot-Time[[:space:]]*"\([0-9:]*\)".*/\1/p' \
     "$UU_CONF" 2>/dev/null | tail -n 1 || true)"
   if [ -z "$t" ]; then
-    t="08:00"
+    echo "unknown (could not read Automatic-Reboot-Time from ${UU_CONF}; confirm with: grep -H Automatic-Reboot /etc/apt/apt.conf.d/*)"  # preflight: ok
+    return 0
   fi
   now_min=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
   tgt_min=$((10#${t%%:*} * 60 + 10#${t##*:}))
@@ -689,8 +776,8 @@ phase3() {
     return 0
   fi
   say "INFO  reboot required; packages: $(tr '\n' ' ' <"${REBOOT_REQUIRED_FILE}.pkgs" 2>/dev/null || echo unknown)"
-  say "INFO  next unattended-upgrades auto-reboot window: $(next_reboot_window) (from ${UU_CONF})"
-  say "INFO  you can simply wait for it"
+  say "INFO  next unattended-upgrades auto-reboot window: $(next_reboot_window)"
+  say "INFO  if the window is known you can simply wait for it"
   if [ "$DO_REBOOT" -ne 1 ]; then
     note_next "reboot is pending: wait for the window above, or re-run with --apply --phase 3 --reboot"
     return 0
@@ -708,9 +795,10 @@ phase3() {
     return 0
   fi
   note_changed "reboot requested"
-  note_next "after the box is back, run: $0 --apply --phase post   (or --ssh <host> --phase post)"
+  note_next "after the box is back, run: scripts/ops/vps_maintenance.sh --apply --phase post   (from the Mac: scripts/ops/vps_maintenance.sh --ssh <host> --apply --phase post)"  # preflight: ok
   say "RUN   systemctl reboot (the connection will drop; nothing else runs after this)"
   print_summary
+  stop_logging
   systemctl reboot
   exit 0
 }
@@ -802,52 +890,112 @@ print_summary() {
 }
 
 # ---------------------------------------------------------------------------------------------
-# main
+# apply-mode plumbing: log directory, run log, signal handling
 # ---------------------------------------------------------------------------------------------
-if is_apply; then
-  if [ "$(id -u)" -ne 0 ]; then
-    echo "vps_maintenance.sh: --apply must run as root on the box (use sudo, or --ssh from the Mac)." >&2
-    echo "Nothing was changed." >&2
-    exit 3
+refuse_start() {
+  echo "vps_maintenance.sh: $1" >&2
+  echo "Nothing was changed." >&2
+  exit 3
+}
+
+# The log directory holds the full package inventory, and root writes into it, so it must be a
+# real directory owned by root (never a symlink another user planted), mode 0750.
+prepare_log_dir() {
+  local want_uid="${LEM_MAINT_EXPECT_UID:-0}" owner
+  if [ -L "$LOG_DIR" ]; then
+    refuse_start "LOG_DIR ${LOG_DIR} is a symlink; refusing to write through it."
   fi
-  mkdir -p "$LOG_DIR"
+  if [ -e "$LOG_DIR" ] && [ ! -d "$LOG_DIR" ]; then
+    refuse_start "LOG_DIR ${LOG_DIR} exists and is not a directory."
+  fi
+  if [ -d "$LOG_DIR" ]; then
+    owner="$(stat -c %u "$LOG_DIR" 2>/dev/null || echo unknown)"
+    if [ "$owner" != "$want_uid" ]; then
+      refuse_start "LOG_DIR ${LOG_DIR} is owned by uid ${owner}, not ${want_uid}; refusing to write there as root."
+    fi
+  else
+    # shellcheck disable=SC2174  # -m on the deepest directory only is intended: parents exist
+    ( umask 077; mkdir -m 0750 -p "$LOG_DIR" ) || refuse_start "cannot create LOG_DIR ${LOG_DIR}."
+  fi
+  chmod 0750 "$LOG_DIR"
+}
+
+# All output (ours and every child's) goes to the run log as well as the terminal. tee ignores
+# write errors on the terminal side, so a dropped ssh session never stops the log or the children.
+start_logging() {
   RUN_LOG="${LOG_DIR}/${STAMP}-run.log"
-  : >"$RUN_LOG"
-  if [ "$REFRESH" -eq 1 ] && { has_phase 0 || has_phase 1 || has_phase 2; }; then
-    say "RUN   refresh package lists: apt-get update -qq"
-    if ! apt-get update -qq; then
-      say "FAIL  apt-get update failed; the upgradable list would be stale"
-      note_failed "apt-get update failed"
-      set_exit 1
+  ( umask 077; set -C; : >"$RUN_LOG" ) || refuse_start "cannot create ${RUN_LOG} (already exists?)."
+  # Ignored signals are inherited by apt, dpkg and tee: a hangup or a closed pipe from a dropped
+  # connection must not kill a package step halfway.
+  trap '' HUP PIPE
+  exec > >(tee --output-error=warn -a "$RUN_LOG") 2>&1
+  TEE_PID=$!
+}
+
+stop_logging() {
+  if [ -n "$TEE_PID" ]; then
+    exec >&- 2>&-
+    wait "$TEE_PID" 2>/dev/null || true
+    TEE_PID=""
+  fi
+}
+
+# ---------------------------------------------------------------------------------------------
+# main (a function, so bash has parsed the whole script before any child runs; the script arrives
+# on stdin under `bash -s`, and a child that read stdin could otherwise swallow the rest of it)
+# ---------------------------------------------------------------------------------------------
+main() {
+  local ph
+  if is_apply; then
+    if [ "$(id -u)" -ne 0 ]; then
+      echo "vps_maintenance.sh: --apply must run as root on the box (use sudo, or --ssh from the Mac)." >&2
+      echo "Nothing was changed." >&2
+      exit 3
+    fi
+    prepare_log_dir
+    start_logging
+    exec </dev/null
+    say "vps_maintenance.sh: APPLY run ${STAMP}, run log ${RUN_LOG}"
+    if [ "$REFRESH" -eq 1 ] && { has_phase 0 || has_phase 1 || has_phase 2; }; then
+      say "RUN   refresh package lists: apt-get update -qq"
+      if ! apt-get update -qq </dev/null; then
+        say "FAIL  apt-get update failed; the upgradable list would be stale"
+        note_failed "apt-get update failed"
+        set_exit 1
+      fi
+    fi
+  else
+    echo "vps_maintenance.sh: DRY-RUN. Nothing will be changed. Re-run with --apply (as root) to act."
+    if [ "$(id -u)" -ne 0 ]; then
+      echo "note: not root, so checks that need root (docker without the group, some logs) are skipped."
     fi
   fi
-else
-  echo "vps_maintenance.sh: DRY-RUN. Nothing will be changed. Re-run with --apply (as root) to act."
-  if [ "$(id -u)" -ne 0 ]; then
-    echo "note: not root, so checks that need root (docker without the group, some logs) are skipped."
-  fi
-fi
 
-for ph in 0 1 2 3 post; do
-  # Apply stops at the first failure. A dry-run changes nothing, so it keeps going to show the plan.
-  if is_apply && [ "$EXIT_CODE" -ne 0 ]; then
-    break
-  fi
-  if ! has_phase "$ph"; then
-    continue
-  fi
-  case "$ph" in
-    0) phase0 ;;
-    1) phase1 ;;
-    2) phase2 ;;
-    3) phase3 ;;
-    post) phase_post ;;
-  esac
-done
+  for ph in 0 1 2 3 post; do
+    # Apply stops at the first failure. A dry-run changes nothing, so it keeps going to show the plan.
+    if is_apply && [ "$EXIT_CODE" -ne 0 ]; then
+      break
+    fi
+    if ! has_phase "$ph"; then
+      continue
+    fi
+    case "$ph" in
+      0) phase0 ;;
+      1) phase1 ;;
+      2) phase2 ;;
+      3) phase3 ;;
+      post) phase_post ;;
+    esac
+  done
 
-if [ "$EXIT_CODE" -ne 0 ] && is_apply; then
-  note_next "fix the failure above and re-run; later phases did not run"
-fi
-cloud_init_notice
-print_summary
-exit "$EXIT_CODE"
+  if [ "$EXIT_CODE" -ne 0 ] && is_apply; then
+    note_next "fix the failure above and re-run; later phases did not run"
+    note_next "if a package step was cut off: dpkg --audit ; dpkg --configure -a ; apt-get -f install ; then re-run --phase 0"  # preflight: ok
+  fi
+  cloud_init_notice
+  print_summary
+  stop_logging
+  exit "$EXIT_CODE"
+}
+
+main
