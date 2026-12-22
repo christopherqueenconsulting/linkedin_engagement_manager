@@ -33,7 +33,7 @@ printf '%s - flower.persistence - INFO - resolved --db path: %s (FLOWER_PERSISTE
 # --broker is a CELERY option, so it goes before `flower`, never after it.
 #
 # --max_tasks bounds the task events Flower keeps in memory. Flower's own default is 100000, which
-# filled a 512m container and its swap within about 40 minutes of a restart (2026-12-22,
+# filled a 512m container and its swap within about 36 minutes of a restart (2026-12-22,
 # docs/container-resource-limits.md). 10000 is one tenth of that and fits the container's limit with
 # room to spare; raise it via CELERY_FLOWER_MAX_TASKS in .env, not here. Workers are
 # capped separately by Flower's max_workers default, and offline workers are deliberately NOT purged
