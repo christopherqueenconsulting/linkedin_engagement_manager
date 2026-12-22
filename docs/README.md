@@ -133,6 +133,7 @@ index and the `CLAUDE.md` row that points at it, or the pointer becomes a dead e
 - ★ [The `release:now` fast lane](release-fast-lane.md) — shipping a PR at merge instead of the next window
 - ★ [VPS scaling & concurrency plan](scaling-plan.md) — the browser-slot budget and what scales before it
 - [Container resource limits & capacity review](container-resource-limits.md) — every service's memory/CPU ceiling, the 2026-12-22 findings, and the two-minute review runbook
+- [VPS maintenance runbook](vps-maintenance.md) — `scripts/ops/vps_maintenance.sh`: ordered, dry-run-by-default package upgrades (low-risk third-party, then Docker, then the reboot decision), rollback per phase; cloud-init stays held
 - ★ [Stale lazy chunks after a deploy](spa-deploy-freshness.md) — asset retention, the loop-guarded reload, `/api/app-info` polling
 - ★ [Cost, performance & unit-economics plan](cost-performance-margin-plan.md) — the margin model and the cost-aware down-routing design
 - [Selenium hosting — cost & feasibility](scaling-cost-options.md) — hosted/cloud vs self-managed comparison
