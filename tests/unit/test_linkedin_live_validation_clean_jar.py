@@ -299,6 +299,23 @@ class TestProbeCleanJar:
         assert "HTTP ERROR 429" in out["clean_jar"]["body_sample"]
         assert "Sign in" in out["control"]["body_sample"]
 
+    def test_a_long_feed_quoting_an_error_string_is_neither_an_error_nor_sampled(self):
+        """A bare 'err_' or 'http error 429' anywhere in a body fires the matchers; a long page is no error page."""
+        body = ("Welcome, Jane Doe\nJohn Smith posted about ERR_CONNECTION_RESET and HTTP ERROR 429 "
+                "handling\n" + "padding text " * 80)
+        out = _run(FakeBrowser({LOGIN: LOGIN_OK, FEED: (FEED, body, False)}))
+        dumped = json.dumps(out)
+        assert out["clean_jar"]["class"] == "signed_in"
+        assert out["state"] == llv.STATE_OK
+        assert "Jane" not in dumped and "John Smith" not in dumped
+        assert out["clean_jar"]["body_sample"].startswith("[withheld")
+
+    def test_the_control_page_is_public_so_it_is_always_sampled(self):
+        out = _run(FakeBrowser({LOGIN: (LOGIN, "Unfamiliar public page text", False),
+                                FEED: (FEED, BODY_FEED, False)}))
+        assert out["control"]["class"] == "unknown"
+        assert "Unfamiliar" in out["control"]["body_sample"]
+
     def test_a_chrome_error_page_cannot_leak_egress_details(self):
         body = ("This site can’t be reached\nproxy.example:1234 refused to connect\n"
                 "127.0.0.1:18080 2001:db8:0:1::7 ERR_PROXY_CONNECTION_FAILED")

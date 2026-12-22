@@ -8165,6 +8165,10 @@ _HOSTNAME_LIKE = re.compile(r"\b[A-Za-z0-9][A-Za-z0-9.-]{0,253}\.[A-Za-z]{2,24}\
 _CLEAN_JAR_SAMPLED_CLASSES = ("login_form_rendered", "rate_limited_429", "redirect_loop",
                               "transport_error")
 _CLEAN_JAR_WITHHELD = "[withheld: page may carry personal content]"
+# A Chrome error shell is a few lines. Production's matchers fire on a bare "err_" or "http error
+# 429" ANYWHERE in the body, so a long rendered page (a feed post that mentions either) must never
+# read as an error page, and so never reach the sample.
+_ERROR_PAGE_MAX_CHARS = 600
 
 
 def mask_page_sample(text: Optional[str], secrets=(), limit: int = CLEAN_JAR_BODY_SAMPLE_CHARS) -> str:
@@ -8213,6 +8217,8 @@ def _page_error_class(body: str) -> Optional[str]:
         _text_is_redirect_loop,
         _text_is_transport_error,
     )
+    if len(body or "") > _ERROR_PAGE_MAX_CHARS:
+        return None
     if _text_is_redirect_loop(body):
         return "redirect_loop"
     if _text_is_transport_error(body):
@@ -8323,10 +8329,15 @@ def _visit_page(driver, url: str, sleep: Callable) -> dict:
     return {"url": current, "body": body, "failed": failed}
 
 
-def _step_reading(page: dict, classification: str, secrets) -> dict:
-    """One step's report entry: class, masked path, and a masked sample only for the safe classes."""
+def _step_reading(page: dict, classification: str, secrets, public_page: bool = False) -> dict:
+    """One step's report entry: class, masked path, and a masked sample only when it is safe.
+
+    `public_page` is the cookie-less control visit, which cannot carry anything personal. Any other
+    page is sampled only when it classified as an error page, and classification already requires a
+    short body, so a rendered feed that merely quotes an error string is withheld.
+    """
     sample = (mask_page_sample(page["body"], secrets)
-              if classification in _CLEAN_JAR_SAMPLED_CLASSES else _CLEAN_JAR_WITHHELD)
+              if public_page or classification in _CLEAN_JAR_SAMPLED_CLASSES else _CLEAN_JAR_WITHHELD)
     return {"class": classification, "final_path": mask_page_path(page["url"]),
             "body_sample": sample}
 
@@ -8351,7 +8362,7 @@ def probe_clean_jar(driver, stored_cookies: Optional[list], sleep: Callable = ti
     except Exception:
         form_present = False
     control_class = classify_control_page(page["url"], page["body"], form_present, page["failed"])
-    control = _step_reading(page, control_class, secrets)
+    control = _step_reading(page, control_class, secrets, public_page=True)
     control["login_form_found"] = form_present
 
     jar = {"stored_cookie_names": stored_names, "stored_cookies_readable": stored_cookies is not None,
