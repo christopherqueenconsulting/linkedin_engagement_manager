@@ -43,7 +43,7 @@ The limits add up to roughly 39 GiB, which is more than the 31 GiB of RAM on the
 
 ## Findings from the 2026-12-22 review
 
-These figures were observed by an operator on the production VPS on 2026-12-22 (31 GiB RAM, 22 GiB available, 4 GiB swap file), read from the cgroup files and `vmstat` with the commands in the runbook below; the raw output is not attached to the issue, so treat them as recorded observations. The host itself was under no pressure, and no container had been OOM-killed in the previous 14 days. Two containers were squeezed against their own limits.
+These figures were observed by an operator on the production VPS on 2026-12-22 (31 GiB RAM, 22 GiB available, 4 GiB swap file), read from the cgroup files and `vmstat` with the commands in the runbook below; the counters are attached as a comment on [issue #3063](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3063#issuecomment-7956968502). Treat them as recorded observations, not as a benchmark. The host itself was under no pressure, and no container had been OOM-killed in the previous 14 days. Two containers were squeezed against their own limits.
 
 **`celery_flower` at 512 MiB.** The cgroup showed `memory.current` at 511 MiB and `memory.swap.current` at 340 MiB, with the `max` counter in `memory.events` at 120,446. The container was marked `unhealthy`, and the host showed a sustained 12 to 17 MB/s of swap traffic in and out with 9 to 11% iowait. After a reboot Flower filled about 850 MiB of RAM plus swap in roughly 36 minutes. That growth rate means the history it keeps is unbounded in practice: Flower's own default is to remember up to 100,000 task events, and nothing in our start script lowered it.
 
@@ -118,7 +118,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-deps 
 
 Editing `.env` alone changes nothing until the service is recreated.
 
-**Verify.** Run step 1 of the runbook again and confirm the `limit=` value is the new one, then take a fresh reading a day later and confirm `max_events` has stopped rising. Update the table above.
+**Verify.** Run step 1 of the runbook again and confirm the `limit=` value is the new one. A `CELERY_FLOWER_MAX_TASKS` change does not move any limit, so for that one confirm the value reached the container with `docker inspect -f '{{.Config.Env}}' celery_flower | tr ' ' '\n' | grep MAX_TASKS`. Then take a fresh reading a day later and confirm `max_events` has stopped rising. Update the table above.
 
 **Roll back.** Any of these puts the old values back:
 - For a limit raised through a release, revert the PR and redeploy the previous tag with `scripts/deploy.sh <previous tag>`. A failed health check already rolls back to `.last_good_tag` on its own.
