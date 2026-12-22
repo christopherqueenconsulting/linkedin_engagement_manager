@@ -589,13 +589,10 @@ TUTORIAL_SPA_BASE_URL = get_constant_from_env('TUTORIAL_SPA_BASE_URL', default_v
 TUTORIAL_DEMO_SESSION_TOKEN = get_constant_from_env('TUTORIAL_DEMO_SESSION_TOKEN', default_value='')
 TUTORIAL_DEMO_EMAIL = get_constant_from_env('TUTORIAL_DEMO_EMAIL', default_value='')
 # Voice-over provider: 'openai-realtime' (default since #2258: tts-1's realtime-only successor,
-# routed through LiteLLM), 'openai' (tts-1 via lem-tts, sunsets 2027-01-06; the revert path) or
-# 'elevenlabs' (premium, needs ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID).
+# routed through LiteLLM) or 'elevenlabs' (premium, needs ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID).
+# The old 'openai' (tts-1 via lem-tts) is retired (#3046); any other value narrates via realtime.
 TUTORIAL_TTS_PROVIDER = get_constant_from_env('TUTORIAL_TTS_PROVIDER', default_value='openai-realtime')
-TUTORIAL_TTS_MODEL = get_constant_from_env('TUTORIAL_TTS_MODEL', default_value='lem-tts')
 TUTORIAL_TTS_VOICE = get_constant_from_env('TUTORIAL_TTS_VOICE', default_value='alloy')
-# OpenAI tts-1 list price is $15.00 / 1M characters.
-TUTORIAL_TTS_COST_PER_1K_CHARS = float(get_constant_from_env('TUTORIAL_TTS_COST_PER_1K_CHARS', default_value='0.015'))
 TUTORIAL_TTS_REALTIME_MODEL = get_constant_from_env('TUTORIAL_TTS_REALTIME_MODEL', default_value='lem-tts-realtime')
 # gpt-realtime-2.1-mini is token-billed, not per character: $0.60 / 1M text in, $20.00 / 1M audio
 # out (list price, read 2026-10-09).

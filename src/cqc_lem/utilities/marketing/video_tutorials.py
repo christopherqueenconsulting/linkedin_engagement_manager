@@ -47,8 +47,6 @@ from cqc_lem.utilities.env_constants import (
     TUTORIAL_RENDER_COST_PER_MINUTE,
     TUTORIAL_SPA_BASE_URL,
     TUTORIAL_THUMBNAIL_ENABLED,
-    TUTORIAL_TTS_COST_PER_1K_CHARS,
-    TUTORIAL_TTS_MODEL,
     TUTORIAL_TTS_PROVIDER,
     TUTORIAL_TTS_REALTIME_COST_PER_1M_IN,
     TUTORIAL_TTS_REALTIME_COST_PER_1M_OUT,
@@ -573,27 +571,13 @@ def _coerce_script(raw: str, step_count: int) -> Optional[dict]:
 # --- voice-over ------------------------------------------------------------------------------
 
 def tts_cost_usd(chars: int, provider: Optional[str] = None) -> float:
-    """Estimated USD for synthesizing `chars` of speech, at the configured per-1K-character rate.
+    """Estimated USD for `chars` of speech on the per-character ElevenLabs path.
 
     An app-side estimate off a constant, never a figure the provider returned — it is what gets
-    attributed via `track_media_cost`. `provider` defaults to the configured one, and anything
-    that is not `elevenlabs` is priced at the OpenAI rate.
+    attributed via `track_media_cost`. Realtime is token-billed (`realtime_cost_usd`), so this
+    only prices ElevenLabs; `provider` is kept for callers that still pass it.
     """
-    provider = (provider or TUTORIAL_TTS_PROVIDER or "openai").lower()
-    rate = ELEVENLABS_COST_PER_1K_CHARS if provider == "elevenlabs" else TUTORIAL_TTS_COST_PER_1K_CHARS
-    return round(rate * max(0, int(chars or 0)) / 1000.0, 6)
-
-
-def _tts_openai(text: str, out_path: str) -> None:
-    from cqc_lem.utilities.ai.client import client
-    response = client.audio.speech.create(model=TUTORIAL_TTS_MODEL, voice=TUTORIAL_TTS_VOICE,
-                                          input=text)
-    # openai>=1.x exposes both write_to_file and raw .content depending on the response wrapper.
-    if hasattr(response, "write_to_file"):
-        response.write_to_file(out_path)
-        return
-    with open(out_path, "wb") as f:
-        f.write(response.content)
+    return round(ELEVENLABS_COST_PER_1K_CHARS * max(0, int(chars or 0)) / 1000.0, 6)
 
 
 def _tts_elevenlabs(text: str, out_path: str) -> None:
@@ -694,6 +678,15 @@ def _tts_realtime(text: str, out_path: str) -> float:
     return realtime_cost_usd(getattr(done, "usage", None))
 
 
+def _tts_provider() -> str:
+    """The voice-over provider: `elevenlabs`, else `openai-realtime`.
+
+    `openai` (tts-1 via `lem-tts`) is retired with the tts-1 sunset, so a deployment still set
+    to it narrates through realtime rather than failing mid-render.
+    """
+    return "elevenlabs" if (TUTORIAL_TTS_PROVIDER or "").lower() == "elevenlabs" else "openai-realtime"
+
+
 def synthesize_segment(text: str, out_path: str) -> float:
     """One narrated segment to an mp3, with its cost billed to the marketing feature.
 
@@ -702,20 +695,17 @@ def synthesize_segment(text: str, out_path: str) -> float:
         out_path: Where the mp3 is written.
 
     Returns:
-        The USD attributed for this segment: per character for `openai` / `elevenlabs`, from the
-        reported token usage for `openai-realtime`.
+        The USD attributed for this segment: per character for `elevenlabs`, from the reported
+        token usage for `openai-realtime`.
     """
-    provider = (TUTORIAL_TTS_PROVIDER or "openai").lower()
-    if provider == "openai-realtime":
+    provider = _tts_provider()
+    if provider == "elevenlabs":
+        _tts_elevenlabs(text, out_path)
+        usd = tts_cost_usd(len(text), provider)
+        model = ELEVENLABS_MODEL
+    else:
         usd = _tts_realtime(text, out_path)
         model = TUTORIAL_TTS_REALTIME_MODEL
-    else:
-        if provider == "elevenlabs":
-            _tts_elevenlabs(text, out_path)
-        else:
-            _tts_openai(text, out_path)
-        usd = tts_cost_usd(len(text), provider)
-        model = ELEVENLABS_MODEL if provider == "elevenlabs" else TUTORIAL_TTS_MODEL
     track_media_cost("audio", provider, usd, feature=FEATURE_MARKETING, qty=len(text), model=model)
     return usd
 
@@ -1033,7 +1023,7 @@ def produce_tutorial(flow_key: Optional[str] = None, driver=None) -> Optional[di
         "fingerprint": capture["fingerprint"],
         "duration_seconds": duration_seconds,
         "narration_chars": narration_chars,
-        "tts_provider": (TUTORIAL_TTS_PROVIDER or "openai").lower(),
+        "tts_provider": _tts_provider(),
         "tts_usd": tts_usd,
         "render_usd": render_usd,
         "total_usd": total_usd,
