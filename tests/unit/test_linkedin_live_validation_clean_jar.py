@@ -68,6 +68,9 @@ class FakeBrowser:
     def add_cookie(self, cookie):
         self.added.append(cookie)
 
+    def get_cookies(self):
+        return [{"name": c["name"]} for c in self.added]
+
     def execute_cdp_cmd(self, cmd, params):
         self.cdp.append(cmd)
 
@@ -240,6 +243,14 @@ class TestProbeCleanJar:
         out = _run(browser)
         assert out["control"]["class"] == "redirect_loop" and browser.visited == [LOGIN]
 
+    def test_a_rendered_page_with_no_login_form_is_undetermined_not_the_client(self):
+        browser = FakeBrowser({LOGIN: (LOGIN, "Something unfamiliar rendered", False),
+                               FEED: (FEED, BODY_FEED, False)})
+        out = _run(browser)
+        assert out["control"]["class"] == "unknown"
+        assert out["state"] == llv.STATE_UNKNOWN and out["attribution"] == "undetermined"
+        assert "login-form selector" in out["verdict"]
+
     def test_a_transport_error_control_is_unknown(self):
         browser = FakeBrowser({LOGIN: (LOGIN, BODY_TRANSPORT, False), ORIGIN: (ORIGIN, BODY_LOGIN, False),
                                FEED: (FEED, BODY_FEED, False)})
@@ -257,15 +268,65 @@ class TestProbeCleanJar:
         assert out["clean_jar"]["class"] == "stored_cookies_unreadable"
         assert out["clean_jar"]["stored_cookies_readable"] is False
 
-    def test_final_path_drops_the_query_string_and_the_body_is_masked(self):
-        body = "Hello jane@example.org " + "T" * 40
+    def test_final_path_drops_the_query_string(self):
         browser = FakeBrowser({LOGIN: LOGIN_OK,
-                               FEED: ("https://www.linkedin.com/feed/?trk=abc&session=SECRET", body, False)})
+                               FEED: ("https://www.linkedin.com/feed/?trk=abc&session=SECRET",
+                                      BODY_FEED, False)})
         out = _run(browser)
-        step = out["clean_jar"]
-        assert step["final_path"] == "/feed/"
+        assert out["clean_jar"]["final_path"] == "/feed"
         assert "SECRET" not in json.dumps(out) and "trk" not in json.dumps(out)
-        assert "[email]" in step["body_sample"] and "[token]" in step["body_sample"]
+
+    def test_a_signed_in_page_withholds_its_text(self):
+        """The feed is the user's own nav plus other people's posts: none of it may reach the report."""
+        body = "Welcome, Jane Doe\nJohn Smith posted about his quarterly results"
+        browser = FakeBrowser({LOGIN: LOGIN_OK, FEED: (FEED, body, False)})
+        out = _run(browser)
+        dumped = json.dumps(out)
+        assert "Jane" not in dumped and "John Smith" not in dumped
+        assert out["clean_jar"]["body_sample"].startswith("[withheld")
+
+    @pytest.mark.parametrize("url, body", [
+        ("https://www.linkedin.com/checkpoint/lg/login", "Jane Doe, verify it is you"),
+        (LOGIN, "Jane Doe, welcome back"),
+        ("https://www.linkedin.com/somewhere-else", "Jane Doe"),
+    ])
+    def test_challenge_signed_out_and_unknown_pages_withhold_their_text_too(self, url, body):
+        browser = FakeBrowser({LOGIN: LOGIN_OK, FEED: (url, body, False)})
+        assert "Jane" not in json.dumps(_run(browser))
+
+    def test_the_error_pages_and_the_control_keep_a_masked_sample(self):
+        out = _run(FakeBrowser({LOGIN: LOGIN_OK, FEED: (FEED, BODY_429, False)}))
+        assert "HTTP ERROR 429" in out["clean_jar"]["body_sample"]
+        assert "Sign in" in out["control"]["body_sample"]
+
+    def test_a_chrome_error_page_cannot_leak_egress_details(self):
+        body = ("This site can’t be reached\nproxy.example:1234 refused to connect\n"
+                "127.0.0.1:18080 2001:db8:0:1::7 ERR_PROXY_CONNECTION_FAILED")
+        out = _run(FakeBrowser({LOGIN: LOGIN_OK, FEED: (FEED, body, False)}))
+        sample = out["clean_jar"]["body_sample"]
+        for leaked in ("proxy.example", "1234", "127.0.0.1", "18080", "2001:db8"):
+            assert leaked not in sample
+
+    def test_a_challenge_id_and_a_profile_slug_never_reach_the_path(self):
+        for url, expected in [
+            ("https://www.linkedin.com/checkpoint/challenge/AgEabcdefghijklmnopqrstuvwxyz0123456789/x",
+             "/checkpoint/challenge/..."),
+            ("https://www.linkedin.com/in/jane-doe-123/", "/in/[redacted]"),
+            ("https://www.linkedin.com/checkpoint/AgEabcdefghijklmnopqrstuvwxyz0123456789", "/checkpoint/[token]"),
+        ]:
+            assert llv.mask_page_path(url) == expected
+        out = _run(FakeBrowser({LOGIN: LOGIN_OK, FEED: ("https://www.linkedin.com/in/jane-doe-123/",
+                                                       "x", False)}))
+        assert "jane-doe" not in json.dumps(out)
+
+    def test_a_refused_li_at_is_not_reported_as_installed(self, monkeypatch):
+        browser = FakeBrowser({LOGIN: LOGIN_OK, FEED: (FEED, BODY_FEED, False)})
+        browser.get_cookies = lambda: [{"name": "JSESSIONID"}]
+        monkeypatch.setattr("cqc_lem.utilities.selenium_util.load_cookies", lambda d, c: None)
+        out = _run(browser)
+        assert out["clean_jar"]["class"] == "cookie_install_failed"
+        assert out["clean_jar"]["installed_cookie_names"] == ["JSESSIONID"]
+        assert browser.visited == [LOGIN]
 
     def test_no_cookie_value_appears_anywhere_in_the_result(self):
         """Names only — even when the page itself echoes a value back."""
@@ -429,6 +490,28 @@ class TestMainCleanJar:
         monkeypatch.setattr("cqc_lem.utilities.selenium_util.get_driver_wait_pair", pair)
         assert llv.main(["--clean-jar", "--require-debug-node"]) == llv.BREAKER_REFUSAL_EXIT_CODE
         assert self._report(capsys)["refusal"]["reason"] == "debug_node_unavailable"
+
+    def test_a_guard_that_raises_still_quits_the_browser(self, monkeypatch):
+        browser = FakeBrowser({LOGIN: LOGIN_OK})
+        calls = self._wire(monkeypatch, browser)
+        monkeypatch.setattr(llv, "install_read_only_guard",
+                            MagicMock(side_effect=RuntimeError("guard failed")))
+        with pytest.raises(RuntimeError):
+            llv.main(["--clean-jar"])
+        assert calls.get("quit") is True
+        assert browser.visited == []
+
+    def test_a_cookie_read_fault_reports_the_class_only(self, monkeypatch, capsys):
+        browser = FakeBrowser({LOGIN: LOGIN_OK})
+        self._wire(monkeypatch, browser)
+
+        def boom(*_a):
+            raise ValueError("decrypt failed for secret-ish detail")
+
+        monkeypatch.setattr("cqc_lem.utilities.db.get_cookies", boom)
+        assert llv.main(["--clean-jar"]) == 0
+        printed = capsys.readouterr().out
+        assert "secret-ish" not in printed and "stored_cookies_unreadable" in printed
 
     def test_it_runs_alone(self):
         with pytest.raises(SystemExit):

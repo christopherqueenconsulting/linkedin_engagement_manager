@@ -8156,6 +8156,15 @@ _CLEAN_JAR_SIGNED_OUT_PATHS = ("/login", "/uas/")
 _CLEAN_JAR_LOGIN_FORM_CSS = "input#username, input[name='session_key']"
 _EMAIL_LIKE = re.compile(r"[\w.+%-]{1,64}@[\w-]{1,255}\.[\w.-]{1,255}")
 _LONG_TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+/=.:%]{24,}")
+_IPV4_LIKE = re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{1,5})?\b")
+_IPV6_LIKE = re.compile(r"\b[0-9A-Fa-f]{0,4}:[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]{1,35}\b")
+_HOST_PORT_LIKE = re.compile(r"\b[\w.-]{1,255}:\d{2,5}\b")
+_HOSTNAME_LIKE = re.compile(r"\b[A-Za-z0-9][A-Za-z0-9.-]{0,253}\.[A-Za-z]{2,24}\b")
+# Classes whose page text is sampled. Every other class is a page a real, signed-in or unclassified
+# render could have produced, so its text (a display name, other people's posts) is withheld.
+_CLEAN_JAR_SAMPLED_CLASSES = ("login_form_rendered", "rate_limited_429", "redirect_loop",
+                              "transport_error")
+_CLEAN_JAR_WITHHELD = "[withheld: page may carry personal content]"
 
 
 def mask_page_sample(text: Optional[str], secrets=(), limit: int = CLEAN_JAR_BODY_SAMPLE_CHARS) -> str:
@@ -8169,8 +8178,28 @@ def mask_page_sample(text: Optional[str], secrets=(), limit: int = CLEAN_JAR_BOD
         if secret and len(str(secret)) >= 6:
             cleaned = cleaned.replace(str(secret), "[cookie]")
     cleaned = _EMAIL_LIKE.sub("[email]", cleaned)
+    # Egress detail first (an address or host:port a Chrome error page can carry), then every
+    # hostname that is not LinkedIn's own, then long tokens.
+    cleaned = _IPV4_LIKE.sub("[address]", cleaned)
+    cleaned = _IPV6_LIKE.sub("[address]", cleaned)
+    cleaned = _HOST_PORT_LIKE.sub("[host]", cleaned)
+    cleaned = _HOSTNAME_LIKE.sub(
+        lambda m: m.group(0) if m.group(0).lower().endswith("linkedin.com") else "[host]", cleaned)
     cleaned = _LONG_TOKEN_LIKE.sub("[token]", cleaned)
     return cleaned[:limit]
+
+
+def mask_page_path(url: Optional[str]) -> str:
+    """The URL path alone, safe to paste: at most two segments, token-like ones masked.
+
+    A challenge URL carries a session-bound id and a `/in/` URL a profile slug, so nothing after the
+    second segment is kept and nothing after `/in/` is ever kept.
+    """
+    parts = [p for p in (urlparse(url or "").path or "/").split("/") if p]
+    if parts and parts[0] == "in":
+        parts = ["in", "[redacted]"] if len(parts) > 1 else ["in"]
+    kept = [_LONG_TOKEN_LIKE.sub("[token]", p) for p in parts[:2]]
+    return "/" + "/".join(kept) + ("/..." if len(parts) > 2 else "")
 
 
 def _page_error_class(body: str) -> Optional[str]:
@@ -8243,6 +8272,10 @@ def clean_jar_verdict(control: str, clean: str, cookies_present: bool) -> tuple:
     the run is `unknown` (and says the client / egress is the suspect, which is itself the answer
     to the question the flag exists for).
     """
+    if control == "unknown":
+        return (STATE_UNKNOWN, "undetermined",
+                "control rendered a page but no login form was found, so the login-form selector "
+                f"or the page itself needs a look before anything is blamed (clean jar: {clean})")
     if control != "login_form_rendered":
         return (STATE_UNKNOWN, "client_or_egress",
                 f"control (no cookies, public login page) was {control}, not the login form — the "
@@ -8291,9 +8324,11 @@ def _visit_page(driver, url: str, sleep: Callable) -> dict:
 
 
 def _step_reading(page: dict, classification: str, secrets) -> dict:
-    return {"class": classification,
-            "final_path": urlparse(page["url"]).path or "/",
-            "body_sample": mask_page_sample(page["body"], secrets)}
+    """One step's report entry: class, masked path, and a masked sample only for the safe classes."""
+    sample = (mask_page_sample(page["body"], secrets)
+              if classification in _CLEAN_JAR_SAMPLED_CLASSES else _CLEAN_JAR_WITHHELD)
+    return {"class": classification, "final_path": mask_page_path(page["url"]),
+            "body_sample": sample}
 
 
 def probe_clean_jar(driver, stored_cookies: Optional[list], sleep: Callable = time.sleep) -> dict:
@@ -8335,7 +8370,11 @@ def probe_clean_jar(driver, stored_cookies: Optional[list], sleep: Callable = ti
             _visit_page(driver, CLEAN_JAR_ORIGIN, sleep)
         try:
             load_cookies(driver, wanted)
-            jar["installed_cookie_names"] = sorted(c["name"] for c in wanted)
+            # `load_cookies` skips a cookie Chrome refuses without raising, so ask the browser.
+            present = {c.get("name") for c in (driver.get_cookies() or [])}
+            jar["installed_cookie_names"] = sorted(c["name"] for c in wanted if c["name"] in present)
+            if "li_at" not in jar["installed_cookie_names"]:
+                jar["class"] = "cookie_install_failed"
         except Exception as e:
             jar["class"] = "cookie_install_failed"
             jar["error"] = type(e).__name__
@@ -8386,10 +8425,15 @@ def open_clean_jar_session(get_driver_wait_pair: Callable, user_id: int, require
 def read_stored_cookies(user_id: int) -> Optional[list]:
     """Read the user's stored cookie rows (values held in memory only); None when unreadable."""
     from cqc_lem.utilities.db import get_cookies, get_user_email
-    email = get_user_email(user_id)
-    if not email:
+    try:
+        email = get_user_email(user_id)
+        if not email:
+            return None
+        return get_cookies("https://www.linkedin.com", email)
+    except Exception as e:
+        # The class only: a decrypt or driver error must not put anything but its name in a report.
+        log_debug(f"clean-jar could not read the stored cookies ({type(e).__name__})")
         return None
-    return get_cookies("https://www.linkedin.com", email)
 
 
 def run_clean_jar(user_id: int, require_debug_node: bool, breaker: dict) -> int:
@@ -8405,9 +8449,10 @@ def run_clean_jar(user_id: int, require_debug_node: bool, breaker: dict) -> int:
                                                          require_debug_node)
     except ProbeRefused as refused:
         return emit_refusal(user_id, refused.refusal, breaker, guard_ledger())
-    install_read_only_guard()
-    report = {"user_id": user_id, "probe_script": probe_script_reading(), "session": session_reading}
     try:
+        install_read_only_guard()
+        report = {"user_id": user_id, "probe_script": probe_script_reading(),
+                  "session": session_reading}
         report["clean_jar"] = probe_clean_jar(driver, stored)
     finally:
         quit_gracefully(driver)
