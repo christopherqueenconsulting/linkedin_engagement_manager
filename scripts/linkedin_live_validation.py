@@ -8154,7 +8154,7 @@ _CLEAN_JAR_CHALLENGE_PATHS = ("/checkpoint", "/authwall", "/challenge", "/captch
                               "/security-verification")
 _CLEAN_JAR_SIGNED_OUT_PATHS = ("/login", "/uas/")
 _CLEAN_JAR_LOGIN_FORM_CSS = "input#username, input[name='session_key']"
-_EMAIL_LIKE = re.compile(r"[\w.+%-]{1,64}@[\w-]{1,255}(?:\.[\w-]{1,63})+")
+_EMAIL_LIKE = re.compile(r"[\w.+%-]{1,64}@[\w-]{1,255}(?:\.[\w-]{1,63}){1,8}")
 _LONG_TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+/=.:%]{24,}")
 
 
