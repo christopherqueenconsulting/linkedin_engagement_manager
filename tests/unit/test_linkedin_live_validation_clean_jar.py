@@ -130,6 +130,12 @@ class TestMaskPageSample:
         assert LI_AT not in llv.mask_page_sample(f"echo {JSESSION} back", secrets=[JSESSION])
         assert "[cookie]" in llv.mask_page_sample(f"echo {JSESSION} back", secrets=[JSESSION])
 
+    def test_a_look_alike_host_is_masked_but_linkedin_and_its_subdomains_are_not(self):
+        text = "see www.linkedin.com and linkedin.com but not notlinkedin.com or linkedin.com.evil.test"
+        out = llv.mask_page_sample(text)
+        assert "www.linkedin.com" in out and " linkedin.com " in out
+        assert "notlinkedin" not in out and "evil.test" not in out
+
     def test_blank_input_is_empty(self):
         assert llv.mask_page_sample(None) == ""
 

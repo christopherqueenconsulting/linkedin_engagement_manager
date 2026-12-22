@@ -8171,6 +8171,12 @@ _CLEAN_JAR_WITHHELD = "[withheld: page may carry personal content]"
 _ERROR_PAGE_MAX_CHARS = 600
 
 
+def _is_linkedin_host(host: str) -> bool:
+    """True for linkedin.com itself or a real subdomain of it, never a look-alike such as notlinkedin.com."""
+    low = (host or "").lower().rstrip(".")
+    return low == "linkedin.com" or low.endswith(".linkedin.com")
+
+
 def mask_page_sample(text: Optional[str], secrets=(), limit: int = CLEAN_JAR_BODY_SAMPLE_CHARS) -> str:
     """The first `limit` characters of visible page text, safe to paste into a public issue.
 
@@ -8188,7 +8194,7 @@ def mask_page_sample(text: Optional[str], secrets=(), limit: int = CLEAN_JAR_BOD
     cleaned = _IPV6_LIKE.sub("[address]", cleaned)
     cleaned = _HOST_PORT_LIKE.sub("[host]", cleaned)
     cleaned = _HOSTNAME_LIKE.sub(
-        lambda m: m.group(0) if m.group(0).lower().endswith("linkedin.com") else "[host]", cleaned)
+        lambda m: m.group(0) if _is_linkedin_host(m.group(0)) else "[host]", cleaned)
     cleaned = _LONG_TOKEN_LIKE.sub("[token]", cleaned)
     return cleaned[:limit]
 
@@ -8376,7 +8382,7 @@ def probe_clean_jar(driver, stored_cookies: Optional[list], sleep: Callable = ti
         # Fresh state: the control may have set cookies of its own, and hard_clear_cookies works
         # even from an error page where the scoped delete is a silent no-op.
         hard_clear_cookies(driver)
-        if "linkedin.com" not in (page["url"] or ""):
+        if not _is_linkedin_host(urlparse(page["url"] or "").hostname or ""):
             # Chrome only accepts a cookie for the origin it is ON.
             _visit_page(driver, CLEAN_JAR_ORIGIN, sleep)
         try:
