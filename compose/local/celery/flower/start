@@ -27,6 +27,7 @@ celery --app cqc_lem.app.my_celery \
   --logging="DEBUG" \
   --logfile="/app/logs/flower.log" \
   --debug=True \
+  --max_tasks="${CELERY_FLOWER_MAX_TASKS:-10000}" \
   --state_save_interval="${CELERY_FLOWER_STATE_SAVE_INTERVAL}" \
   --persistent=True \
   --db=/data/flower.db

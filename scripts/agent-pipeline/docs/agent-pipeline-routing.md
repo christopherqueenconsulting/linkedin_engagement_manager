@@ -239,7 +239,7 @@ agent runs can do web research during issue handling. The server emits its own
   (`MemoryMax=1G`, `CPUQuota=120%`).
 - **LiteLLM** — capped **separately** via Docker `deploy.resources` (not in the slice): gunicorn
   `--num_workers` (default 3, configurable via `LITELLM_NUM_WORKERS`) + `LITELLM_MEM_LIMIT`
-  (1500m) + `LITELLM_CPU_LIMIT` (2.5). Tune all of these in `config.env`.
+  (2g) + `LITELLM_CPU_LIMIT` (2.5). Tune all of these in `config.env`.
 
 ## Setup / first-time install (run once)
 

@@ -220,7 +220,10 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512m
+          # 1g, not 512m (2026-12-22): at 512m Flower sat on its own limit (cgroup `max` events in
+          # the hundreds of thousands) and thrashed swap. The retained task history is also capped
+          # now (--max_tasks in start-no-wait). docs/container-resource-limits.md.
+          memory: 1g
 
   # NOTE: this overlay deliberately says NOTHING about `selenium-chrome` (#1092). The Grid overlay
   # is the deployed topology and parks the standalone behind the `standalone` profile, so a block
@@ -252,7 +255,9 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${LITELLM_MEM_LIMIT:-1500m}
+          # 2g (was 1500m): measured at 1489 MiB of 1500 MiB with the limit being hit
+          # (docs/container-resource-limits.md). Keep in step with docker-compose.yml.
+          memory: ${LITELLM_MEM_LIMIT:-2g}
           cpus: "${LITELLM_CPU_LIMIT:-2.5}"
 
   cloudflared:
