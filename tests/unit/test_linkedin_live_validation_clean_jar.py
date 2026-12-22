@@ -82,6 +82,11 @@ LOGIN = llv.CLEAN_JAR_LOGIN_URL
 FEED = llv.FEED_URL
 ORIGIN = llv.CLEAN_JAR_ORIGIN
 LOGIN_OK = (LOGIN, BODY_LOGIN, True)
+# What the live public sign-in page rendered when no locator in the chain matched it.
+BODY_LIVE_SIGN_IN = ("0 notifications Sign in New to LinkedIn? Join now Sign in with Apple By continuing, "
+                     "you agree to LinkedIn's User Agreement, Privacy Policy, and Cookie Policy. "
+                     "or Email or phone Password Forgot password?")
+LOGIN_TEXT_ONLY = (LOGIN, BODY_LIVE_SIGN_IN, False)
 
 
 def _run(browser, cookies=None):
@@ -255,7 +260,7 @@ class TestProbeCleanJar:
         out = _run(browser)
         assert out["control"]["class"] == "unknown"
         assert out["state"] == llv.STATE_UNKNOWN and out["attribution"] == "undetermined"
-        assert "login-form selector" in out["verdict"]
+        assert "login-form locators" in out["verdict"]
 
     def test_a_transport_error_control_is_unknown(self):
         browser = FakeBrowser({LOGIN: (LOGIN, BODY_TRANSPORT, False), ORIGIN: (ORIGIN, BODY_LOGIN, False),
@@ -373,6 +378,96 @@ class TestProbeCleanJar:
         assert out["clean_jar"]["class"] == "cookie_install_failed"
         assert out["clean_jar"]["error"] == "ValueError"
         assert browser.visited == [LOGIN]
+
+
+@pytest.mark.unit
+class TestLoginFormDetection:
+    """The control step must call the public sign-in page a login form by a locator OR its visible text."""
+
+    def test_a_locator_hit_is_reported_as_the_locator_signal(self):
+        out = _run(FakeBrowser({LOGIN: LOGIN_OK, FEED: (FEED, BODY_FEED, False)}))
+        assert out["control"]["class"] == "login_form_rendered"
+        assert out["control"]["login_form_found"] is True
+        assert out["control"]["login_form_signal"] == "locator"
+
+    def test_the_live_sign_in_page_is_caught_by_its_text_when_no_locator_matches(self):
+        out = _run(FakeBrowser({LOGIN: LOGIN_TEXT_ONLY, FEED: (FEED, BODY_FEED, False)}))
+        assert out["control"]["class"] == "login_form_rendered"
+        assert out["control"]["login_form_found"] is False  # the locator result only
+        assert out["control"]["login_form_signal"] == "body_text"
+        assert out["state"] == llv.STATE_OK and out["attribution"] == "other_stored_cookies"
+
+    def test_neither_signal_is_still_unknown(self):
+        out = _run(FakeBrowser({LOGIN: (LOGIN, "Welcome to a page about something else", False),
+                                FEED: (FEED, BODY_FEED, False)}))
+        assert out["control"]["class"] == "unknown"
+        assert out["control"]["login_form_signal"] == "none"
+        assert out["state"] == llv.STATE_UNKNOWN and out["attribution"] == "undetermined"
+
+    def test_sign_in_wording_alone_is_not_enough(self):
+        assert not llv.login_text_present("Sign in to see more")
+        assert not llv.login_text_present("Email or phone and password, nothing else here")
+        assert llv.login_text_present(BODY_LIVE_SIGN_IN)
+        assert not llv.login_text_present(None)
+
+    def test_a_form_that_mounts_after_load_is_waited_for_within_a_bound(self):
+        sleeps: list = []
+
+        class SlowForm(FakeBrowser):
+            def find_elements(self, *_a, **_k):
+                return [MagicMock()] if len(sleeps) >= 3 else []
+
+        browser = SlowForm({LOGIN: (LOGIN, "Loading", False), FEED: (FEED, BODY_FEED, False)})
+        out = llv.probe_clean_jar(browser, _stored_cookies(), sleep=lambda s: sleeps.append(s))
+        assert out["control"]["login_form_signal"] == "locator"
+        assert len(sleeps) <= 3 + 3  # the settle sleeps, then at most the bounded form polls
+
+    def test_the_wait_is_bounded_when_nothing_ever_mounts(self):
+        sleeps: list = []
+        browser = FakeBrowser({LOGIN: (LOGIN, "Loading", False), FEED: (FEED, BODY_FEED, False)})
+        llv.probe_clean_jar(browser, _stored_cookies(), sleep=lambda s: sleeps.append(s))
+        assert len(sleeps) <= 3 + llv._CLEAN_JAR_FORM_POLLS
+
+    def test_an_error_page_is_not_waited_on(self):
+        sleeps: list = []
+        browser = FakeBrowser({LOGIN: (LOGIN, BODY_429, False)})
+        llv.probe_clean_jar(browser, _stored_cookies(), sleep=lambda s: sleeps.append(s))
+        assert len(sleeps) == 1  # the page-settle sleep only
+
+    def test_the_locator_chain_is_the_one_production_used(self):
+        usernames = [v for _by, v in llv._CLEAN_JAR_USERNAME_LOCATORS]
+        passwords = [v for _by, v in llv._CLEAN_JAR_PASSWORD_LOCATORS]
+        assert "input[autocomplete~='username']" in usernames and "input[name='session_key']" in usernames
+        assert "username" in usernames and "input[type='email']" in usernames
+        assert "input[autocomplete~='current-password']" in passwords
+        assert "input[name='session_password']" in passwords and "input[type='password']" in passwords
+
+
+@pytest.mark.unit
+class TestVerdictTable:
+    """With the control rendered (by either signal), a conclusive clean-jar read never grades unknown."""
+
+    @pytest.mark.parametrize("login_page", [LOGIN_OK, LOGIN_TEXT_ONLY], ids=["locator", "body_text"])
+    @pytest.mark.parametrize("feed_page, state, attribution, clean_class", [
+        ((FEED, BODY_FEED, False), llv.STATE_OK, "other_stored_cookies", "signed_in"),
+        ((FEED, BODY_429, False), llv.STATE_DRIFT, "li_at_or_client", "rate_limited_429"),
+        ((FEED, BODY_LOOP, False), llv.STATE_DRIFT, "li_at_or_client", "redirect_loop"),
+        ((LOGIN, BODY_LOGIN, False), llv.STATE_DRIFT, "li_at_or_client", "signed_out"),
+    ])
+    def test_conclusive_reads_are_never_unknown(self, login_page, feed_page, state, attribution,
+                                                clean_class):
+        out = _run(FakeBrowser({LOGIN: login_page, FEED: feed_page}))
+        assert out["control"]["class"] == "login_form_rendered"
+        assert out["clean_jar"]["class"] == clean_class
+        assert out["state"] == state and out["attribution"] == attribution
+
+    def test_a_stale_li_at_and_a_429_read_differently_in_the_verdict(self):
+        stale = llv.clean_jar_verdict("login_form_rendered", "signed_out", True)[2]
+        throttled = llv.clean_jar_verdict("login_form_rendered", "rate_limited_429", True)[2]
+        assert "stale or rejected" in stale and "stale or rejected" not in throttled
+
+    def test_a_transport_error_on_the_clean_jar_stays_unknown(self):
+        assert llv.clean_jar_verdict("login_form_rendered", "transport_error", True)[0] == llv.STATE_UNKNOWN
 
 
 @pytest.mark.unit

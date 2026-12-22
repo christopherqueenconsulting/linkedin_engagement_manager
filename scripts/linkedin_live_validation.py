@@ -8153,7 +8153,25 @@ _CLEAN_JAR_SIGNED_IN_PATHS = ("/feed", "/home", "/mynetwork", "/jobs", "/messagi
 _CLEAN_JAR_CHALLENGE_PATHS = ("/checkpoint", "/authwall", "/challenge", "/captcha",
                               "/security-verification")
 _CLEAN_JAR_SIGNED_OUT_PATHS = ("/login", "/uas/")
-_CLEAN_JAR_LOGIN_FORM_CSS = "input#username, input[name='session_key']"
+# The credential-form locator chain production's password login used before #3018 removed that
+# path (the redesigned page carries ephemeral React ids, so stable attributes come first and the
+# legacy ids stay as fallbacks). The form renders AFTER load, so the probe polls a short, bounded
+# time instead of looking once, and the page also renders hidden duplicates, so it needs a DISPLAYED
+# match.
+_CLEAN_JAR_USERNAME_LOCATORS = (
+    (By.CSS_SELECTOR, "input[autocomplete~='username']"),
+    (By.CSS_SELECTOR, "input[name='session_key']"),
+    (By.ID, "username"),
+    (By.CSS_SELECTOR, "input[type='email']"),
+)
+_CLEAN_JAR_PASSWORD_LOCATORS = (
+    (By.CSS_SELECTOR, "input[autocomplete~='current-password']"),
+    (By.CSS_SELECTOR, "input[name='session_password']"),
+    (By.ID, "password"),
+    (By.CSS_SELECTOR, "input[type='password']"),
+)
+_CLEAN_JAR_FORM_POLLS = 6
+_CLEAN_JAR_FORM_POLL_SECONDS = 1
 _EMAIL_LIKE = re.compile(r"[\w.+%-]{1,64}@[\w-]{1,255}\.[\w.-]{1,255}")
 _LONG_TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+/=.:%]{24,}")
 _IPV4_LIKE = re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{1,5})?\b")
@@ -8234,6 +8252,54 @@ def _page_error_class(body: str) -> Optional[str]:
     return None
 
 
+def _any_displayed(driver, locators) -> bool:
+    """True when any locator in the chain resolves to a displayed element; never raises."""
+    for by, value in locators:
+        try:
+            if any(e.is_displayed() for e in driver.find_elements(by, value)):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def login_text_present(body: Optional[str]) -> bool:
+    """The visible-text signal for LinkedIn's public sign-in page.
+
+    The sign-in wording, the "email or phone" label and the password label together. Weaker than a
+    locator hit (any page could say these words), so it is reported as its own signal.
+    """
+    low = (body or "").lower()
+    return "sign in" in low and "email or phone" in low and "password" in low
+
+
+def _read_body(driver) -> str:
+    try:
+        return driver.find_element(By.TAG_NAME, "body").text or ""
+    except Exception:
+        return ""
+
+
+def read_login_form(driver, body: str, sleep: Callable) -> dict:
+    """Decide whether the login page rendered its form, and say WHICH signal decided it.
+
+    `{"found": locator result only, "signal": "locator" | "body_text" | "none", "body": the latest
+    body read}`. The locator chain is polled for a short bound because the fields mount after load.
+    The poll stops early on a body that is already an error page, so a throttled page is not waited on.
+    """
+    for attempt in range(_CLEAN_JAR_FORM_POLLS):
+        if (_any_displayed(driver, _CLEAN_JAR_USERNAME_LOCATORS)
+                and _any_displayed(driver, _CLEAN_JAR_PASSWORD_LOCATORS)):
+            return {"found": True, "signal": "locator", "body": _read_body(driver) or body}
+        if _page_error_class(body):
+            break
+        if attempt < _CLEAN_JAR_FORM_POLLS - 1:
+            sleep(_CLEAN_JAR_FORM_POLL_SECONDS)
+            body = _read_body(driver) or body
+    return {"found": False, "signal": "body_text" if login_text_present(body) else "none",
+            "body": body}
+
+
 def classify_control_page(url: str, body: str, form_present: bool,
                           navigation_failed: bool = False) -> str:
     """Grade the cookie-less login-page visit.
@@ -8286,8 +8352,9 @@ def clean_jar_verdict(control: str, clean: str, cookies_present: bool) -> tuple:
     """
     if control == "unknown":
         return (STATE_UNKNOWN, "undetermined",
-                "control rendered a page but no login form was found, so the login-form selector "
-                f"or the page itself needs a look before anything is blamed (clean jar: {clean})")
+                "control rendered a page but neither the login-form locators nor the sign-in wording "
+                "matched, so the page itself needs a look before anything is blamed "
+                f"(clean jar: {clean})")
     if control != "login_form_rendered":
         return (STATE_UNKNOWN, "client_or_egress",
                 f"control (no cookies, public login page) was {control}, not the login form — the "
@@ -8303,10 +8370,13 @@ def clean_jar_verdict(control: str, clean: str, cookies_present: bool) -> tuple:
                 "and li_at is good, so the rest of the stored jar (bcookie / bscookie / lidc / "
                 "li_rm / liap) is what draws the 429")
     if clean in ("rate_limited_429", "redirect_loop", "challenge", "signed_out"):
+        detail = ("li_at was bounced to the login page, so it is stale or rejected"
+                  if clean == "signed_out" else
+                  "li_at is answered with a throttle or wall, so it is li_at itself or the client's "
+                  "signals on an authenticated request")
         return (STATE_DRIFT, "li_at_or_client",
                 f"control rendered the login form but li_at + JSESSIONID alone gave {clean} — the "
-                "extra stored cookies are NOT the cause; it is li_at itself or the client's signals "
-                "on an authenticated request")
+                f"extra stored cookies are NOT the cause; {detail}")
     return (STATE_UNKNOWN, "undetermined",
             f"control rendered the login form but the clean-jar feed read was {clean}; re-run")
 
@@ -8363,13 +8433,15 @@ def probe_clean_jar(driver, stored_cookies: Optional[list], sleep: Callable = ti
     stored_names = sorted({c.get("name") for c in (stored_cookies or []) if c.get("name")})
 
     page = _visit_page(driver, CLEAN_JAR_LOGIN_URL, sleep)
-    try:
-        form_present = bool(driver.find_elements(By.CSS_SELECTOR, _CLEAN_JAR_LOGIN_FORM_CSS))
-    except Exception:
-        form_present = False
-    control_class = classify_control_page(page["url"], page["body"], form_present, page["failed"])
+    form = ({"found": False, "signal": "none", "body": page["body"]} if page["failed"]
+            else read_login_form(driver, page["body"], sleep))
+    page["body"] = form["body"]
+    control_class = classify_control_page(page["url"], page["body"], form["signal"] != "none",
+                                          page["failed"])
     control = _step_reading(page, control_class, secrets, public_page=True)
-    control["login_form_found"] = form_present
+    # `login_form_found` is the locator result only; `login_form_signal` says what decided the class.
+    control["login_form_found"] = form["found"]
+    control["login_form_signal"] = form["signal"]
 
     jar = {"stored_cookie_names": stored_names, "stored_cookies_readable": stored_cookies is not None,
            "installed_cookie_names": [], "class": "not_run"}
