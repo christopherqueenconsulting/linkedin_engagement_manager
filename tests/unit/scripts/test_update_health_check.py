@@ -246,6 +246,26 @@ def test_new_package_since_a_recent_record_is_provably_young(box: Box) -> None:
     assert "2 package(s), none pending more than 7 days" in proc.stdout
 
 
+def test_weekly_timer_jitter_does_not_turn_a_new_package_unknown(box: Box) -> None:
+    # The weekly timer records almost exactly 7 days apart, so the record is 7 days + 5 minutes old.
+    box.set_pending(["gh", "fresh-pkg"])
+    box.write_first_seen({"gh": NOW - 7 * DAY}, recorded=NOW - 7 * DAY - 5 * 60)
+    proc = box.run()
+    assert proc.returncode == 0, out(proc)
+    assert "UNKNOWN" not in proc.stderr
+    assert "2 package(s), none pending more than 7 days" in proc.stdout
+
+
+def test_the_record_slack_is_one_day_and_no_more(box: Box) -> None:
+    box.set_pending(["fresh-pkg"])
+    box.write_first_seen({}, recorded=NOW - 8 * DAY)
+    assert box.run().returncode == 0
+    box.write_first_seen({}, recorded=NOW - 8 * DAY - 1)
+    proc = box.run()
+    assert proc.returncode == 4, out(proc)
+    assert "fresh-pkg" in proc.stderr
+
+
 def test_new_package_since_a_stale_record_is_unknown(box: Box) -> None:
     box.set_pending(["gh", "mystery"])
     box.write_first_seen({"gh": NOW - 20 * DAY}, recorded=NOW - 15 * DAY)
@@ -271,6 +291,23 @@ def test_held_packages_are_listed_but_not_counted(box: Box) -> None:
     assert proc.returncode == 0, out(proc)
     assert "held packages with an update, not counted: cloud-init" in proc.stdout
     assert "pending updates: none" in proc.stdout
+
+
+def test_held_match_is_exact_not_a_regex(box: Box) -> None:
+    # "libfoo1.2" as a regex would match the held name "libfoo1x2"; a fixed-string match must not.
+    box.set_pending(["libfoo1.2"], held=["libfoo1x2"])
+    box.write_first_seen({"libfoo1.2": NOW - 20 * DAY}, recorded=NOW - DAY)
+    proc = box.run()
+    assert proc.returncode == 1, out(proc)
+    assert "libfoo1.2(20d)" in proc.stderr
+    assert "held packages" not in proc.stdout
+
+
+def test_held_match_still_finds_a_dotted_name(box: Box) -> None:
+    box.set_pending(["libfoo1.2"], held=["libfoo1.2"])
+    proc = box.run()
+    assert proc.returncode == 0, out(proc)
+    assert "not counted: libfoo1.2" in proc.stdout
 
 
 def test_apt_failure_is_unknown(box: Box) -> None:
@@ -485,6 +522,36 @@ def test_runbook_documents_the_install_step_and_leaves_the_host_alone() -> None:
     assert "--record" in text
     assert 'APT::Periodic::AutocleanInterval "7"' in text
     assert "not applied" in text.lower() or "does not apply" in text.lower()
+
+
+def test_runbook_default_install_ignores_the_exit_code_and_explains_the_failing_variant() -> None:
+    text = doc_text()
+    assert "ExecStartPost=-/usr/local/sbin/lem-update-health-check --record" in text
+    assert "ExecStartPost=/usr/local/sbin/lem-update-health-check --record" in text  # the optional variant
+    assert "systemctl --failed" in text
+    assert "journalctl -u lem-update-report.service -n 40" in text
+    assert "exit 4" in text
+
+
+def test_runbook_checks_the_unit_sandbox_before_install() -> None:
+    text = doc_text()
+    assert "systemctl show -p User,ProtectSystem,ReadWritePaths,PrivateTmp lem-update-report.service" in text
+    assert "/var/lib/lem-update-health" in text
+    assert "runs as root, so" not in text
+
+
+def test_runbook_says_docker_family_pending_warnings_are_routine() -> None:
+    text = doc_text()
+    assert "routinely" in text
+    assert "docker-ce-cli" in text and "monthly" in text
+
+
+def test_runbook_labels_observed_facts_with_a_confirming_command() -> None:
+    text = doc_text()
+    assert "operator-observed on 2026-12-22 on one host" in text
+    assert "systemctl cat lem-update-report.timer" in text
+    assert "RandomizedDelaySec" in text
+    assert "few minutes of jitter" not in text
 
 
 def test_runbook_two_vps_order_has_the_confirming_commands() -> None:

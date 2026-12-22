@@ -174,7 +174,7 @@ check_pending() {
 
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    if grep -qx -- "$p" <<<"$held"; then
+    if grep -Fqx -- "$p" <<<"$held"; then
       held_seen="${held_seen} ${p}"
     else
       kept="${kept}${p}"$'\n'
@@ -199,9 +199,12 @@ check_pending() {
       fi
     else
       # Not in the record. If the record is recent it proves the package appeared since then, so it
-      # is younger than the limit. With no record, or a stale one, nothing proves its age.
+      # is younger than the limit. With no record, or a stale one, nothing proves its age. A weekly
+      # timer records almost exactly one limit apart and its jitter would tip every new package into
+      # UNKNOWN, so a record up to one day older than the limit still counts (the next run records the
+      # package and judges it by its own age).
       NEW_STATE="${NEW_STATE}${p}${tab}${NOW}"$'\n'
-      if is_number "$STATE_RECORDED" && [ $((NOW - STATE_RECORDED)) -le "$limit" ]; then
+      if is_number "$STATE_RECORDED" && [ $((NOW - STATE_RECORDED)) -le $((limit + 86400)) ]; then
         young=$((young + 1))
       else
         unk="${unk} ${p}"

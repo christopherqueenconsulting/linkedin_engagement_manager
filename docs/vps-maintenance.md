@@ -15,7 +15,15 @@ These facts live on the host, not in this repository, so none of them is proven 
 | `cloud-init` is held | `apt-mark showhold` |
 | The Docker daemon has live-restore on | `docker info --format '{{.LiveRestoreEnabled}}'` prints `true` |
 
-Observed on the production VPS on 2026-12-22: `grep -H Automatic-Reboot /etc/apt/apt.conf.d/*` showed `Automatic-Reboot "true"` and `Automatic-Reboot-Time "08:00"`, and `apt-mark showhold` showed `cloud-init`. The Docker family is in `Package-Blacklist` in `52lem-unattended.conf`. Nothing here states what any second host does.
+What was operator-observed on 2026-12-22 on one host (the production VPS), and the one line that confirms it on any host:
+
+| Observed on that host | Confirm on any host with |
+|---|---|
+| `Automatic-Reboot "true"` and `Automatic-Reboot-Time "08:00"` in `52lem-unattended.conf` | `grep -H '^Unattended-Upgrade::Automatic-Reboot' /etc/apt/apt.conf.d/*` |
+| The Docker family in `Package-Blacklist` in `52lem-unattended.conf` | `grep -A8 Package-Blacklist /etc/apt/apt.conf.d/52lem-unattended.conf` |
+| `cloud-init` held | `apt-mark showhold` |
+
+Nothing here states what any second host does.
 
 ## Why a script, and why this order
 
@@ -126,8 +134,8 @@ The order, every month:
 
 1. **Canary first.** Run the whole monthly checklist (dry run, P0 and P1, P2 if due, the reboot decision) on `<canary-host>` only. Do not start the second host the same day.
 2. **Different reboot times.** The two hosts must not reboot together, or one bad update takes both down at once. Set `Unattended-Upgrade::Automatic-Reboot-Time` on `<second-host>` to a different time from the canary's. Recommended: give the canary the earlier one, so whatever an update breaks shows on the canary first. Compare the two times (command below) before the second host is touched.
-3. **Post-reboot health check.** After every reboot of either host, automatic or manual, run `--phase post` and expect `POST-REBOOT CHECK: PASS`. For a manual reboot the P3 summary prints the exact command. For the automatic one, run it the same morning, after the reboot time.
-4. **Wait one daily cycle.** Leave at least a day after the canary's reboot, with its post check passing and its health check (next section) free of new warnings. Only then repeat the checklist on `<second-host>`.
+3. **Post-reboot health check.** After every reboot of either host, automatic or manual, run `--phase post` and expect `POST-REBOOT CHECK: PASS`. For a manual reboot the P3 summary prints the exact command. For the automatic one, run it the same morning, after the reboot time. `--phase post` also fails on any failed systemd unit, including a failed `lem-update-report.service`; the next section says how to tell that apart from a real post-reboot failure.
+4. **Wait one daily cycle.** Leave at least a day after the canary's reboot, with its post check passing. Read its latest health-check result in the journal (`journalctl -u lem-update-report.service -n 40 --no-pager`, next section) and look for new warnings. Only then repeat the checklist on `<second-host>`.
 
 Confirm each fact with one line, on each host. These commands only read.
 
@@ -140,11 +148,11 @@ Confirm each fact with one line, on each host. These commands only read.
 | The last reboot happened when expected | `uptime -s` | A boot time just after that host's reboot time, in UTC (`TZ=UTC uptime -s`) |
 | The post-reboot check passes | `sudo scripts/ops/vps_maintenance.sh --phase post \| grep 'POST-REBOOT CHECK'` | `POST-REBOOT CHECK: PASS`. It changes nothing without `--apply` |
 | The weekly update report is scheduled | `systemctl list-timers lem-update-report.timer --no-pager` | A `NEXT` time in the future |
-| The health check is wired into that report (once installed, next section) | `systemctl cat lem-update-report.service \| grep ExecStartPost` | `ExecStartPost=/usr/local/sbin/lem-update-health-check --record` |
+| The health check is wired into that report (once installed, next section) | `systemctl cat lem-update-report.service \| grep ExecStartPost` | `ExecStartPost=-/usr/local/sbin/lem-update-health-check --record` (the default install; without the `-` if you chose the failing variant) |
 
 From the Mac, the reboot-time comparison is one loop: `for h in <canary-host> <second-host>; do ssh "$h" "grep -H '^Unattended-Upgrade::Automatic-Reboot-Time' /etc/apt/apt.conf.d/*"; done`.
 
-Observed on the production VPS on 2026-12-22 (one host only): `Automatic-Reboot "true"`, `Automatic-Reboot-WithUsers "true"` and `Automatic-Reboot-Time "08:00"` in `52lem-unattended.conf`, and `lem-update-report.timer` scheduled for Mondays 09:00 UTC. That says nothing about the second host.
+Operator-observed on 2026-12-22 on one host (the production VPS), and nothing about the second host: `Automatic-Reboot-WithUsers "true"` alongside the reboot lines above (same grep), and `lem-update-report.timer` set to `OnCalendar=Mon 09:00 UTC` with `Persistent=true` and `RandomizedDelaySec=15m`. Confirm the timer on any host with `systemctl list-timers lem-update-report.timer --no-pager` (next run) and `systemctl cat lem-update-report.timer` (the schedule and the delay).
 
 ## Update health check
 
@@ -161,7 +169,9 @@ It also prints, for context only, the age of the apt stamps `update-success-stam
 A finding is one `WARN` line on stderr and exit code 1. A fact the script cannot establish is an `UNKNOWN` line on stderr and is never counted as OK:
 
 - The unattended-upgrades log directory is root-only on Ubuntu. Run as a normal user the script says `UNKNOWN`, not `OK`. A log with no entries in the last 7 days is also `UNKNOWN`, because silence is not proof that it ran cleanly.
-- A package's age is `UNKNOWN` until a first-seen record proves it. The first `--record` run on a host cannot know how long a package was already pending, so ages build up from that run onward: the first run more than 7 days after a package was first recorded can warn about it (with a weekly timer that is the second or third run, since the timer has a few minutes of jitter). A package missing from a recent record is provably newer than the record, so it counts as young.
+- A package's age is `UNKNOWN` until a first-seen record proves it. The first `--record` run on a host cannot know how long a package was already pending, so ages build up from that run onward: the first run more than 7 days after a package was first recorded can warn about it (with a weekly timer that is the second or third run; check `RandomizedDelaySec` in `systemctl cat lem-update-report.timer`). A package missing from a recent record is provably newer than the record, so it counts as young. "Recent" allows one day of slack beyond 7 days, so timer jitter does not turn every new package `UNKNOWN`.
+- The first run after install is exit 4: there is no record yet, so every pending package's age is `UNKNOWN`. That is expected, not a fault.
+- **The Docker family routinely warns.** `docker-ce`, `docker-ce-cli`, `docker-ce-rootless-extras`, `containerd.io`, `docker-buildx-plugin` and `docker-compose-plugin` are blacklisted from unattended upgrades on purpose, and the monthly run is the only thing that upgrades them. Between two monthly runs they will routinely show as pending for more than 7 days. That is not an incident: the action is the monthly P2, behind its four gates. The same goes for the other third-party packages in P1. Treat a warning that names something else (an Ubuntu package unattended-upgrades should have installed) as the one to look into.
 
 Exit codes: 0 every check OK, 1 at least one warning, 2 usage error, 4 no warning but at least one unknown.
 
@@ -177,22 +187,30 @@ scripts/ops/update_health_check.sh --record    # check, then update the first-se
 The weekly `lem-update-report` (`/usr/local/sbin/lem-update-report`, run by `lem-update-report.timer`) exists only on the host. Nothing in this repository installs it, so this change does not touch any host. Do the following yourself, on `<canary-host>` first and on `<second-host>` after the canary has run once. Run it from a clean checkout of `main`.
 
 1. Install the script under a stable name: `sudo install -m 0755 -o root -g root scripts/ops/update_health_check.sh /usr/local/sbin/lem-update-health-check`. Compare `sha256sum scripts/ops/update_health_check.sh /usr/local/sbin/lem-update-health-check`: the two hashes must match.
-2. Add a drop-in to the existing service, so the report script itself is not edited: `sudo systemctl edit lem-update-report.service`, and put this in the editor:
+2. Check, read-only, how the unit is sandboxed before you add anything to it: `systemctl show -p User,ProtectSystem,ReadWritePaths,PrivateTmp lem-update-report.service`. The health check needs to read the unattended-upgrades log (root-only) and write `/var/lib/lem-update-health`, so it expects:
+
+   - `User=` empty (or `User=root`). Anything else cannot read the log, and the log fact stays `UNKNOWN`.
+   - `ProtectSystem=no` (or `yes`/`full`, which leave `/var` writable). `ProtectSystem=strict` is only acceptable if `ReadWritePaths=` covers `/var/lib/lem-update-health`.
+
+   Operator-observed on 2026-12-22 on one host: `User=`, `ProtectSystem=no`, `ReadWritePaths=` empty, `PrivateTmp=no`. If a host differs, do not install the default as is. Either add `ReadWritePaths=/var/lib/lem-update-health` to the same drop-in (and `User=root` if a user is set), or run the script from a unit of its own with those settings. If you cannot do either, leave `--record` out: the check then writes nothing, every package age stays `UNKNOWN`, and the reboot and log checks still work.
+3. Add a drop-in to the existing service, so the report script itself is not edited: `sudo systemctl edit lem-update-report.service`, and put this in the editor:
 
    ```
    [Service]
-   ExecStartPost=/usr/local/sbin/lem-update-health-check --record
+   ExecStartPost=-/usr/local/sbin/lem-update-health-check --record
    ```
 
-   `systemctl edit` reloads systemd for you. The service runs as root, so it can read the unattended-upgrades log.
-3. Run it once now and read the result: `sudo systemctl start lem-update-report.service`, then `journalctl -u lem-update-report.service -n 40 --no-pager`. Expect `UNKNOWN` for package ages on this first run (see above). That makes the service exit non-zero, which is on purpose: a warning must be visible, so the unit shows up in `systemctl --failed`, and `--phase post` reports failed units. If you would rather it only log, write `ExecStartPost=-/usr/local/sbin/lem-update-health-check --record` (the leading `-` ignores the exit code).
-4. Check with the table above: `systemctl cat lem-update-report.service | grep ExecStartPost`.
+   `systemctl edit` reloads systemd for you. The leading `-` is the default on purpose: systemd ignores the script's exit code, so a health warning (exit 1) or an unknown (exit 4) never fails `lem-update-report.service`, and so never makes `--phase post` fail. The result is read in the journal.
+4. Run it once now and read the result: `sudo systemctl start lem-update-report.service`, then `journalctl -u lem-update-report.service -n 40 --no-pager`. Expect exit 4 on this first run: there is no first-seen record yet, so package ages are `UNKNOWN` (see above). It is read, not acted on.
+5. Check with the table above: `systemctl cat lem-update-report.service | grep ExecStartPost`.
+
+Optional variant, a loud failure: write `ExecStartPost=/usr/local/sbin/lem-update-health-check --record` (no `-`). Then any warning or unknown makes `lem-update-report.service` fail, and a failed unit is visible in `systemctl --failed`. Know the cost: `vps_maintenance.sh --phase post` checks `systemctl --failed`, so while that unit is failed the post-reboot check prints `FAIL`, and it stays failed until the next successful weekly run. To tell that apart from a real post-reboot failure, run `systemctl --failed` (is `lem-update-report.service` the only unit listed?) and `journalctl -u lem-update-report.service -n 40 --no-pager` (is it the health check's WARN or UNKNOWN line?). If so, the reboot itself is fine, and the warning is the thing to act on. The default `-` install avoids this entirely.
 
 Roll back: `sudo systemctl revert lem-update-report.service` removes the drop-in. Then `sudo rm /usr/local/sbin/lem-update-health-check` and, if you want the record gone too, `sudo rm -r /var/lib/lem-update-health`.
 
 ### Autoclean interval (documented here; not applied)
 
-The package cache under `/var/cache/apt/archives` is never cleaned automatically while `APT::Periodic::AutocleanInterval` is `"0"`. Observed on the production VPS on 2026-12-22: `apt-config dump | grep AutocleanInterval` printed `APT::Periodic::AutocleanInterval "0";`, set by `/etc/apt/apt.conf.d/10periodic`. This change does not apply the setting (no agent has root). To apply it by hand, as root, on each host (a file that sorts after `10periodic` wins):
+The package cache under `/var/cache/apt/archives` is never cleaned automatically while `APT::Periodic::AutocleanInterval` is `"0"`. Operator-observed on 2026-12-22 on one host (the production VPS), confirmed on any host with `apt-config dump | grep AutocleanInterval` and `grep -H AutocleanInterval /etc/apt/apt.conf.d/10periodic`: the first printed `APT::Periodic::AutocleanInterval "0";`, set by `/etc/apt/apt.conf.d/10periodic`. This change does not apply the setting (no agent has root). To apply it by hand, as root, on each host (a file that sorts after `10periodic` wins):
 
 ```
 echo 'APT::Periodic::AutocleanInterval "7";' | sudo tee /etc/apt/apt.conf.d/52lem-autoclean.conf
@@ -243,7 +261,7 @@ If the Docker family was in progress, also check `docker ps` and the health URL,
 
 ## cloud-init
 
-`cloud-init` is expected to be held; confirm with `apt-mark showhold`. It was observed held on the production VPS on 2026-12-22. The reason for the hold was not recorded, and whether to release it has not been decided by the owner. Until it is decided, the script only reports the held package and its candidate version in P0, and nothing in any phase changes it.
+`cloud-init` is expected to be held; confirm with `apt-mark showhold`. It was operator-observed held on 2026-12-22 on one host (the production VPS); `apt-mark showhold` confirms it on any host. The reason for the hold was not recorded, and whether to release it has not been decided by the owner. Until it is decided, the script only reports the held package and its candidate version in P0, and nothing in any phase changes it.
 
 `--include-cloud-init` exists so the decision can be acted on later by hand. In this version it only prints the manual steps (unhold, upgrade, check `cloud-init status --wait`, hold again) and runs none of them. Do not unhold it from the script, and do not unhold it at all until the owner has decided and the reason for the original hold has been found out.
 
