@@ -15,7 +15,7 @@ These facts live on the host, not in this repository, so none of them is proven 
 | `cloud-init` is held | `apt-mark showhold` |
 | The Docker daemon has live-restore on | `docker info --format '{{.LiveRestoreEnabled}}'` prints `true` |
 
-What was operator-observed on 2026-12-22 on one host (the production VPS), and the one line that confirms it on any host:
+What a read-only observation on 2026-12-22 on the production VPS showed (raw output: https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3070#issuecomment-7960491730). The production VPS and the dev checkout host are the same machine. Below, the one line that confirms each fact on any host:
 
 | Observed on that host | Confirm on any host with |
 |---|---|
@@ -152,7 +152,7 @@ Confirm each fact with one line, on each host. These commands only read.
 
 From the Mac, the reboot-time comparison is one loop: `for h in <canary-host> <second-host>; do ssh "$h" "grep -H '^Unattended-Upgrade::Automatic-Reboot-Time' /etc/apt/apt.conf.d/*"; done`.
 
-Operator-observed on 2026-12-22 on one host (the production VPS), and nothing about the second host: `Automatic-Reboot-WithUsers "true"` alongside the reboot lines above (same grep), and `lem-update-report.timer` set to `OnCalendar=Mon 09:00 UTC` with `Persistent=true` and `RandomizedDelaySec=15m`. Confirm the timer on any host with `systemctl list-timers lem-update-report.timer --no-pager` (next run) and `systemctl cat lem-update-report.timer` (the schedule and the delay).
+Read-only observation on 2026-12-22 on the production VPS, which is also the host that holds the dev checkout (raw output: https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3070#issuecomment-7960491730), and nothing about the second host: `Automatic-Reboot-WithUsers "true"` alongside the reboot lines above (same grep), and `lem-update-report.timer` set to `OnCalendar=Mon 09:00 UTC` with `Persistent=true` and `RandomizedDelaySec=15m`. Confirm the timer on any host with `systemctl list-timers lem-update-report.timer --no-pager` (next run) and `systemctl cat lem-update-report.timer` (the schedule and the delay).
 
 ## Update health check
 
@@ -192,8 +192,8 @@ The weekly `lem-update-report` (`/usr/local/sbin/lem-update-report`, run by `lem
    - `User=` empty (or `User=root`). Anything else cannot read the log, and the log fact stays `UNKNOWN`.
    - `ProtectSystem=no` (or `yes`/`full`, which leave `/var` writable). `ProtectSystem=strict` is only acceptable if `ReadWritePaths=` covers `/var/lib/lem-update-health`.
 
-   Operator-observed on 2026-12-22 on one host: `User=`, `ProtectSystem=no`, `ReadWritePaths=` empty, `PrivateTmp=no`. If a host differs, do not install the default as is. Either add `ReadWritePaths=/var/lib/lem-update-health` to the same drop-in (and `User=root` if a user is set), or run the script from a unit of its own with those settings. If you cannot do either, leave `--record` out: the check then writes nothing, every package age stays `UNKNOWN`, and the reboot and log checks still work.
-3. Add a drop-in to the existing service, so the report script itself is not edited: `sudo systemctl edit lem-update-report.service`, and put this in the editor:
+   Read-only observation on 2026-12-22 on the production VPS, which is also the host that holds the dev checkout (raw output: https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3070#issuecomment-7960491730): `User=`, `ProtectSystem=no`, `ReadWritePaths=` empty, `PrivateTmp=no`. If a host differs, do not install the default as is. Either add `ReadWritePaths=/var/lib/lem-update-health` to the same drop-in (and `User=root` if a user is set), or run the script from a unit of its own with those settings. If you cannot do either, leave `--record` out: the check then writes nothing, every package age stays `UNKNOWN`, and the reboot and log checks still work.
+3. List what the unit already has, so you know what is yours later: `systemctl cat lem-update-report.service`. Each `# /etc/systemd/system/lem-update-report.service.d/<name>.conf` header is an existing drop-in; leave those alone. Then add a drop-in of your own with a name that says what it is, so the report script itself is not edited and the rollback below removes only this file: `sudo systemctl edit --drop-in=lem-health-check lem-update-report.service`, and put this in the editor:
 
    ```
    [Service]
@@ -206,11 +206,11 @@ The weekly `lem-update-report` (`/usr/local/sbin/lem-update-report`, run by `lem
 
 Optional variant, a loud failure: write `ExecStartPost=/usr/local/sbin/lem-update-health-check --record` (no `-`). Then any warning or unknown makes `lem-update-report.service` fail, and a failed unit is visible in `systemctl --failed`. Know the cost: `vps_maintenance.sh --phase post` checks `systemctl --failed`, so while that unit is failed the post-reboot check prints `FAIL`, and it stays failed until the next successful weekly run. To tell that apart from a real post-reboot failure, run `systemctl --failed` (is `lem-update-report.service` the only unit listed?) and `journalctl -u lem-update-report.service -n 40 --no-pager` (is it the health check's WARN or UNKNOWN line?). If so, the reboot itself is fine, and the warning is the thing to act on. The default `-` install avoids this entirely.
 
-Roll back: `sudo systemctl revert lem-update-report.service` removes the drop-in. Then `sudo rm /usr/local/sbin/lem-update-health-check` and, if you want the record gone too, `sudo rm -r /var/lib/lem-update-health`.
+Roll back: remove only the drop-in you created, `sudo rm /etc/systemd/system/lem-update-report.service.d/lem-health-check.conf && sudo systemctl daemon-reload` (use the file name you gave it if it differs). Do not use `systemctl revert`: it removes every local override of the unit, including any that were there before you started. Then `sudo rm /usr/local/sbin/lem-update-health-check` and, if you want the record gone too, `sudo rm -r /var/lib/lem-update-health`.
 
 ### Autoclean interval (documented here; not applied)
 
-The package cache under `/var/cache/apt/archives` is never cleaned automatically while `APT::Periodic::AutocleanInterval` is `"0"`. Operator-observed on 2026-12-22 on one host (the production VPS), confirmed on any host with `apt-config dump | grep AutocleanInterval` and `grep -H AutocleanInterval /etc/apt/apt.conf.d/10periodic`: the first printed `APT::Periodic::AutocleanInterval "0";`, set by `/etc/apt/apt.conf.d/10periodic`. This change does not apply the setting (no agent has root). To apply it by hand, as root, on each host (a file that sorts after `10periodic` wins):
+The package cache under `/var/cache/apt/archives` is never cleaned automatically while `APT::Periodic::AutocleanInterval` is `"0"`. Read-only observation on 2026-12-22 on the production VPS, which is also the host that holds the dev checkout (raw output: https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3070#issuecomment-7960491730), confirmed on any host with `apt-config dump | grep AutocleanInterval` and `grep -H AutocleanInterval /etc/apt/apt.conf.d/10periodic`: the first printed `APT::Periodic::AutocleanInterval "0";`, set by `/etc/apt/apt.conf.d/10periodic`. This change does not apply the setting (no agent has root). To apply it by hand, as root, on each host (a file that sorts after `10periodic` wins):
 
 ```
 echo 'APT::Periodic::AutocleanInterval "7";' | sudo tee /etc/apt/apt.conf.d/52lem-autoclean.conf
@@ -261,7 +261,7 @@ If the Docker family was in progress, also check `docker ps` and the health URL,
 
 ## cloud-init
 
-`cloud-init` is expected to be held; confirm with `apt-mark showhold`. It was operator-observed held on 2026-12-22 on one host (the production VPS); `apt-mark showhold` confirms it on any host. The reason for the hold was not recorded, and whether to release it has not been decided by the owner. Until it is decided, the script only reports the held package and its candidate version in P0, and nothing in any phase changes it.
+`cloud-init` is expected to be held; confirm with `apt-mark showhold`. It was seen held in a read-only observation on 2026-12-22 on the production VPS, which is also the host that holds the dev checkout (raw output: https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3070#issuecomment-7960491730); `apt-mark showhold` confirms it on any host. The reason for the hold was not recorded, and whether to release it has not been decided by the owner. Until it is decided, the script only reports the held package and its candidate version in P0, and nothing in any phase changes it.
 
 `--include-cloud-init` exists so the decision can be acted on later by hand. In this version it only prints the manual steps (unhold, upgrade, check `cloud-init status --wait`, hold again) and runs none of them. Do not unhold it from the script, and do not unhold it at all until the owner has decided and the reason for the original hold has been found out.
 

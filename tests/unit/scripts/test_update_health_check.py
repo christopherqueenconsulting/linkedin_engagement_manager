@@ -540,6 +540,18 @@ def test_runbook_checks_the_unit_sandbox_before_install() -> None:
     assert "runs as root, so" not in text
 
 
+def test_runbook_rollback_removes_only_its_own_drop_in() -> None:
+    text = doc_text()
+    unit_dir = "/etc/systemd/system/lem-update-report.service.d"
+    rm_line = f"sudo rm {unit_dir}/lem-health-check.conf && sudo systemctl daemon-reload"
+    assert rm_line in text
+    assert "systemctl edit --drop-in=lem-health-check lem-update-report.service" in text
+    assert "systemctl cat lem-update-report.service`. Each" in text  # list existing drop-ins first
+    # `systemctl revert` appears only as a warning, never as the rollback step.
+    assert "Roll back: `sudo systemctl revert" not in text
+    assert "Do not use `systemctl revert`" in text
+
+
 def test_runbook_says_docker_family_pending_warnings_are_routine() -> None:
     text = doc_text()
     assert "routinely" in text
@@ -548,7 +560,14 @@ def test_runbook_says_docker_family_pending_warnings_are_routine() -> None:
 
 def test_runbook_labels_observed_facts_with_a_confirming_command() -> None:
     text = doc_text()
-    assert "operator-observed on 2026-12-22 on one host" in text
+    repo = "https://github.com/christopherqueenconsulting/linkedin_engagement_manager"
+    comment = f"{repo}/issues/3070#issuecomment-7960491730"
+    assert "operator-observed" not in text.lower()  # no unnamed observer
+    assert "The production VPS and the dev checkout host are the same machine." in text
+    # Every observation block (host facts, timer, sandbox, autoclean, cloud-init) names the date,
+    # the host and the raw-output artifact.
+    assert text.lower().count("read-only observation on 2026-12-22 on the production vps") == 5
+    assert text.count(comment) == 5
     assert "systemctl cat lem-update-report.timer" in text
     assert "RandomizedDelaySec" in text
     assert "few minutes of jitter" not in text
