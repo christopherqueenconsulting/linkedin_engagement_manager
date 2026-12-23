@@ -5028,6 +5028,12 @@ def auto_post_to_group(self, user_id: int, group_id: str, group_name: str = None
         # dead with images blocked.
         driver, wait, user_email, my_profile = get_current_profile(user_id=user_id, session_name="Group Post",
                                                                     needs_images=True)
+    except LinkedInRateLimited as e:
+        # A known, self-clearing back-off (429 breaker, pause, cooldown): an expected skip, not a
+        # fresh failure — it fell into the generic branch below and filed a `$exception` (#3083).
+        log_warning("Group post skipped — LinkedIn rate-limited or cooling down", exc=e,
+                    user_id=user_id, task_name="auto_post_to_group")
+        return f"Skipped — rate limited: {e}"
     except Exception as e:
         if is_proxy_tunnel_failure(e):
             # The user's proxy could not carry the navigation (#2587, #3023): transient, nothing
