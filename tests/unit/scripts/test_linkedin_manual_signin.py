@@ -25,7 +25,6 @@ SECRET = "AQEDsecret-cookie-value"
 FEED = "https://www.linkedin.com/feed/"
 LOGIN = "https://www.linkedin.com/login"
 CHECKPOINT = "https://www.linkedin.com/checkpoint/challenge/abc"
-DEBUG_URI = f"http://{lms.selenium_util.SELENIUM_DEBUG_NODE_HOST or 'selenium-node-debug'}:5555"
 
 
 class FakeDriver:

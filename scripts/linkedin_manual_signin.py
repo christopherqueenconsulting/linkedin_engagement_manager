@@ -39,6 +39,7 @@ from selenium.webdriver.remote.webdriver import WebDriver
 from cqc_lem.app.engagement.feed import _FEED_CARD_MARKER_SEL
 from cqc_lem.utilities import selenium_util
 from cqc_lem.utilities.db import get_user_email
+from cqc_lem.utilities.demo_mode import guard_linkedin
 from cqc_lem.utilities.engagement_window import SessionDeferred
 from cqc_lem.utilities.linkedin import rate_limit
 from cqc_lem.utilities.linkedin.helper import (
@@ -122,6 +123,7 @@ def debug_node_sessions() -> int:
     `debug_node_status()` only says a slot is free. The node has two, so a second session could
     share the screen the person is typing a password into.
     """
+    guard_linkedin("scripts.linkedin_manual_signin")
     url = f"http://{selenium_util.SELENIUM_HUB_HOST}:{selenium_util.SELENIUM_HUB_PORT}/status"
     try:
         response = requests.get(url, timeout=5)
