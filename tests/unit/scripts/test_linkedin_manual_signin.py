@@ -150,6 +150,24 @@ def test_a_page_that_is_briefly_unreadable_does_not_end_the_wait(env, capsys):
     assert code == 0
 
 
+def test_a_second_session_on_the_debug_node_ends_the_wait_unsaved(env, capsys):
+    busy = [{"uri": "http://selenium-node-debug:5555", "slots": [{"session": {"id": 1}}, {"session": {"id": 2}}]}]
+    env.http.return_value.json.side_effect = [{"value": {"nodes": env.nodes}}, {"value": {"nodes": busy}}]
+    code, report, _ = run(env, capsys, SIGNED_IN)
+    assert (code, report["reason"]) == (1, "debug_node_shared")
+    env.persist.assert_not_called()
+    env.driver.quit.assert_called_once()
+
+
+def test_a_grid_that_stops_answering_ends_the_wait_unsaved(env, capsys):
+    good = MagicMock()
+    good.json.return_value = {"value": {"nodes": env.nodes}}
+    env.http.side_effect = [good] + [ConnectionError("hub")] * lms.MAX_UNREADABLE_POLLS
+    code, report, _ = run(env, capsys, SIGNED_IN)
+    assert (code, report["reason"]) == (1, "browser_unreadable")
+    env.persist.assert_not_called()
+
+
 def test_the_wait_ends_at_the_requested_minute(env, capsys):
     run(env, capsys, SIGNIN_PAGE, argv=("--user-id", "1", "--wait-minutes", "2"))
     assert 120 <= env.now < 120 + lms.POLL_SECONDS
@@ -251,13 +269,17 @@ def test_second_save_in_one_run_is_refused(env, first_result):
     env.persist.assert_called_once()
 
 
-def test_output_never_carries_a_cookie_an_email_or_error_text(env, capsys):
+def test_output_and_log_never_carry_a_cookie_an_email_or_error_text(env, capsys, monkeypatch):
+    log = MagicMock()
+    monkeypatch.setattr(lms, "log_error", log)
     _, _, saved = run(env, capsys, SIGNED_IN)
     env.persist.side_effect = RuntimeError(f"{SECRET} http://user:pw@proxy-host:1234")
     code, report, failed = run(env, capsys, SIGNED_IN)
     assert (code, report["reason"]) == (1, "error_RuntimeError")
     for text in (SECRET, "proxy-host", "person@example.com"):
-        assert text not in saved + failed
+        assert text not in saved + failed + str(log.call_args_list)
+    log.assert_called_once()
+    assert "RuntimeError in " in log.call_args.args[0]
 
 
 @pytest.mark.parametrize("remaining, expected", [

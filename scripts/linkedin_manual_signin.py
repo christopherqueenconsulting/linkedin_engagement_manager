@@ -24,6 +24,7 @@ import argparse
 import json
 import sys
 import time
+import traceback
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
@@ -43,6 +44,7 @@ from cqc_lem.utilities.linkedin.helper import (
     _text_is_redirect_loop,
 )
 from cqc_lem.utilities.linkedin.share_composer import SHARE_BOX_LOCATORS
+from cqc_lem.utilities.logger import log_error
 
 EXIT_SAVED = 0
 EXIT_NOT_SAVED = 1
@@ -111,8 +113,8 @@ def require_breaker_closed() -> None:
         raise Refused("breaker_open")
 
 
-def require_idle_debug_node() -> None:
-    """Refuse unless the debug node is up and NOTHING is running on it.
+def debug_node_sessions() -> int:
+    """How many sessions the debug node is running; `Refused` when the Grid cannot say.
 
     `debug_node_status()` only says a slot is free. The node has two, so a second session could
     share the screen the person is typing a password into.
@@ -129,8 +131,7 @@ def require_idle_debug_node() -> None:
         raise Refused("debug_node_unreadable") from None
     if not slots:
         raise Refused("debug_node_unavailable")
-    if any(slot.get("session") for slot in slots):
-        raise Refused("debug_node_busy")
+    return sum(1 for slot in slots if slot.get("session"))
 
 
 def take_account_lock(user_id: int) -> tuple:
@@ -170,18 +171,21 @@ def wait_for_person(driver: WebDriver, seconds: int, sleep: Callable[[float], No
     """Return once the person is signed in; raise `NotSaved` for every other ending.
 
     A security check is waited out, because the person may finish it, but it is never success. A 429
-    or a redirect loop ends the wait at once: staying on it only adds requests to a throttle.
+    or a redirect loop ends the wait at once: staying on it only adds requests to a throttle. So
+    does a second session on the debug node, because it shares the screen the person types on.
     """
     deadline = clock() + seconds
     page, unreadable = "other", 0
     while clock() < deadline:
         try:
+            if debug_node_sessions() > 1:
+                raise NotSaved("debug_node_shared")
             page = read_page(driver)
             unreadable = 0
-        except WebDriverException as e:
+        except (Refused, WebDriverException) as e:
             if isinstance(e, NoSuchWindowException) or selenium_util.is_session_lost(e):
                 raise NotSaved("browser_closed") from None
-            unreadable += 1  # the page can be mid-navigation for a poll or two
+            unreadable += 1  # mid-navigation, or the Grid did not answer
             if unreadable >= MAX_UNREADABLE_POLLS:
                 raise NotSaved("browser_unreadable") from None
         if page == "signed_in":
@@ -222,7 +226,8 @@ def pause_line() -> str:
 def sign_in_and_save(user_id: int, minutes: int) -> None:
     """Run the gates, open Chrome, wait for the person, save once, and always close Chrome."""
     require_breaker_closed()
-    require_idle_debug_node()
+    if debug_node_sessions():
+        raise Refused("debug_node_busy")
     user_email = get_user_email(user_id)
     if not user_email:
         raise NotSaved("unknown_user")
@@ -249,7 +254,7 @@ def sign_in_and_save(user_id: int, minutes: int) -> None:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    """Run once and report the outcome as a reason code. Error text is never printed."""
+    """Run once and report the outcome as a reason code. Error text is never printed or logged."""
     args = build_parser().parse_args(argv)
     say(pause_line())
     report = {"user_id": args.user_id, "saved": False, "refused": False, "reason": None}
@@ -262,7 +267,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     except NotSaved as e:
         report["reason"], code = str(e), EXIT_NOT_SAVED
     except Exception as e:
-        # The type only: a driver or proxy error's message can carry the proxy host.
+        # Type and place only: a driver or proxy error's message can carry the proxy host.
+        frame = traceback.extract_tb(e.__traceback__)[-1]
+        log_error(f"Manual sign-in failed: {type(e).__name__} in {frame.name} "
+                  f"({frame.filename}:{frame.lineno})", user_id=args.user_id, action_type="login")
         report["reason"], code = f"error_{type(e).__name__}", EXIT_NOT_SAVED
     say("saved" if report["saved"] else f"not saved: {report['reason']}")
     say(f"{REPORT_JSON_BEGIN}\n{json.dumps(report, indent=2)}\n{REPORT_JSON_END}")

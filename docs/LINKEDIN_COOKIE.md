@@ -66,7 +66,7 @@ curl -X POST "$LEM_URL/api/user/linkedin-cookie" \
   -d '{"session_token":"<your LEM session token>","li_at":"<li_at value>"}'
 ```
 
-## Option C: a person signs in inside LEM's own Chrome (operator test, #3067)
+## Option C: the owner signs in inside LEM's own Chrome (operator test, #3067)
 
 `scripts/linkedin_manual_signin.py` opens one Chrome on the debug node with the account's own proxy,
 location and language, opens the LinkedIn sign-in page, and waits. It never types, clicks or solves
@@ -74,33 +74,56 @@ anything. When the feed is up it stores the session through `_persist_session_co
 closes Chrome. This is a test for #3067, not a routine way to connect. The automated password login
 stays removed (#3006).
 
+**Only for the owner's own account (`--user-id 1`).** Never run it for another user: it would have
+that person type their password into a browser an operator controls.
+
 **The automation pause stays on the whole time.** This session, run by a person, is the only
-exception to the pause (owner approval 2026-12-22, #3067). The script does not check, set or clear
-the pause. It prints whether the pause is on. The 429 breaker is different: if it is open or cannot
-be read, the script refuses, and there is no override.
+exception to the pause (owner approval 2026-12-22, recorded on #3067). The script reads the pause
+only to print whether it is on. It never refuses because of it, and never sets or clears it. The 429
+breaker is different: if it is open or cannot be read, the script refuses, and there is no override.
 
 ### Before you start
 
-- Get the owner's go-ahead for this run. LinkedIn may ask for a security check, and in the worst case
-  it may restrict the account. LEM cannot undo that.
-- Stay clear of the release windows: 12 AM, 6 AM, 12 PM and 6 PM Eastern. A deploy removes the
-  pause ([#3078](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3078))
-  and can close the browser. The sign-in and both lane checks take over two hours, so start soon after
-  a window ends.
-- Set the pause for 4 hours, on the VPS. It replaces the pause that is there, so first read the time
-  left, and skip this step if more than 4 hours remain:
+1. **Get the owner's go-ahead for this run.** LinkedIn may ask for a security check, and in the worst
+   case it may restrict the account. LEM cannot undo that.
+2. **Stay clear of deploys.** A deploy removes the pause
+   ([#3078](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3078))
+   and can close the browser. Releases ship at about 12 AM, 6 AM, 12 PM and 6 PM Eastern (standard
+   time), and a PR labelled `release:now` ships when it merges, so check that none is open. The
+   sign-in and both lane checks take over two hours.
+3. **Make sure nobody else can see the screen.** The owner types a password on it, and the viewer
+   password is public (it is in this repo), so it protects nothing.
+   - Each public hostname for the viewer and for the Grid must send a stranger to the Cloudflare
+     Access login. Run this for `lemvnc.christopherqueenconsulting.com` and for the host in
+     `SELENIUM_GRID_PUBLIC_URL`, if one is set. **If either does not answer `302` with a `location`
+     on `cloudflareaccess.com`, stop.**
 
-```bash
-cd /opt/lem
-# read the pause: minutes left, and why
-sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.linkedin import rate_limit as r; print(r.automation_pause_remaining() // 60, r.automation_pause_reason())"
-# set it for 4 hours
-sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.linkedin.rate_limit import pause_automation; print(pause_automation(14400, 'manual: #3067 test'))"
-```
+     ```bash
+     curl -sI https://<hostname>/ | grep -iE "^HTTP|^location"
+     ```
+   - Close every other viewer tab. From the start of the script until it exits, only the owner
+     connects, and only through the SSH tunnel below. No operator or agent watches, records or takes
+     screenshots.
+   - Nobody starts the Selenium MCP browser or a live probe. They would share the screen. If one
+     appears, the script stops with `debug_node_shared`. If the owner sees a second window, they
+     stop typing.
+4. **Set the pause for 4 hours.** On the VPS, in a `tmux` session so a dropped connection cannot
+   interrupt a step, define these once. The later steps use them:
+
+   ```bash
+   lem() { (cd /opt/lem && sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.linkedin import rate_limit as r; $1"); }
+   pause_left() { lem "print('pause minutes left:', r.automation_pause_remaining() // 60, r.automation_pause_reason())"; }
+   pause_on() { lem "print('pause set:', r.pause_automation(14400, 'manual: #3067 test'))"; pause_left; }
+   pause_left
+   ```
+
+   `pause_on` replaces the pause that is there. If `pause_left` shows more than 240 minutes, skip it.
+   Otherwise run `pause_on` and check that it prints `pause set: True`.
 
 ### Operator: start it
 
-From the checkout that has the script, on the VPS:
+Check step 3 above first. Then, on the VPS, from the root of a checkout that has the script
+(`ls scripts/linkedin_manual_signin.py`):
 
 ```bash
 sudo docker exec -i celery_worker_selenium python - --user-id 1 < scripts/linkedin_manual_signin.py
@@ -108,7 +131,7 @@ sudo docker exec -i celery_worker_selenium python - --user-id 1 < scripts/linked
 
 Tell the owner when it prints `Chrome is open on the sign-in page`. It waits 15 minutes;
 `--wait-minutes` accepts 1 to 30. Ctrl-C stops your terminal, not the script inside the container.
-To end it early, close the Chrome window in the viewer.
+To end it early, the owner closes the Chrome window in the viewer.
 
 ### Owner: sign in once
 
@@ -125,6 +148,10 @@ To end it early, close the Chrome window in the viewer.
 Do not click **Sign in** a second time, log out, use "sign out of all sessions", press Connect in
 the browser extension, or send the password or a code to anyone. If the first try fails, stop.
 
+**If someone else saw or used the screen:** in LinkedIn, from your usual browser, open Settings, Sign
+in & security, "Where you're signed in" and end the new session, then change your password. Keep the
+pause on and note it on #3067.
+
 ### Read the result
 
 | Last line | Exit code | Meaning |
@@ -132,13 +159,16 @@ the browser extension, or send the password or a code to anyone. If the first tr
 | `saved` | 0 | The session is stored. |
 | `not saved: timeout` or `challenge_not_cleared` | 1 | The feed never appeared, or a security check was still open. |
 | `not saved: rate_limited` or `redirect_loop` | 1 | LinkedIn is throttling. Stop, and leave the pause on. |
-| `not saved: browser_closed` or `browser_unreadable` | 1 | Chrome was closed or stopped answering. |
+| `not saved: browser_closed` or `browser_unreadable` | 1 | Chrome was closed, or Chrome or the Grid stopped answering. |
+| `not saved: debug_node_shared` | 1 | Another session opened on the debug node. Find out whose before trying again. |
 | `not saved: signin_page_failed` | 1 | The sign-in page did not load. Check the proxy. |
 | `not saved: store_failed` | 1 | The sign-in worked but the save did not. Look for `Could not persist` in the log. |
 | `not saved: unknown_user` | 1 | No account email was found for that `--user-id`. |
-| `not saved: error_<type>` | 1 | Something unexpected failed. The log has the detail. |
+| `not saved: error_<type>` | 1 | Something unexpected failed. The log has a `Manual sign-in failed` line with the error type and code location. |
 | `not saved: breaker_open` or `breaker_unreadable` | 75 | No browser opened. Wait for the 429 breaker to clear. |
-| `not saved: debug_node_…` or `account_…` | 75 | No browser opened. The debug node or the account is in use or unreachable. |
+| `not saved: debug_node_busy`, `debug_node_unavailable` or `debug_node_unreadable` | 75 | No browser opened. The debug node is in use, or could not be reached. |
+| `not saved: account_busy` or `account_lock_unavailable` | 75 | No browser opened. Another session holds the account, or its lock could not be taken. |
+| No such line | any | The run was cut off. Treat it as unknown and check the log as below. The Grid closes an abandoned Chrome after 10 minutes, and the account lock clears within 65 minutes. |
 
 A short JSON report follows, with the same reason code and no secrets. Above it, the app's own log
 lines name the proxy host, so do not paste the full output anywhere public.
@@ -146,34 +176,47 @@ lines name the proxy host, so do not paste the full output anywhere public.
 Confirm the save in the log. Log times and file dates are UTC:
 
 ```bash
-grep -E "Selenium session 'Manual Sign-in'|Cookies stored to DB!|Could not persist" \
-  /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log | tail -5
+grep -hE "Selenium session 'Manual Sign-in'|Cookies stored to DB!|Could not persist|Manual sign-in failed" \
+  /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log* | tail -5
 ```
 
 `Cookies stored to DB!` must come after the `Manual Sign-in` line. Lanes write the same sentence.
 
 ### Afterwards: does the session last?
 
-1. Leave the pause on and wait at least 60 minutes.
-2. Just before one lane is due (Follow-ups, on the hour or half hour), lift the pause:
+This lets one real lane run. Follow-ups starts on the hour, and only when a follow-up is due. It may
+send that follow-up, as it would on any other day.
 
-```bash
-cd /opt/lem && sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.linkedin.rate_limit import resume_automation; print(resume_automation())"
-```
+1. Wait at least 60 minutes. Run `pause_left` to confirm no deploy removed the pause.
+2. Two or three minutes before the hour, count the follow-ups that are due. Avoid 7 PM Eastern
+   standard time, when the UTC log file changes.
 
-3. Watch the log. At the first `Already logged in!` or `circuit breaker OPEN`, set the pause again
-   with the command above. The pause covers every lane, so another lane due in the same minute may
-   also start.
+   ```bash
+   lem "from datetime import datetime, timezone; from cqc_lem.utilities.db import get_due_followups as g; print('due:', sum(f['user_id'] == 1 for f in g(datetime.now(timezone.utc))))"
+   ```
 
-```bash
-tail -F /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log | grep --line-buffered -E "Already logged in!|circuit breaker OPEN"
-```
+   If it prints `due: 0`, do not lift the pause. Try again before the next hour.
+3. Lift the pause, wait for the first result, and set the pause again. Paste this as one block. It
+   sets the pause again after 10 minutes even if nothing happened:
 
-4. If it signed in, repeat steps 1 to 3 once. If the breaker opened, stop.
-5. Record both results on #3067 and leave the pause on. The owner decides what happens next.
+   ```bash
+   lem "print('pause lifted:', r.resume_automation())"
+   grep -m1 -E "Already logged in!|Not signed in:|circuit breaker OPEN" \
+     < <(timeout 600 tail -n 0 -F /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log) || echo "no lane signed in within 10 minutes"
+   pause_on
+   ```
 
-**Rollback.** The save replaces the stored session. To go back, leave the pause on and connect again
-with Option A.
+   Check that it ends with `pause set: True`. If it does not, run `pause_on` again. The pause covers
+   every lane, so another lane due in those minutes may run first. Its result counts the same.
+4. Act on the line it printed:
+   - `Already logged in!`: the session held. Repeat steps 1 to 3 once, then stop.
+   - `Not signed in:` or `circuit breaker OPEN`: LinkedIn refused the session. Stop.
+   - `no lane signed in within 10 minutes`: no result. Repeat from step 2 at a later hour.
+5. Record the results on #3067 and leave the pause on. The owner decides what happens next.
+
+**Rollback.** The save replaces the stored session, and the old one is not kept. To replace it again,
+leave the pause on and connect with Option A. To end the new session at LinkedIn too, sign it out
+under "Where you're signed in".
 
 ## The endpoint
 
