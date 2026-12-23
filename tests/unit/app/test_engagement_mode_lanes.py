@@ -55,6 +55,8 @@ _SKIP_LANES = [
     (_INV, "send_connection_request", {"request_id": 5},
      {"cqc_lem.utilities.db.get_connection_request":
       {"status": "approved", "user_id": 1, "recipient_profile_url": "u", "message": "m"}}),
+    (_INV, "send_connection_request_batch", {"user_id": 1},
+     {"cqc_lem.utilities.db.get_approved_connection_requests": [(5, 1)]}),
     (_NEWS, "auto_publish_newsletter_edition", {"user_id": 1}, {}),
     (_NEWS, "auto_publish_edition", {"edition_id": 5},
      {f"{_NEWS}.get_newsletter_edition": {"status": "approved", "user_id": 1}}),
@@ -239,6 +241,7 @@ class TestNoBrowserForAnAccountWithoutAUsableProxy:
 _DRY_RUN_WRITERS = {
     "send_scheduled_dm": "cqc_lem.utilities.db.update_scheduled_dm_status",
     "send_scheduled_dm_batch": "cqc_lem.utilities.db.update_scheduled_dm_status",
+    "send_connection_request_batch": "cqc_lem.utilities.db.update_connection_request_status",
     "send_connection_request": "cqc_lem.utilities.db.update_connection_request_status",
     "send_lead_response": f"{_OUT}.update_lead_signal",
     "send_catchup_touch": f"{_OUT}.update_catchup_touch_status",

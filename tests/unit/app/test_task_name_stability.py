@@ -40,6 +40,7 @@ FROZEN_TASK_NAMES = frozenset({
     "cqc_lem.app.run_automation.invite_to_connect",
     "cqc_lem.app.run_automation.send_roster_connect_invite",
     "cqc_lem.app.run_automation.send_connection_request",
+    "cqc_lem.app.run_automation.send_connection_request_batch",
     "cqc_lem.app.run_automation.clean_stale_invites",
     "cqc_lem.app.run_automation.automate_invites_to_company_page_for_user",
     "cqc_lem.app.run_automation.auto_publish_newsletter_edition",

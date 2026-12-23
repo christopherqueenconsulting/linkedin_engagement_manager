@@ -17,6 +17,7 @@ import os
 import random
 import re
 import time
+from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -37,6 +38,13 @@ from cqc_lem.utilities.db import (
     get_linked_in_profile_by_url,
     get_linked_in_profile_by_user_id,
     store_cookies,
+)
+from cqc_lem.utilities.human_pacing import (
+    BUDGET_REASON_WARMUP,
+    note_session_warmed,
+    session_gap_seconds,
+    session_warmup_due,
+    warmup_dwell_seconds,
 )
 from cqc_lem.utilities.linkedin.login_latch import (
     clear_login_latch,
@@ -674,19 +682,96 @@ def login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, u
     toward the consecutive-failure limit. Both stop further Chrome sessions for the account
     (`linkedin/login_latch.py`). Exceptions pass through untouched.
 
+    When the session budget is on, the first login of a session also reports its outcome, and a
+    session that is due to be a warm-up ends here.
+
     Returns:
         bool: What `_login_to_linkedin` returned.
+
+    Raises:
+        SessionDeferred: this session was the account's read-only warm-up; the lane runs later.
     """
+    context = _take_session_context(driver)
+    breaker_was_open = context is not None and rate_limit_cooldown_remaining() > 0
     try:
         signed_in = _login_to_linkedin(driver, wait, user_email, user_password,
                                        measurement_only=measurement_only)
-    except WebDriverException as e:
+    except Exception as e:
         if is_proxy_auth_failure(e):
             record_proxy_auth_failure(_user_id_for_email(user_email))
+        _report_session(context, _login_failure_outcome(e, breaker_was_open))
         raise
     if not signed_in:
         record_failed_session(_user_id_for_email(user_email))
+    _report_session(context, "signed_in" if signed_in else "not_signed_in")
+    if signed_in and context is not None and not context["exempt"]:
+        _finish_as_warmup_if_due(driver, context)
     return signed_in
+
+
+def _take_session_context(driver: WebDriver) -> Optional[dict]:
+    """The budget's reading for this session, handed out once; None when the budget is off."""
+    context = getattr(driver, "lem_session_context", None)
+    if not isinstance(context, dict):
+        return None
+    driver.lem_session_context = None
+    return context
+
+
+def _login_failure_outcome(exc: Exception, breaker_was_open: bool) -> str:
+    """The outcome word for a login that raised. Only a trip made by THIS login is `rate_limited`."""
+    if isinstance(exc, LinkedInSessionMissing):
+        return "cookie_rejected"
+    if isinstance(exc, LinkedInChallengeUnsolved):
+        return "challenge"
+    if isinstance(exc, LinkedInEgressUnreachable) or is_proxy_transport_error(exc):
+        return "egress_unreachable"
+    if isinstance(exc, LinkedInRateLimited):
+        tripped = not breaker_was_open and rate_limit_cooldown_remaining() > 0
+        return "rate_limited" if tripped else "backed_off"
+    return "error"
+
+
+def _report_session(context: Optional[dict], outcome: str) -> None:
+    if context is None:
+        return
+    from cqc_lem.utilities.observability import track_browser_session
+    log_info(f"Browser session outcome={outcome} lane='{context['lane']}' "
+             f"last_hour={context['sessions_last_hour']} last_day={context['sessions_last_day']} "
+             f"gap_minutes={context['minutes_since_last_session']} "
+             f"since_cookie={context['sessions_since_cookie']} browser={context['browser_mode']}",
+             user_id=context["user_id"], action_type="login")
+    track_browser_session(context["user_id"], outcome, context)
+
+
+def _finish_as_warmup_if_due(driver: WebDriver, context: dict) -> None:
+    """Spend this session on reading the feed, then close it, when the account needs a warm-up.
+
+    The first session after a new cookie or a 429 does nothing but view the feed. The browser is
+    quit here because `SessionDeferred` is a `BaseException`, which no lane's cleanup catches.
+
+    Raises:
+        SessionDeferred: the warm-up ran; the lane is re-queued after the usual gap.
+    """
+    user_id = context["user_id"]
+    if not session_warmup_due(user_id):
+        return
+    from cqc_lem.utilities.engagement_window import SessionDeferred
+    from cqc_lem.utilities.selenium_util import quit_gracefully
+    try:
+        steps = 5
+        pause = warmup_dwell_seconds(user_id) / steps
+        for _ in range(steps):
+            time.sleep(pause)
+            driver.execute_script("window.scrollBy(0, Math.round(window.innerHeight * 0.6));")
+        note_session_warmed(user_id)
+    except WebDriverException as e:
+        log_warning("Browser-session warm-up did not finish", exc=e, user_id=user_id, action_type="login")
+    finally:
+        quit_gracefully(driver)
+    started = context["started_at"]
+    raise SessionDeferred(user_id, context["lane"], BUDGET_REASON_WARMUP, datetime.fromtimestamp(
+        started + session_gap_seconds(user_id, started) + 60, timezone.utc))
 
 
 def _login_to_linkedin(driver: WebDriver, wait: WebDriverWait, user_email: str, user_password: str,

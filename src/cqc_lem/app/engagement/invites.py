@@ -73,7 +73,15 @@ from cqc_lem.utilities.engagement_mode import (
     sandbox_dry_run,
     skip_browser_lane,
 )
-from cqc_lem.utilities.human_pacing import ACTION_INVITE, record_action
+from cqc_lem.utilities.engagement_window import SessionDeferred
+from cqc_lem.utilities.human_pacing import (
+    ACTION_INVITE,
+    engagement_caps_from_prefs,
+    in_session_gap_seconds,
+    record_action,
+    remaining_actions,
+    session_action_count,
+)
 from cqc_lem.utilities.lead_scoring import profile_slug
 from cqc_lem.utilities.linkedin.company_page_inviter import (
     INVITE_STATUS_DISABLED,
@@ -99,6 +107,7 @@ from cqc_lem.utilities.linkedin.rate_limit import (
     invite_hold_reason,
     is_automation_paused,
     is_invites_held,
+    rate_limit_cooldown_remaining,
     record_invite_dialog_miss,
 )
 from cqc_lem.utilities.linkedin.stale_invites import (
@@ -1566,7 +1575,8 @@ def _confirm_invite_outcome(driver: WebDriver, user_id: int) -> InviteOutcome:
 
 
 def invite_to_connect_now(user_id: int, profile_url: str, message: str = None,
-                          recipient_email: "str | None" = None) -> "tuple[bool, str]":
+                          recipient_email: "str | None" = None,
+                          session: "tuple[WebDriver, WebDriverWait] | None" = None) -> "tuple[bool, str]":
     """Core connect-invite send: open the profile, click Connect (+ optional note), log the result.
     Returns (sent, result_message) — the message is the failure reason when `sent` is False, which
     the proactive flow stores on the request row (issue #623). Shared by invite_to_connect (reactive
@@ -1577,6 +1587,9 @@ def invite_to_connect_now(user_id: int, profile_url: str, message: str = None,
     `recipient_email` (issue #1836) is used ONLY when the dialog that opens turns out to be the
     email-verification variant; `invite_to_connect` and `send_roster_connect_invite` never pass one,
     so this defaults to None and their callers are unchanged.
+
+    `session` is an open, signed-in `(driver, wait)` the caller owns: no login happens here and the
+    browser is left open. `send_connection_request_batch` uses it to send several invites in one.
     """
     # The note is LLM-authored and goes verbatim to a named human, so it answers to the same gate as
     # a DM (#1963). The VERDICT differs, though, and that is the whole point: a DM *is* its body, so
@@ -1592,9 +1605,11 @@ def invite_to_connect_now(user_id: int, profile_url: str, message: str = None,
                         action_type="invite_connect", refusal_reason=note_refusal)
             message = None
 
-    user_email, user_password = get_user_password_pair_by_id(user_id)
-
-    driver, wait = get_driver_wait_pair(session_name='Invite to Connect', user_id=user_id)
+    if session is None:
+        user_email, user_password = get_user_password_pair_by_id(user_id)
+        driver, wait = get_driver_wait_pair(session_name='Invite to Connect', user_id=user_id)
+    else:
+        driver, wait = session
 
     invite_sent = False
     dispatched = False  # did we push a Send at LinkedIn — the pacing question, not the row question
@@ -1602,7 +1617,8 @@ def invite_to_connect_now(user_id: int, profile_url: str, message: str = None,
     try:
 
         try:
-            login_to_linkedin(driver, wait, user_email, user_password)
+            if session is None:
+                login_to_linkedin(driver, wait, user_email, user_password)
         except TimeoutException as e:
             # Login itself never completed — e.g. an unrecognized challenge/checkpoint page
             # (#1908) — which is a fact about THIS SESSION, not about `profile_url`. The generic
@@ -1767,7 +1783,8 @@ def invite_to_connect_now(user_id: int, profile_url: str, message: str = None,
             record_action(user_id, ACTION_INVITE)  # account-level governor (issue #626)
             clear_invite_dialog_misses(user_id)  # the dialog opened; the miss streak starts over
     finally:
-        quit_gracefully(driver)  # Close the driver
+        if session is None:
+            quit_gracefully(driver)  # Close the driver
 
     return invite_sent, result
 
@@ -1934,6 +1951,95 @@ def _invite_outcome_reason(reason: str) -> str:
                   bind=True, base=QueueOnce, once={'graceful': True, 'keys': ['request_id']},
                   reject_on_worker_lost=True, rate_limit='1/m', queue='se_outreach')
 def send_connection_request(self, request_id: int):
+    """Send one approved proactive connection request (issue #398) in a browser session of its own."""
+    return _send_connection_request(request_id)
+
+
+# One batch session: a seeded 2 to 5 invites, and never longer than this.
+INVITE_BATCH_MIN_COUNT = 2
+INVITE_BATCH_MAX_COUNT = 5
+INVITE_BATCH_MAX_SECONDS = 25 * 60
+
+
+def _session_is_alive(driver: WebDriver) -> bool:
+    """False once the browser or its tab is gone, so a dead session cannot fail the rows behind it."""
+    try:
+        return bool(driver.current_url)
+    except WebDriverException as e:
+        log_debug(f"Invite batch session is gone: {type(e).__name__}", action_type="invite_connect")
+        return False
+
+
+@shared_task.task(name='cqc_lem.app.run_automation.send_connection_request_batch',
+                  bind=True, base=QueueOnce, once={'graceful': True, 'keys': ['user_id']},
+                  reject_on_worker_lost=True, rate_limit='2/m', queue='se_outreach')
+def send_connection_request_batch(self, user_id: int):
+    """Send a few of one user's approved connection requests through ONE browser session.
+
+    The rows are read here, not passed in, so a duplicate or late dispatch has nothing to strand: a
+    request stays 'approved' until its own turn, and one the batch never reached is simply still
+    'approved' for the next scan. Every per-row rule is `_send_connection_request`'s.
+    """
+    from cqc_lem.utilities.db import (
+        count_invites_sent_today,
+        get_approved_connection_requests,
+        update_connection_request_status,
+    )
+    approved = [rid for rid, uid in get_approved_connection_requests() if uid == user_id]
+    if sandbox_dry_run(user_id, "send_connection_request_batch"):
+        for request_id in approved[:INVITE_BATCH_MAX_COUNT]:
+            update_connection_request_status(request_id, ConnectionRequestStatus.SENT)
+        return f"Connection request batch: {SANDBOX_DRY_RUN_MESSAGE}"
+    if skipped := skip_browser_lane(user_id, "send_connection_request_batch"):
+        return skipped
+    if is_invites_held(user_id):
+        return "Connection request batch: invites are held"
+    prefs = get_engagement_preferences(user_id)
+    used = count_invites_sent_today(user_id)
+    left = remaining_actions(user_id, ACTION_INVITE, int(prefs.get("max_invites_per_day") or 0), used,
+                             caps=engagement_caps_from_prefs(prefs))
+    size = session_action_count(user_id, ACTION_INVITE, INVITE_BATCH_MIN_COUNT, INVITE_BATCH_MAX_COUNT,
+                                sequence=used)
+    request_ids = approved[:max(0, min(left, size))]
+    if not request_ids:
+        return "Connection request batch: nothing to send"
+
+    user_email, user_password = get_user_password_pair_by_id(user_id)
+    reached = 0
+    driver = None
+    try:
+        driver, wait = get_driver_wait_pair(session_name='Invite batch', user_id=user_id)
+        started = time.monotonic()
+        login_to_linkedin(driver, wait, user_email, user_password)
+        for index, request_id in enumerate(request_ids):
+            if index:
+                gap = in_session_gap_seconds(user_id, ACTION_INVITE, request_ids[index - 1])
+                if time.monotonic() - started + gap > INVITE_BATCH_MAX_SECONDS:
+                    break
+                time.sleep(gap)
+            if (is_automation_paused() or rate_limit_cooldown_remaining() > 0 or is_invites_held(user_id)
+                    or not _session_is_alive(driver)):
+                break
+            update_connection_request_status(request_id, ConnectionRequestStatus.SENDING)
+            _send_connection_request(request_id, session=(driver, wait))
+            reached += 1
+    except (LinkedInRateLimited, DemoModeError, SessionDeferred) as e:
+        # Working behaviour, already reported where it was detected; nothing was marked 'sending'.
+        # `SessionDeferred` stops here too: the 5-minute scan dispatches the next batch itself.
+        log_debug(f"Connection request batch deferred: {e}", user_id=user_id,
+                  action_type="invite_connect", task_name="send_connection_request_batch")
+    except (TimeoutException, WebDriverException) as e:
+        log_warning("Connection request batch stopped: the browser session failed", exc=e,
+                    user_id=user_id, action_type="invite_connect",
+                    task_name="send_connection_request_batch")
+    finally:
+        if driver is not None:
+            quit_gracefully(driver)
+    return f"Connection request batch: {reached} of {len(request_ids)} attempted"
+
+
+def _send_connection_request(request_id: int,
+                             session: "tuple[WebDriver, WebDriverWait] | None" = None) -> str:
     """Send an approved proactive connection request (issue #398). Enforces the per-day invite cap at
     send time (defers back to 'approved' for the next scan when the cap is hit or LinkedIn is
     throttled) and updates the connection_requests status. Reuses invite_to_connect_now, so it
@@ -1993,7 +2099,8 @@ def send_connection_request(self, request_id: int):
 
     try:
         sent, reason = invite_to_connect_now(user_id, req["recipient_profile_url"], req["message"],
-                                             recipient_email=req.get("recipient_email"))
+                                             recipient_email=req.get("recipient_email"),
+                                             session=session)
     except LinkedInRateLimited as e:
         # DEBUG, matching the other two wrappers: the request stays 'approved' and the next scan
         # picks it up, so nothing was lost and nothing here is new information.
