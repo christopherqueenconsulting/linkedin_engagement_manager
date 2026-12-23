@@ -346,7 +346,7 @@ class TestLoginReporting:
 
 
 class TestRequeue:
-    def _task(self, deferrals=None):
+    def _task(self, deferrals=None, kwargs=None):
         from cqc_lem.app.task_outcome import BUSY_DEFERRALS_HEADER, DailyCapAwareTask
         task = DailyCapAwareTask()
         task.name = "t"
@@ -355,7 +355,7 @@ class TestRequeue:
                 patch("cqc_lem.app.task_outcome.Task.apply_async") as apply_async, \
                 patch("cqc_lem.app.task_outcome.claim_deferral", return_value=self.claimed):
             eta = datetime.now(timezone.utc) + timedelta(hours=20)
-            result = task._requeue_deferred(SessionDeferred(1, "x", hp.BUDGET_REASON_DAY, eta), (), {})
+            result = task._requeue_deferred(SessionDeferred(1, "x", hp.BUDGET_REASON_DAY, eta), (), kwargs or {})
         return result, apply_async
 
     claimed = True
@@ -369,6 +369,17 @@ class TestRequeue:
     def test_dropped_after_the_limit(self):
         result, apply_async = self._task(deferrals=24)
         assert result.startswith("Dropped: session budget") and not apply_async.called
+
+    @pytest.mark.parametrize("kwargs,named", [
+        ({"signal_id": 7}, "signal_id=7"),
+        ({"user_id": 1, "profile_url": "https://x/in/sam", "message": "private text"}, "profile_url=https://x/in/sam"),
+        ({"user_id": 1, "post_link": "https://x/p/1", "comment_text": "private text"}, "post_link=https://x/p/1"),
+    ])
+    def test_the_drop_line_names_the_item_but_never_its_text(self, kwargs, named):
+        with patch("cqc_lem.app.task_outcome.log_info") as log:
+            self._task(deferrals=24, kwargs=kwargs)
+        line = log.call_args.args[0]
+        assert named in line and "private text" not in str(log.call_args)
 
     def test_a_duplicate_waiting_run_is_dropped(self):
         self.claimed = False

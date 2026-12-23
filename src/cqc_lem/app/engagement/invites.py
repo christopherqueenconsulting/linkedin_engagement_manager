@@ -2037,7 +2037,10 @@ def send_connection_request_batch(self, user_id: int):
     finally:
         if driver is not None:
             quit_gracefully(driver)
-    return f"Connection request batch: {reached} of {len(request_ids)} attempted"
+    summary = f"Connection request batch: {reached} of {len(request_ids)} attempted"
+    log_info(summary, user_id=user_id, action_type="invite_connect",
+             task_name="send_connection_request_batch")
+    return summary
 
 
 def _send_connection_request(request_id: int,

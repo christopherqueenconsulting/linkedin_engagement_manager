@@ -48,6 +48,9 @@ BUDGET_DEFERRAL_REASONS = frozenset({BUDGET_REASON_HOUR, BUDGET_REASON_DAY, BUDG
                                      BUDGET_REASON_START, BUDGET_REASON_WARMUP})
 BUSY_DEFERRALS_HEADER = "lem_busy_deferrals"
 MAX_BUSY_DEFERRALS = 5
+# Arguments that say WHICH item a dropped run was for. Never message or comment text.
+_DROPPED_ITEM_KEYS = ("signal_id", "post_link", "profile_url", "dm_id", "request_id", "touch_id",
+                      "edition_id", "post_id", "group_id")
 MAX_BUDGET_DEFERRALS = 24  # each wait is at most about an hour, so this is roughly one day
 
 
@@ -176,7 +179,8 @@ class DailyCapAwareTask(Task):
             count = self._busy_deferrals() + 1
             if over_budget and count > MAX_BUDGET_DEFERRALS:
                 # INFO: demand above the budget is what the budget is for, not a defect.
-                log_info("Task dropped: no browser session left in the account's budget",
+                item = ", ".join(f"{k}={kwargs[k]}" for k in _DROPPED_ITEM_KEYS if kwargs.get(k))
+                log_info(f"Task dropped: no browser session left in the account's budget ({item or 'no item'})",
                          user_id=exc.user_id, task_name=getattr(self, "name", None))
                 return lane_result(TaskOutcome.NO_OP,
                                    f"Dropped: session budget spent after {MAX_BUDGET_DEFERRALS} deferrals")

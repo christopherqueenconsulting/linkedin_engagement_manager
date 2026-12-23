@@ -27,9 +27,11 @@ Counted from `/opt/lem/logs`, user 1. A "session" is one `Selenium session '...'
 - 92 of the 128 sessions before that trip were one lane, "Appreciation DMs", re-queueing itself. In the
   last four hours, 79 of 93 gaps across all lanes were between 120 and 149 seconds. #3033 fixed that loop.
 
-**Volume is not the best explanation of the 429s.** All 7 cookies captured from another browser that the
-logs show signed in once and were then refused. Two sessions created by a login inside LEM's own browser
-lasted 1,043 sign-ins (from Sep 3) and 133 (from Dec 15), the second at up to 25 sessions an hour. The
+**Volume is not the best explanation of the 429s.** Since September, 7 cookies captured from another
+browser each signed in once and were then refused. The logs show this for 5; for the two on Dec 22 the
+sign-in comes from the operator's record of the probe output. Two sessions created by a login inside
+LEM's own browser lasted far longer: 3,142 sign-ins from Sep 3 to Nov 26, with one 429 after the first
+1,043, and 133 from Dec 15, at up to 25 sessions an hour. The
 first breaker trip came three minutes after a capture replaced that second one. The table and the tests
 are on #3067.
 
@@ -174,10 +176,10 @@ outcome.
 
 | Step | Turn on | Watch for | Go on when | Go back when |
 |---|---|---|---|---|
-| 1 | `SESSION_BUDGET_MODE=shadow`, before the next new cookie | 48 hours | `Browser session outcome=` lines appear for each lane that ran | `Could not read the browser-session budget` repeats |
+| 1 | `SESSION_BUDGET_MODE=shadow`, before the next new cookie | 48 hours | `Browser session outcome=` lines appear for each lane that ran | `Could not read the browser-session budget` 3 times in a day |
 | 2 | The #3067 tests, one at a time | As each test says | Two lane sessions, 60 minutes apart, both sign in | Any 429: stop and report |
-| 3 | `invite-session-batch-enabled` | 3 days | Batches send, and no more than the daily invite cap | `Connection request batch stopped` repeats, or any 429 |
-| 4 | `SESSION_BUDGET_MODE=enforce` | 7 days | Nothing in "Work that waits" was lost, and no 429 | `Task dropped: no browser session left` for a lane you need |
+| 3 | `invite-session-batch-enabled` | 3 days | Batches send, and no more than the daily invite cap | `Connection request batch stopped` 3 times in a day, or any 429 |
+| 4 | `SESSION_BUDGET_MODE=enforce` | 7 days | Nothing in "Work that waits" was lost, and no 429 | `Task dropped: no browser session left` for any of the first three rows of "Work that waits" |
 | 5 | `SESSION_WARMUP_ENABLED=true` | The next new cookie or 429 | `Browser-session warm-up finished`, then a lane signs in | Three failed warm-ups in a day, or a 429 right after one |
 | 6 | The persistent profile | Not built | | |
 
@@ -194,11 +196,20 @@ worker, so all of them must restart. A redeploy of the current release does that
 tasks and keeps the site up.
 
 ```bash
-sudo cp -p /opt/lem/.env /root/lem-env.before        # holds secrets: keep it in /root, delete it after
-sudo nano /opt/lem/.env                              # set the one line
+sudo cp -p /opt/lem/.env "/root/lem-env.$(date -u +%Y%m%dT%H%M%S)"   # holds secrets, so keep it in /root
+sudo nano /opt/lem/.env                                              # set the one line
 TAG=$(sudo cat /opt/lem/.last_good_tag)
-gh workflow run deploy-vps.yml -f tag="$TAG"         # or, on the box: scripts/deploy.sh "$TAG"
+REPO=christopherqueenconsulting/linkedin_engagement_manager
+gh workflow run deploy-vps.yml -R "$REPO" -f tag="$TAG"
+gh run list -R "$REPO" --workflow deploy-vps.yml --limit 1           # take the run id from here
+gh run watch <run id> -R "$REPO" --exit-status                       # wait: it must end in success
 ```
+
+Without `gh`, run it on the box and wait for `Deploy of <tag> OK`:
+`cd /opt/lem && sudo -H -u deploy ./scripts/deploy.sh "$TAG"`.
+
+The redeploy lifts a manual pause (#3078). If one is on, read its reason and time left first, and set it
+again straight after ("Pausing lanes for a test" has both commands). Lanes can run in between.
 
 Check what each service now reads:
 
@@ -211,13 +222,11 @@ for s in web_api_blue web_api_green celery_worker celery_worker_selenium celery_
 done
 ```
 
-**To go back:** set the line to `off` or `false`, or restore the copy with
-`sudo cp -p /root/lem-env.before /opt/lem/.env`, then redeploy and check again. Restore the copy only if
-no release has run since, because a release writes `IMAGE_TAG` into the same file. The Redis state
+**To go back:** set the line to `off` or `false`, redeploy and check again. Use the copy only if the file
+itself was damaged and no release has run since, because a release writes `IMAGE_TAG` into it. Delete the
+copy once the check passes: `sudo rm /root/lem-env.<time>`. The Redis state
 (`pacing:session*`, `pacing:cookie_captured:*`) expires after 14 days and is ignored when the mode is
 `off`.
-
-A redeploy lifts a manual pause (#3078). If a pause must stay, set it again afterwards.
 
 **`invite-session-batch-enabled` is different.** It is a PostHog flag, and
 `INVITE_SESSION_BATCH_ENABLED` in `.env` counts only while PostHog has no answer. Once the flag exists in
@@ -227,20 +236,33 @@ PostHog, turn it on and off there; no redeploy is needed. To see the live value 
 sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.flags import flag_enabled, resolve_flag as r; k='invite-session-batch-enabled'; print('PostHog:', r(k, 1), 'in use:', flag_enabled(k, 1))"
 ```
 
-`PostHog: None` means the `.env` value is in use. Before reverting the code, turn this flag off and let
+`PostHog: None` means the `.env` value is in use. If the flag exists in PostHog and this still prints
+`None`, run it again: the definitions may not have loaded yet. Before reverting the code, turn this flag off and let
 queued batches finish, or a worker will receive a task it no longer knows.
 
 ### Reading the logs
 
+`lemlog <date> <text>` reads every log file from that UTC date to now, so it covers a whole watch.
+
 ```bash
-LOG=/opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log   # file names and times inside are UTC
-grep -c "Browser session outcome="                  "$LOG"
-grep    "Session budget shadow: would defer"        "$LOG"
-grep    "Session budget: deferring"                 "$LOG"
-grep    "Task dropped: no browser session left"     "$LOG"
-grep    "Browser-session warm-up"                   "$LOG"
-grep    "Could not read the browser-session budget" "$LOG"
-grep    "circuit breaker OPEN"                      "$LOG"
+lemlog() { sudo grep -hF -- "$2" /opt/lem/logs/cqc_lem_*.log* | awk -v since="$1" '$1 >= since'; }
+SINCE=2026-12-23                                     # the UTC date this step was turned on
+
+lemlog $SINCE "Browser session outcome="             # one line per session that tried to sign in
+lemlog $SINCE "Session budget shadow: would defer"
+lemlog $SINCE "Session budget: deferring"
+lemlog $SINCE "Task dropped: no browser session left"
+lemlog $SINCE "Browser-session warm-up"
+lemlog $SINCE "Could not read the browser-session budget"
+lemlog $SINCE "Connection request batch"             # one line per batch, plus any that stopped
+lemlog $SINCE "circuit breaker OPEN"
+```
+
+Invites sent today, against the daily cap, for account 1:
+
+```bash
+cd /opt/lem
+sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.db import count_invites_sent_today as n, get_engagement_preferences as p; print(n(1), 'of', p(1).get('max_invites_per_day'))"
 ```
 
 `Could not read the browser-session budget` means the limit was not applied to that session. If Redis is
@@ -254,7 +276,7 @@ run is queued again up to 24 times, about a day.
 
 | Work | Its row while waiting | After the last deferral | To send it again |
 |---|---|---|---|
-| Approved lead reply (`send_lead_response`) | `approved` | **Nothing re-queues it** | Approve it again (`PUT /api/lead_signal`, action `approve`) |
+| Approved lead reply (`send_lead_response`) | `approved` | **Nothing re-queues it** | The account owner replies on LinkedIn by hand. The app has no button for a lead that is already approved, so it stays shown as `approved` |
 | Trigger DM (`send_private_dm`) | No row | **Lost.** Its follow-ups still run | Send it by hand |
 | Approved comment (`comment_on_post`) | Its claim is released | **Lost** unless the lane finds the post again | Comment by hand |
 | Scheduled DM (`send_scheduled_dm`) | `scheduled` | Re-queued after 2 hours | Automatic; over the stale limit it returns to `pending` |
@@ -267,10 +289,18 @@ run is queued again up to 24 times, about a day.
 Before step 4, and daily during it, look for the first three:
 
 ```bash
-grep "Task dropped: no browser session left" "$LOG" | grep -E "send_lead_response|send_private_dm|comment_on_post"
+lemlog $SINCE "Task dropped: no browser session left" | grep -E "send_lead_response|send_private_dm|comment_on_post"
 ```
 
-Any line means go back to `shadow` and send that item by hand.
+Any line means go back to `shadow` and send that item by hand. The line names it: `signal_id` is the lead
+in the Leads inbox, `profile_url` is the person the DM was for, and `post_link` is the post to comment
+on. For a lead, this shows who and what:
+
+```bash
+sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.db import get_lead_signal; s = get_lead_signal(<signal_id>); print(s['person_profile_url'], s['context_url'], s['draft_response'])"
+```
+
+The text of a trigger DM or comment is not kept, so it has to be written again.
 
 If a deploy interrupts an invite batch, the invite in progress can stay `sending` for up to 2 hours
 before it is queued again. The others stay `approved`.
