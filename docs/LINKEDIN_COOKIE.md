@@ -94,7 +94,10 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
 3. **Make sure nobody else can see the screen.** The owner types a password on it, and the viewer
    password is public (it is in this repo), so it protects nothing.
    - The two public hostnames that reach this Chrome are `lemvnc` (the viewer) and `lemgrid` (the Grid
-     hub, see `docker-compose.grid.yml`). Both must send a stranger to the Cloudflare Access login.
+     hub, see `docker-compose.grid.yml`). The port behind the viewer is bound to loopback
+     (`SELENIUM_GRID_VNC_BIND`, [Selenium Grid](SELENIUM_GRID.md)), and the hostname is documented as
+     behind Cloudflare Access ([Selenium debugging](SELENIUM_DEBUGGING.md)). Who that Access policy
+     lets in is set in Cloudflare, not in this repo: **the owner confirms that only they are on it.** Both must send a stranger to the Cloudflare Access login.
      Check both, every time:
 
      ```bash
@@ -108,7 +111,7 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
      again or the hostname is removed from the tunnel. If the tunnel has any other hostname for the
      Grid or the viewer, check it the same way.
    - Close every other viewer tab. From the start of the script until it exits, only the owner
-     connects, and only through the SSH tunnel below. No operator or agent watches, records or takes
+     connects. No operator or agent watches, records or takes
      screenshots.
    - Nobody starts the Selenium MCP browser or a live probe. They would share the screen. If one
      appears, the script stops with `debug_node_shared`. If the owner sees a second window, they
@@ -171,9 +174,9 @@ To end it early, the owner closes the Chrome window in the viewer.
 
 ### Owner: sign in once
 
-1. On your computer, run `ssh -L 7900:localhost:7900 <vps>` and leave it open.
-2. Open `http://localhost:7900` and connect with the viewer password from
-   [Selenium debugging](SELENIUM_DEBUGGING.md). You see Chrome on the LinkedIn sign-in page.
+1. Open <https://lemvnc.christopherqueenconsulting.com> and pass the Cloudflare Access login.
+2. Connect with the viewer password from [Selenium debugging](SELENIUM_DEBUGGING.md). You see Chrome on
+   the LinkedIn sign-in page. (Only if that address is unreachable: use the SSH tunnel described there.)
 3. Type your email and password yourself, in the email and password form. Do not use "Sign in with
    Google" or a passkey. Sign in to the account LEM runs, and no other: the script saves whichever
    account is signed in.
