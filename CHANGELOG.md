@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.239.2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.1...v0.239.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **maintenance:** deploy no longer overwrites a manual automation pause (closes [#3078](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3078)) ([#3093](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3093)) ([e702153](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/e702153449022e00d34f72ef22025cf988a9a013))
+
 ## [0.239.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.0...v0.239.1) (2026-12-23)
 
 
