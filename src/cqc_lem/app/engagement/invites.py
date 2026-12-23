@@ -1981,6 +1981,7 @@ def send_connection_request_batch(self, user_id: int):
     'approved' for the next scan. Every per-row rule is `_send_connection_request`'s.
     """
     from cqc_lem.utilities.db import (
+        claim_approved_connection_request,
         count_invites_sent_today,
         get_approved_connection_requests,
         update_connection_request_status,
@@ -2020,7 +2021,8 @@ def send_connection_request_batch(self, user_id: int):
             if (is_automation_paused() or rate_limit_cooldown_remaining() > 0 or is_invites_held(user_id)
                     or not _session_is_alive(driver)):
                 break
-            update_connection_request_status(request_id, ConnectionRequestStatus.SENDING)
+            if not claim_approved_connection_request(request_id):
+                continue  # cancelled or edited since the batch read its list
             _send_connection_request(request_id, session=(driver, wait))
             reached += 1
     except (LinkedInRateLimited, DemoModeError, SessionDeferred) as e:

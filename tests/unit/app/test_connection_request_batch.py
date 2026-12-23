@@ -31,6 +31,7 @@ def lane():
         "cqc_lem.utilities.db.get_approved_connection_requests": [(i, 1) for i in range(1, 6)] + [(9, 2)],
         "cqc_lem.utilities.db.count_invites_sent_today": 0,
         "cqc_lem.utilities.db.update_connection_request_status": True,
+        "cqc_lem.utilities.db.claim_approved_connection_request": True,
     }
     driver = MagicMock(current_url="https://www.linkedin.com/feed/")
     with ExitStack() as stack:
@@ -51,7 +52,7 @@ def test_one_session_serves_the_whole_batch(lane):
     lane["login_to_linkedin"].assert_called_once()
     assert [c.args[0] for c in lane["_send_connection_request"].call_args_list] == [1, 2, 3]
     assert all(c.kwargs["session"][0] is lane["driver"] for c in lane["_send_connection_request"].call_args_list)
-    assert [c.args[0] for c in lane["update_connection_request_status"].call_args_list] == [1, 2, 3]
+    assert [c.args[0] for c in lane["claim_approved_connection_request"].call_args_list] == [1, 2, 3]
     assert lane["sleep"].call_count == 2
     lane["quit_gracefully"].assert_called_once_with(lane["driver"])
 
@@ -68,14 +69,14 @@ def test_the_daily_budget_bounds_the_batch(lane):
 def test_a_brake_mid_batch_leaves_the_rest_approved(lane, name):
     lane[name].side_effect = [0, 1]
     assert _run() == "Connection request batch: 1 of 3 attempted"
-    assert lane["update_connection_request_status"].call_count == 1
+    assert lane["claim_approved_connection_request"].call_count == 1
     lane["quit_gracefully"].assert_called_once()
 
 
 def test_a_dead_browser_stops_before_the_next_row_is_claimed(lane):
     type(lane["driver"]).current_url = property(MagicMock(side_effect=WebDriverException("tab crashed")))
     assert _run() == "Connection request batch: 0 of 3 attempted"
-    lane["update_connection_request_status"].assert_not_called()
+    lane["claim_approved_connection_request"].assert_not_called()
 
 
 def test_the_time_limit_stops_the_batch(lane):
@@ -92,8 +93,15 @@ def test_the_time_limit_stops_the_batch(lane):
 def test_a_session_that_never_signs_in_touches_no_row(lane, where, exc):
     lane[where].side_effect = exc
     assert _run() == "Connection request batch: 0 of 3 attempted"
-    lane["update_connection_request_status"].assert_not_called()
+    lane["claim_approved_connection_request"].assert_not_called()
     assert lane["quit_gracefully"].called is (where != "open")
+
+
+def test_a_row_cancelled_after_the_list_was_read_is_never_sent(lane):
+    lane["claim_approved_connection_request"].side_effect = lambda request_id: request_id != 2
+    assert _run() == "Connection request batch: 2 of 3 attempted"
+    assert [c.args[0] for c in lane["_send_connection_request"].call_args_list] == [1, 3]
+    lane["update_connection_request_status"].assert_not_called()
 
 
 def test_gates_before_the_browser(lane):

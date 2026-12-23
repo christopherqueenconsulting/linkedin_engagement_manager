@@ -225,6 +225,7 @@ from cqc_lem.utilities.engagement_mode import (
 )
 from cqc_lem.utilities.engagement_window import (
     PRE_POST_TASK_VIEWER,
+    SessionDeferred,
     claim_pre_post_lane,
     claim_profile_viewer_touch,
 )
@@ -5324,6 +5325,11 @@ def send_catchup_touch(self, touch_id: int):
         update_catchup_touch_status(touch_id, CatchupTouchStatus.APPROVED)
         _report(CATCHUP_STATUS_THROTTLED, user_id)
         return f"Catch-up touch {touch_id} deferred (LinkedIn throttled)"
+    except SessionDeferred:
+        # Nothing was sent and the task base re-queues this run: give the claim back, or that run
+        # would lose it and mark this touch `sent`.
+        release_catchup_send_attempt(user_id, touch["profile_url"], touch["event_type"], event_period)
+        raise
     except DemoModeError:
         # DEMO_MODE (#2372) refused before a browser opened, so nothing was sent: give the claim
         # back (or a later attempt would mark this touch `sent` having sent nothing) and hold the

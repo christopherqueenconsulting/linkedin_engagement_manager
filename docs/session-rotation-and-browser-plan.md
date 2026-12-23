@@ -17,24 +17,25 @@ Counted from `/opt/lem/logs`, user 1. A "session" is one `Selenium session '...'
 | Nov 27 to Dec 7 | 56 to 204 | Almost never after Nov 27: the login form did not render |
 | Dec 8 to 14 | 83 to 123 | No; from Dec 9 most ended at a failed proxy tunnel |
 | Dec 15 | 79 | 7 did, after the proxy exit changed |
-| Dec 16, before the first 429 (UTC day) | 128 in under 18 hours, up to 25 an hour | Yes |
-| Since the first 429 (Dec 16, 12:40 PM) | 9 to 20 | Never in a lane; 78 breaker trips up to Dec 22, 7:11 PM |
+| Dec 16, before the first breaker trip (UTC day) | 128 in under 18 hours, up to 25 an hour | Yes |
+| Since that trip (Dec 16, 12:40 PM) | 9 to 20 | Never in a lane; 78 breaker trips up to Dec 22, 7:11 PM |
 
 - The "80 to 96 sessions a day" seen in mid-December is not a safe baseline. Those sessions mostly
   never reached LinkedIn. The last healthy baseline is November's 27 to 66.
 - November used the same design as today: a new Chrome each time, with cookies loaded into it. So a
   fresh browser is not enough on its own to cause a 429.
-- 92 of the 128 sessions before the first 429 were one lane, "Appreciation DMs", re-queueing itself.
-  In the last four hours, 79 of 93 gaps were between 120 and 149 seconds. #3033 fixed that loop.
-- Since then most 429s came with no other session in the previous hour, so spacing alone does not
-  clear the state the account is in now.
+- 92 of the 128 sessions before that trip were one lane, "Appreciation DMs", re-queueing itself. In the
+  last four hours, 79 of 93 gaps across all lanes were between 120 and 149 seconds. #3033 fixed that loop.
 
-The ranked causes and one-variable experiments are in the diagnosis comment on #3067. The leading
-one is not proven: a new `li_at` works for its first session and is refused on the next, whichever
-client opens it. In every case so far the probe went first and the lane second.
+**Volume is not the best explanation of the 429s.** All 7 cookies captured from another browser that the
+logs show signed in once and were then refused. Two sessions created by a login inside LEM's own browser
+lasted 1,043 sign-ins (from Sep 3) and 133 (from Dec 15), the second at up to 25 sessions an hour. The
+first breaker trip came three minutes after a capture replaced that second one. The table and the tests
+are on #3067.
 
-**What this plan can and cannot do.** It prevents another burst like Dec 16 and records the numbers
-needed to explain the next 429. It is not shown to end the current 429s.
+So this plan is not a fix for the current 429s. It removes fixed timing and bursts, which are a risk of
+their own, and it records whether a session was the first on a new cookie. **Do not capture a new cookie
+while sign-ins are working.**
 
 ## Session budget
 
@@ -86,8 +87,8 @@ Every draw uses the engine's seeding rule, so a retry gets the same answer.
 | Invites per session | account, date, invites already sent |
 | Idle time between invites | account, request |
 
-The start delay is what takes lanes off the beat minute. Follow-ups, for example, has been opening at
-exactly :00:04 past the hour or half hour.
+The start delay is what takes lanes off the beat minute. Follow-ups, for example, opened
+within 8 seconds of the hour or half hour in all 22 of its sessions from Dec 17 to 22.
 
 ## Browser
 
@@ -103,7 +104,8 @@ built here.**
 | Risk | The current state | A corrupted or leaked profile holds a live session |
 
 Continuity is the argument for it. The evidence that it would have prevented these 429s is weak,
-because November worked without it. Experiment 3 on #3067 tests the idea without building it.
+because November worked without it. Wait for the first test on #3067 (a sign-in made inside LEM's own
+browser) before building it.
 
 Requirements when it is built:
 
@@ -128,6 +130,13 @@ Requirements when it is built:
 `SESSION_WARMUP_ENABLED=true`, only under `enforce`. When a cookie capture or a 429 is newer than the
 last warm-up, the next session signs in, scrolls the feed for 40 to 110 seconds and closes. The lane
 that opened it is deferred. The day cap is then 3, then 6, then the normal draw.
+
+**Do not turn this on while captured cookies are refused after one sign-in.** The warm-up would use up
+that one sign-in and no lane would run.
+
+If the warm-up itself fails, it is not marked as done. The lane is still deferred, and the next session
+tries again. The log then says `Browser-session warm-up did not finish`. After three of those in a day,
+set `SESSION_WARMUP_ENABLED=false` (see "Changing a setting").
 
 After a 429 the breaker holds first; the warm-up is the first session once it closes. #3068 (a long hold
 after repeated trips, with one alert) stays its own change: when it lands, the warm-up is the first
@@ -163,14 +172,127 @@ outcome.
 
 ## Rollout
 
-1. `SESSION_BUDGET_MODE=shadow` before the next `li_at` capture, so the capture is recorded. Nothing
-   is refused.
-2. Run the #3067 experiments, one variable at a time, each approved by the owner.
-3. `invite-session-batch-enabled` once lanes sign in again.
-4. `SESSION_BUDGET_MODE=enforce`. Before this, check that user-visible one-off work, such as an approved
-   lead reply, is not dropped after a day of deferrals.
-5. `SESSION_WARMUP_ENABLED=true`, only if experiment 1 shows that a second session on a token works.
-6. The persistent profile, if experiment 3 supports it.
+| Step | Turn on | Watch for | Go on when | Go back when |
+|---|---|---|---|---|
+| 1 | `SESSION_BUDGET_MODE=shadow`, before the next new cookie | 48 hours | `Browser session outcome=` lines appear for each lane that ran | `Could not read the browser-session budget` repeats |
+| 2 | The #3067 tests, one at a time | As each test says | Two lane sessions, 60 minutes apart, both sign in | Any 429: stop and report |
+| 3 | `invite-session-batch-enabled` | 3 days | Batches send, and no more than the daily invite cap | `Connection request batch stopped` repeats, or any 429 |
+| 4 | `SESSION_BUDGET_MODE=enforce` | 7 days | Nothing in "Work that waits" was lost, and no 429 | `Task dropped: no browser session left` for a lane you need |
+| 5 | `SESSION_WARMUP_ENABLED=true` | The next new cookie or 429 | `Browser-session warm-up finished`, then a lane signs in | Three failed warm-ups in a day, or a 429 right after one |
+| 6 | The persistent profile | Not built | | |
 
-Rollback for each step is its own setting: `off` or `false`. Env settings take effect when the workers
-are recreated. The Redis state (`pacing:session*`, `pacing:cookie_captured:*`) expires after 14 days.
+Whoever operates LEM decides steps 1, 3, 4 and 5 on these readings. Step 2 needs the owner's approval
+each time.
+
+In step 1 the "would defer" count is higher than `enforce` would give, because shadow also counts the
+sessions `enforce` would have held back.
+
+### Changing a setting
+
+The three `SESSION_*` settings are read by the API (which records a cookie capture) and by every Celery
+worker, so all of them must restart. A redeploy of the current release does that: it drains running
+tasks and keeps the site up.
+
+```bash
+sudo cp -p /opt/lem/.env /root/lem-env.before        # holds secrets: keep it in /root, delete it after
+sudo nano /opt/lem/.env                              # set the one line
+TAG=$(sudo cat /opt/lem/.last_good_tag)
+gh workflow run deploy-vps.yml -f tag="$TAG"         # or, on the box: scripts/deploy.sh "$TAG"
+```
+
+Check what each service now reads:
+
+```bash
+cd /opt/lem
+for s in web_api_blue web_api_green celery_worker celery_worker_selenium celery_worker_selenium_prepost \
+         celery_worker_selenium_outreach celery_worker_selenium_content; do
+  echo -n "$s: "
+  sudo ./scripts/compose.sh exec -T "$s" python -c "from cqc_lem.utilities import human_pacing as h; print(h.session_budget_mode(), h.session_warmup_enabled())"
+done
+```
+
+**To go back:** set the line to `off` or `false`, or restore the copy with
+`sudo cp -p /root/lem-env.before /opt/lem/.env`, then redeploy and check again. Restore the copy only if
+no release has run since, because a release writes `IMAGE_TAG` into the same file. The Redis state
+(`pacing:session*`, `pacing:cookie_captured:*`) expires after 14 days and is ignored when the mode is
+`off`.
+
+A redeploy lifts a manual pause (#3078). If a pause must stay, set it again afterwards.
+
+**`invite-session-batch-enabled` is different.** It is a PostHog flag, and
+`INVITE_SESSION_BATCH_ENABLED` in `.env` counts only while PostHog has no answer. Once the flag exists in
+PostHog, turn it on and off there; no redeploy is needed. To see the live value for account 1:
+
+```bash
+sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.flags import flag_enabled, resolve_flag as r; k='invite-session-batch-enabled'; print('PostHog:', r(k, 1), 'in use:', flag_enabled(k, 1))"
+```
+
+`PostHog: None` means the `.env` value is in use. Before reverting the code, turn this flag off and let
+queued batches finish, or a worker will receive a task it no longer knows.
+
+### Reading the logs
+
+```bash
+LOG=/opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log   # file names and times inside are UTC
+grep -c "Browser session outcome="                  "$LOG"
+grep    "Session budget shadow: would defer"        "$LOG"
+grep    "Session budget: deferring"                 "$LOG"
+grep    "Task dropped: no browser session left"     "$LOG"
+grep    "Browser-session warm-up"                   "$LOG"
+grep    "Could not read the browser-session budget" "$LOG"
+grep    "circuit breaker OPEN"                      "$LOG"
+```
+
+`Could not read the browser-session budget` means the limit was not applied to that session. If Redis is
+not reachable at all, the budget is skipped without that line; the sign is that `Browser session
+outcome=` lines stop while lanes still run.
+
+### Work that waits
+
+Under `enforce`, none of these is exempt. Only the profile refresh button and the probe are. A deferred
+run is queued again up to 24 times, about a day.
+
+| Work | Its row while waiting | After the last deferral | To send it again |
+|---|---|---|---|
+| Approved lead reply (`send_lead_response`) | `approved` | **Nothing re-queues it** | Approve it again (`PUT /api/lead_signal`, action `approve`) |
+| Trigger DM (`send_private_dm`) | No row | **Lost.** Its follow-ups still run | Send it by hand |
+| Approved comment (`comment_on_post`) | Its claim is released | **Lost** unless the lane finds the post again | Comment by hand |
+| Scheduled DM (`send_scheduled_dm`) | `scheduled` | Re-queued after 2 hours | Automatic; over the stale limit it returns to `pending` |
+| Invite (`send_connection_request`) | `sending` | Re-queued after 2 hours | Automatic |
+| Catch-up message (`send_catchup_touch`) | `sending` | Re-queued by the catch-up run | Automatic |
+| Newsletter edition (`auto_publish_edition`) | `approved` | The hourly check starts it again | Automatic |
+| Occasion post (`auto_publish_occasion_post`) | `approved` | The next post check starts it again | Automatic, while its slot is still recent |
+| Group post (`auto_post_to_group`) | `ready` | Waits for the next weekly run | Automatic |
+
+Before step 4, and daily during it, look for the first three:
+
+```bash
+grep "Task dropped: no browser session left" "$LOG" | grep -E "send_lead_response|send_private_dm|comment_on_post"
+```
+
+Any line means go back to `shadow` and send that item by hand.
+
+If a deploy interrupts an invite batch, the invite in progress can stay `sending` for up to 2 hours
+before it is queued again. The others stay `approved`.
+
+### Pausing lanes for a test
+
+No pause survives a deploy today (#3078), and there is no switch that holds releases. So:
+
+1. Pick a gap between release windows. They start at 12 AM, 6 AM, 12 PM and 6 PM EST (05, 11, 17 and 23
+   UTC). Merge nothing labelled `release:now`, and do not change `.env`, during the test.
+2. Set the pause for the length of the test, in seconds:
+
+   ```bash
+   cd /opt/lem
+   sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.linkedin.rate_limit import pause_automation; print(pause_automation(14400, 'manual: #3067 test'))"
+   ```
+
+3. Check it before each session. The reason must still be yours, not `deploy` or `None`:
+
+   ```bash
+   sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.linkedin.rate_limit import automation_pause_reason as r, automation_pause_remaining as t; print(r(), t())"
+   ```
+
+4. To lift it, run the same command with `resume_automation()`. It lifts any pause, so check the reason
+   first. A pause stops every lane and the probe, so lift it just before the session under test.

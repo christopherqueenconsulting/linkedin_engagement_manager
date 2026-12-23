@@ -150,6 +150,7 @@ from cqc_lem.utilities.engagement_mode import (
     sandbox_dry_run,
     skip_browser_lane,
 )
+from cqc_lem.utilities.engagement_window import SessionDeferred
 from cqc_lem.utilities.env_constants import LI_API_VERSION
 from cqc_lem.utilities.flags import OCCASION_NATIVE_PUBLISH, flag_enabled
 from cqc_lem.utilities.golden_hour import _record_golden_hour_report, _reply_outcome
@@ -3349,6 +3350,12 @@ def auto_publish_occasion_post(self, user_id: int, post_id: int):
     try:
         driver, wait, user_email, my_profile = get_current_profile(
             user_id=user_id, session_name="Occasion Post")
+    except SessionDeferred:
+        # No composer was opened and the task base re-queues this run: un-claim the row, or the
+        # re-run would find it 'scheduled' and skip it.
+        update_db_post_status(post_id, PostStatus.APPROVED)
+        release_run_lock(lock_name, lock_token)
+        raise
     except DemoModeError:
         # DEMO_MODE (#2372) refused before a browser opened. Released to 'approved' (the branch
         # below), the dispatcher would re-run it every beat for a day and publish it once demo mode
