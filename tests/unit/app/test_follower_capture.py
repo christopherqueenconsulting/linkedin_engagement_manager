@@ -185,6 +185,16 @@ class TestCaptureFollowerStatsTask:
         err.assert_not_called()
         warn.assert_called_once()
 
+    def test_rate_limited_warns_not_errors(self):
+        from cqc_lem.app.engagement.posting import capture_follower_stats
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInRateLimited
+        with patch(f"{_POST}.get_current_profile", side_effect=LinkedInRateLimited("429")), \
+             patch(f"{_POST}.log_error") as err, patch(f"{_POST}.log_warning") as warn:
+            result = capture_follower_stats.run(user_id=1)
+        assert "Failed" in result
+        err.assert_not_called()
+        warn.assert_called_once()
+
     def test_capture_error_still_quits_the_driver(self):
         from cqc_lem.app.engagement.posting import capture_follower_stats
         with patch(f"{_POST}.get_current_profile",
