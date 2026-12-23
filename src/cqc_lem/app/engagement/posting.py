@@ -814,7 +814,12 @@ def capture_follower_stats(self, user_id: int):
                                                                   session_name="Audience Stats",
                                                                   measurement_only=True)
     except Exception as e:
-        if isinstance(e, TimeoutException):
+        if isinstance(e, LinkedInRateLimited):
+            # Known self-clearing back-off (429 breaker, pause, challenge cooldown) — tomorrow's
+            # beat retries, so a warning that escalates only on recurrence, not a fresh ERROR.
+            log_warning("Audience capture skipped — LinkedIn rate-limited", exc=e, user_id=user_id,
+                        task_name="capture_follower_stats")
+        elif isinstance(e, TimeoutException):
             # Login form never rendered; `get_current_profile` already warned where it happened
             # (#1908/#1919). Re-reporting here would file the same event twice — DEBUG (#2865).
             log_debug("Audience capture could not start — login selector never resolved",
