@@ -119,7 +119,8 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
    ```bash
    lem() { (cd /opt/lem && sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.linkedin import rate_limit as r; $1"); }
    pause_left() { lem "print('pause minutes left:', r.automation_pause_remaining() // 60, r.automation_pause_reason())"; }
-   pause_on() { lem "print('pause set:', r.pause_automation(7 * 86400, 'manual: #3067 test'))"; pause_left; }
+   # Sets or renews this procedure's own pause. It never writes over a pause somebody else set.
+   pause_on() { lem "w = r.automation_pause_reason() or 'manual: #3067'; print('pause set:', r.pause_automation(7 * 86400, 'manual: #3067 test')) if w.startswith('manual: #3067') else print('pause NOT changed, another pause is in force:', w)"; pause_left; }
    # Lift the pause until one lane signs in or is refused, for 10 minutes at most. It runs in a
    # subshell, so the EXIT trap sets the pause again when it ends, Ctrl-C included.
    let_one_lane_run() (
@@ -139,15 +140,20 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
    pause_left
    ```
 
-   `pause_left` prints the minutes left and the reason. If the reason is `deploy`, a deploy is running:
-   wait for it to finish. Otherwise run `pause_on`, which replaces the pause that is there, and check
-   that it prints `pause set: True`.
+   `pause_left` prints the minutes left and the reason. Act on the reason:
+   - none, or `manual: #3067…`: run `pause_on`, and check that it prints `pause set: True`.
+   - `deploy`: a deploy is running. Wait for it to finish, then run `pause_left` again.
+   - anything else: somebody else's pause is in force, for example the suppression tripwire's. Leave it
+     as it is and tell the owner. The sign-in can go ahead under it if at least 60 minutes are left. The
+     lane check cannot, until the owner has ended that pause and `pause_on` prints `pause set: True`.
 
-**A pause ends by itself.** `pause_on` always sets a full 7 days, long enough for the owner to decide
-what happens next. Wherever these steps say "leave the pause on", run `pause_on` once more and give
-the owner the date it ends. Only the owner decides to lift it sooner
-(`lem "print(r.resume_automation())"`). Until then every lane, for every account, stays stopped. Also
-run `pause_on` if the VPS restarts or a step is cut off, because the pause may be off at that moment.
+**What "leave the pause on" means below.** Run `pause_on`. It sets a full 7 days, but **a deploy ends it
+sooner**: the deploy replaces this pause with its own and then lifts it (#3078), and every lane starts
+again. So until the owner decides what happens next, the operator who ran this test stays responsible for
+the pause: after every release window and every `release:now` merge, run `pause_left`, and if it shows
+0 minutes, run `pause_on` and tell the owner that lanes may have run in between. Do the same if the VPS
+restarts or a step is cut off. If the operator cannot keep doing that, they say so to the owner before
+they stop. Only the owner decides to lift the pause (`lem "print(r.resume_automation())"`).
 
 ### Operator: start it
 
@@ -184,7 +190,7 @@ the pause on and note it on #3067.
 
 ### Read the result
 
-| Last line | Exit code | Meaning |
+| Result line | Exit code | Meaning |
 |---|---|---|
 | `saved` | 0 | The session is stored. |
 | `not saved: timeout` or `challenge_not_cleared` | 1 | The feed never appeared, or a security check was still open. |
@@ -231,16 +237,17 @@ send that follow-up, as it would on any other day.
    lem "from datetime import datetime, timezone; from cqc_lem.utilities.db import get_due_followups as g; print('due:', sum(f['user_id'] == 1 for f in g(datetime.now(timezone.utc))))"
    ```
 
-   If it prints `due: 0`, do not lift the pause. Run `pause_left`, then try again before the next hour.
+   If it prints `due: 0`, do not lift the pause. Try again before the next hour, from step 1's `pause_left`.
 3. Let one lane run. This lifts the pause, waits for the first result, and sets the pause again:
 
    ```bash
    let_one_lane_run
    ```
 
-   It refuses, and leaves the pause alone, if the pause in force was not set by `pause_on` here.
-   Otherwise check that it ends with `pause set: True`. If it does not, run `pause_on`. The pause covers every
-   lane and every account, so something other than Follow-ups may run in those minutes.
+   If it prints `pause not touched`, nothing was lifted and no lane ran: go back to "Before you start"
+   step 4, or fix the log path it names. Otherwise check that it ends with `pause set: True`. If it says `pause NOT changed`, somebody else paused
+   automation meanwhile: leave that pause and tell the owner. If it says neither, run `pause_on`. The
+   pause covers every lane and every account, so something other than Follow-ups may run in those minutes.
 4. Read what it printed. The result counts only if at least one session was opened and **every** session
    line says `user_id=1`. Otherwise it may belong to another account: treat it as no result.
    - `Already logged in!`: the session held. Repeat steps 1 to 3 once, then stop.
