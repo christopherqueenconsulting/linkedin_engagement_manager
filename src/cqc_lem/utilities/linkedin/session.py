@@ -175,6 +175,12 @@ def get_current_profile(user_id: int, session_name: str = "Get Current Profile",
             # re-files the same event as a grouped TimeoutException (#2994, regression of #2952).
             log_debug("Live profile refresh skipped — login timed out; falling back to cached "
                       "profile", exc=e, user_id=user_id)
+        elif is_tab_crashed(e):
+            # The renderer died mid-refresh (OOM). The lane's own first navigation on this tab
+            # fails the same way and reports it once (`note_tab_crash`), so a warning here would
+            # file the same crash under a second fingerprint (#3086, regression of #2828).
+            log_debug("Live profile refresh skipped — browser tab crashed; falling back to "
+                      "cached profile", exc=e, user_id=user_id)
         else:
             log_warning("Live profile refresh failed; falling back to cached profile", exc=e,
                         user_id=user_id)
