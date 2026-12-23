@@ -93,14 +93,20 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
    sign-in and both lane checks take over two hours.
 3. **Make sure nobody else can see the screen.** The owner types a password on it, and the viewer
    password is public (it is in this repo), so it protects nothing.
-   - Each public hostname for the viewer and for the Grid must send a stranger to the Cloudflare
-     Access login. Run this for `lemvnc.christopherqueenconsulting.com` and for the host in
-     `SELENIUM_GRID_PUBLIC_URL`, if one is set. **If either does not answer `302` with a `location`
-     on `cloudflareaccess.com`, stop.**
+   - The two public hostnames that reach this Chrome are `lemvnc` (the viewer) and `lemgrid` (the Grid
+     hub, see `docker-compose.grid.yml`). Both must send a stranger to the Cloudflare Access login.
+     Check both, every time:
 
      ```bash
-     curl -sI https://<hostname>/ | grep -iE "^HTTP|^location"
+     for h in lemvnc lemgrid; do for p in / /status; do
+       echo "$h$p"; curl -sI --max-time 10 "https://$h.christopherqueenconsulting.com$p" | grep -iE '^HTTP|^location'
+     done; done
      ```
+
+     **All four must answer `302` with a `location` on `cloudflareaccess.com`. If any does not, or
+     does not answer, stop.** Tell the owner, and do not run this until Access guards that hostname
+     again or the hostname is removed from the tunnel. If the tunnel has any other hostname for the
+     Grid or the viewer, check it the same way.
    - Close every other viewer tab. From the start of the script until it exits, only the owner
      connects, and only through the SSH tunnel below. No operator or agent watches, records or takes
      screenshots.
@@ -114,6 +120,19 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
    lem() { (cd /opt/lem && sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.linkedin import rate_limit as r; $1"); }
    pause_left() { lem "print('pause minutes left:', r.automation_pause_remaining() // 60, r.automation_pause_reason())"; }
    pause_on() { lem "print('pause set:', r.pause_automation(14400, 'manual: #3067 test'))"; pause_left; }
+   # Lift the pause until one lane signs in or is refused, for 10 minutes at most. It runs in a
+   # subshell, so the EXIT trap sets the pause again when it ends, Ctrl-C included.
+   let_one_lane_run() (
+     log=/opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log; out=$(mktemp)
+     results=(-e 'Already logged in!' -e 'Not signed in:' -e 'circuit breaker OPEN')
+     timeout 660 tail -n 0 -F "$log" > "$out" 2>/dev/null & watcher=$!
+     trap 'kill $watcher; pause_on; rm -f "$out"' EXIT
+     trap 'exit 1' INT TERM HUP
+     lem "print('pause lifted:', r.resume_automation())"
+     for _ in $(seq 300); do grep -qF "${results[@]}" "$out" && break; sleep 2; done
+     echo 'browser sessions opened:'; grep -F "Selenium session '" "$out" | sed -E 's/ egress=.*[|]/ |/'
+     echo 'result:'; grep -m1 -ohF "${results[@]}" "$out" || echo 'none in 10 minutes'
+   )
    pause_left
    ```
 
@@ -122,7 +141,8 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
 
 ### Operator: start it
 
-Check step 3 above first. Then, on the VPS, from the root of a checkout that has the script
+**Only for the owner's own account (`--user-id 1`). Never run it for another user.** Check step 3
+above first. Then, on the VPS, from the root of a checkout that has the script
 (`ls scripts/linkedin_manual_signin.py`):
 
 ```bash
@@ -173,14 +193,18 @@ pause on and note it on #3067.
 A short JSON report follows, with the same reason code and no secrets. Above it, the app's own log
 lines name the proxy host, so do not paste the full output anywhere public.
 
-Confirm the save in the log. Log times and file dates are UTC:
+Confirm the save in the log. Log times and file dates are UTC. This prints the matching phrases only:
 
 ```bash
-grep -hE "Selenium session 'Manual Sign-in'|Cookies stored to DB!|Could not persist|Manual sign-in failed" \
-  /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log* | tail -5
+grep -ohE -e ".*Selenium session 'Manual Sign-in'" -e '.*Cookies stored to DB!' \
+  -e '.*Could not persist' -e '.*Manual sign-in failed.*' \
+  /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log* | sort | tail -5
 ```
 
 `Cookies stored to DB!` must come after the `Manual Sign-in` line. Lanes write the same sentence.
+
+**#3067 is public.** Record there only the reason code, the UTC times and the phrase that matched. Never
+paste a log line or terminal output: the app's log lines name the proxy host.
 
 ### Afterwards: does the session last?
 
@@ -196,23 +220,21 @@ send that follow-up, as it would on any other day.
    ```
 
    If it prints `due: 0`, do not lift the pause. Try again before the next hour.
-3. Lift the pause, wait for the first result, and set the pause again. Paste this as one block. It
-   sets the pause again after 10 minutes even if nothing happened:
+3. Let one lane run. This lifts the pause, waits for the first result, and sets the pause again:
 
    ```bash
-   lem "print('pause lifted:', r.resume_automation())"
-   grep -m1 -E "Already logged in!|Not signed in:|circuit breaker OPEN" \
-     < <(timeout 600 tail -n 0 -F /opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log) || echo "no lane signed in within 10 minutes"
-   pause_on
+   let_one_lane_run
    ```
 
-   Check that it ends with `pause set: True`. If it does not, run `pause_on` again. The pause covers
-   every lane, so another lane due in those minutes may run first. Its result counts the same.
-4. Act on the line it printed:
+   Check that it ends with `pause set: True`. If it does not, run `pause_on`. The pause covers every
+   lane and every account, so something other than Follow-ups may run in those minutes.
+4. Read what it printed. The result counts only if at least one session was opened and **every** session
+   line says `user_id=1`. Otherwise it may belong to another account: treat it as no result.
    - `Already logged in!`: the session held. Repeat steps 1 to 3 once, then stop.
    - `Not signed in:` or `circuit breaker OPEN`: LinkedIn refused the session. Stop.
-   - `no lane signed in within 10 minutes`: no result. Repeat from step 2 at a later hour.
-5. Record the results on #3067 and leave the pause on. The owner decides what happens next.
+   - No result: repeat from step 2 at a later hour, three tries at most.
+5. Record the results on #3067, as described above, and leave the pause on. The owner decides what
+   happens next.
 
 **Rollback.** The save replaces the stored session, and the old one is not kept. To replace it again,
 leave the pause on and connect with Option A. To end the new session at LinkedIn too, sign it out
