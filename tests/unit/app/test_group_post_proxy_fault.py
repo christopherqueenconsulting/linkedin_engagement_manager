@@ -47,6 +47,14 @@ def test_proxy_fault_mid_walk_warns_and_quits():
     assert result.startswith("Skipped")
 
 
+def test_rate_limited_at_session_start_warns_not_errors():
+    from cqc_lem.utilities.linkedin.rate_limit import LinkedInRateLimited
+    result, warn, err, _ = _run(profile_exc=LinkedInRateLimited("breaker open"))
+    warn.assert_called_once()
+    err.assert_not_called()
+    assert result.startswith("Skipped — rate limited")
+
+
 def test_other_failures_still_error():
     result, _, err, _ = _run(profile_exc=WebDriverException("unknown error: other"))
     err.assert_called_once()
