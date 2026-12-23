@@ -829,7 +829,8 @@ def capture_follower_stats(self, user_id: int):
             # LinkedIn, and tomorrow's beat retries — a warning that escalates only on recurrence.
             log_warning("Audience capture skipped — proxy tunnel failed", exc=e, user_id=user_id,
                         task_name="capture_follower_stats")
-        else:
+        elif not note_tab_crash(e, task_name="capture_follower_stats", crash_logged_upstream=True,
+                                user_id=user_id):
             log_error("Error getting profile for audience capture", exc=e, user_id=user_id,
                       task_name="capture_follower_stats")
         return f"Failed: {e}"
@@ -862,7 +863,9 @@ def capture_follower_stats(self, user_id: int):
         return (f"Followers: {counts['follower_count'] if counts['follower_count'] is not None else 'unknown'}; "
                 f"profile views: {counts['profile_views'] if counts['profile_views'] is not None else 'unknown'}")
     except Exception as e:
-        log_error("Audience capture error", exc=e, user_id=user_id, task_name="capture_follower_stats")
+        if not note_tab_crash(e, task_name="capture_follower_stats", user_id=user_id):
+            log_error("Audience capture error", exc=e, user_id=user_id,
+                      task_name="capture_follower_stats")
         return f"Audience capture error: {e}"
     finally:
         quit_gracefully(driver)

@@ -195,6 +195,35 @@ class TestCaptureFollowerStatsTask:
         err.assert_not_called()
         warn.assert_called_once()
 
+    def test_tab_crash_at_login_warns_not_errors(self):
+        from selenium.common.exceptions import WebDriverException
+
+        from cqc_lem.app.engagement.posting import capture_follower_stats
+        exc = WebDriverException("Message: tab crashed\n  (Session info: chrome=158.0.8127.36)")
+        with patch(f"{_POST}.get_current_profile", side_effect=exc), \
+             patch(f"{_POST}.log_error") as err:
+            result = capture_follower_stats.run(user_id=1)
+        assert "Failed" in result
+        err.assert_not_called()
+
+    def test_tab_crash_mid_capture_warns_not_errors_and_quits(self):
+        from selenium.common.exceptions import WebDriverException
+
+        from cqc_lem.app.engagement.posting import capture_follower_stats
+        exc = WebDriverException("Message: tab crashed")
+        with patch(f"{_POST}.get_current_profile",
+                   return_value=(MagicMock(), MagicMock(), "e", MagicMock())), \
+             patch(f"{_POST}.get_linkedin_profile_url_by_user_id", return_value="u"), \
+             patch(f"{_POST}.capture_audience_snapshot", side_effect=exc), \
+             patch(f"{_POST}.log_error") as err, \
+             patch("cqc_lem.utilities.selenium_util.log_warning") as warn, \
+             patch(f"{_POST}.quit_gracefully") as quit_:
+            result = capture_follower_stats.run(user_id=1)
+        assert "error" in result.lower()
+        err.assert_not_called()
+        warn.assert_called_once()
+        quit_.assert_called_once()
+
     def test_capture_error_still_quits_the_driver(self):
         from cqc_lem.app.engagement.posting import capture_follower_stats
         with patch(f"{_POST}.get_current_profile",
