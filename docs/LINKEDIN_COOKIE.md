@@ -113,17 +113,20 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
    - Nobody starts the Selenium MCP browser or a live probe. They would share the screen. If one
      appears, the script stops with `debug_node_shared`. If the owner sees a second window, they
      stop typing.
-4. **Set the pause for 4 hours.** On the VPS, in a `tmux` session so a dropped connection cannot
+4. **Set the pause for 7 days.** On the VPS, in a `tmux` session so a dropped connection cannot
    interrupt a step, define these once. The later steps use them:
 
    ```bash
    lem() { (cd /opt/lem && sudo ./scripts/compose.sh exec -T celery_worker python -c "from cqc_lem.utilities.linkedin import rate_limit as r; $1"); }
    pause_left() { lem "print('pause minutes left:', r.automation_pause_remaining() // 60, r.automation_pause_reason())"; }
-   pause_on() { lem "print('pause set:', r.pause_automation(14400, 'manual: #3067 test'))"; pause_left; }
+   pause_on() { lem "print('pause set:', r.pause_automation(7 * 86400, 'manual: #3067 test'))"; pause_left; }
    # Lift the pause until one lane signs in or is refused, for 10 minutes at most. It runs in a
    # subshell, so the EXIT trap sets the pause again when it ends, Ctrl-C included.
    let_one_lane_run() (
      log=/opt/lem/logs/cqc_lem_$(date -u +%Y_%m_%d).log; out=$(mktemp)
+     test -r "$log" || { echo "cannot read $log: pause not touched"; exit 1; }
+     lem "raise SystemExit(not (r.automation_pause_reason() or '').startswith('manual: #3067'))" ||
+       { echo 'the pause in force is not from this procedure: pause not touched'; exit 1; }
      results=(-e 'Already logged in!' -e 'Not signed in:' -e 'circuit breaker OPEN')
      timeout 660 tail -n 0 -F "$log" > "$out" 2>/dev/null & watcher=$!
      trap 'kill $watcher; pause_on; rm -f "$out"' EXIT
@@ -136,8 +139,15 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
    pause_left
    ```
 
-   `pause_on` replaces the pause that is there. If `pause_left` shows more than 240 minutes, skip it.
-   Otherwise run `pause_on` and check that it prints `pause set: True`.
+   `pause_left` prints the minutes left and the reason. If the reason is `deploy`, a deploy is running:
+   wait for it to finish. Otherwise run `pause_on`, which replaces the pause that is there, and check
+   that it prints `pause set: True`.
+
+**A pause ends by itself.** `pause_on` always sets a full 7 days, long enough for the owner to decide
+what happens next. Wherever these steps say "leave the pause on", run `pause_on` once more and give
+the owner the date it ends. Only the owner decides to lift it sooner
+(`lem "print(r.resume_automation())"`). Until then every lane, for every account, stays stopped. Also
+run `pause_on` if the VPS restarts or a step is cut off, because the pause may be off at that moment.
 
 ### Operator: start it
 
@@ -169,8 +179,8 @@ Do not click **Sign in** a second time, log out, use "sign out of all sessions",
 the browser extension, or send the password or a code to anyone. If the first try fails, stop.
 
 **If someone else saw or used the screen:** in LinkedIn, from your usual browser, open Settings, Sign
-in & security, "Where you're signed in" and end the new session, then change your password. Keep the
-pause on and note it on #3067.
+in & security, "Where you're signed in" and end the new session, then change your password. Leave
+the pause on and note it on #3067.
 
 ### Read the result
 
@@ -193,7 +203,7 @@ pause on and note it on #3067.
 A short JSON report follows, with the same reason code and no secrets. Above it, the app's own log
 lines name the proxy host, so do not paste the full output anywhere public.
 
-Confirm the save in the log. Log times and file dates are UTC. This prints the matching phrases only:
+Confirm the save in the log. Log times and file dates are UTC. This leaves out the proxy host:
 
 ```bash
 grep -ohE -e ".*Selenium session 'Manual Sign-in'" -e '.*Cookies stored to DB!' \
@@ -211,7 +221,9 @@ paste a log line or terminal output: the app's log lines name the proxy host.
 This lets one real lane run. Follow-ups starts on the hour, and only when a follow-up is due. It may
 send that follow-up, as it would on any other day.
 
-1. Wait at least 60 minutes. Run `pause_left` to confirm no deploy removed the pause.
+1. Wait at least 60 minutes, then run `pause_left`. If it shows 0 minutes, a deploy removed the pause or
+   Redis cannot be reached. Run `pause_on`, check that it prints `pause set: True`, and start the 60
+   minutes again: a lane may have used the session.
 2. Two or three minutes before the hour, count the follow-ups that are due. Avoid 7 PM Eastern
    standard time, when the UTC log file changes.
 
@@ -219,20 +231,22 @@ send that follow-up, as it would on any other day.
    lem "from datetime import datetime, timezone; from cqc_lem.utilities.db import get_due_followups as g; print('due:', sum(f['user_id'] == 1 for f in g(datetime.now(timezone.utc))))"
    ```
 
-   If it prints `due: 0`, do not lift the pause. Try again before the next hour.
+   If it prints `due: 0`, do not lift the pause. Run `pause_left`, then try again before the next hour.
 3. Let one lane run. This lifts the pause, waits for the first result, and sets the pause again:
 
    ```bash
    let_one_lane_run
    ```
 
-   Check that it ends with `pause set: True`. If it does not, run `pause_on`. The pause covers every
+   It refuses, and leaves the pause alone, if the pause in force was not set by `pause_on` here.
+   Otherwise check that it ends with `pause set: True`. If it does not, run `pause_on`. The pause covers every
    lane and every account, so something other than Follow-ups may run in those minutes.
 4. Read what it printed. The result counts only if at least one session was opened and **every** session
    line says `user_id=1`. Otherwise it may belong to another account: treat it as no result.
    - `Already logged in!`: the session held. Repeat steps 1 to 3 once, then stop.
-   - `Not signed in:` or `circuit breaker OPEN`: LinkedIn refused the session. Stop.
-   - No result: repeat from step 2 at a later hour, three tries at most.
+   - `Not signed in:` or `circuit breaker OPEN`: LinkedIn refused the session. Stop, and leave the pause on.
+   - No result: repeat from step 2 at a later hour, three tries at most. Then stop,
+     and leave the pause on.
 5. Record the results on #3067, as described above, and leave the pause on. The owner decides what
    happens next.
 
