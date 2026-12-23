@@ -93,11 +93,17 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
    sign-in and both lane checks take over two hours.
 3. **Make sure nobody else can see the screen.** The owner types a password on it, and the viewer
    password is public (it is in this repo), so it protects nothing.
-   - The two public hostnames that reach this Chrome are `lemvnc` (the viewer) and `lemgrid` (the Grid
-     hub, see `docker-compose.grid.yml`). The port behind the viewer is bound to loopback
-     (`SELENIUM_GRID_VNC_BIND`, [Selenium Grid](SELENIUM_GRID.md)), and the hostname is documented as
-     behind Cloudflare Access ([Selenium debugging](SELENIUM_DEBUGGING.md)). Who that Access policy
-     lets in is set in Cloudflare, not in this repo: **the owner confirms that only they are on it.** Both must send a stranger to the Cloudflare Access login.
+   - Two public hostnames reach this Chrome, and they are not the same thing:
+
+     | Hostname | What it is | Use it for the sign-in? |
+     |---|---|---|
+     | `lemvnc` | The noVNC screen of the debug node, the one node this script uses ([Selenium Grid](SELENIUM_GRID.md)) | **Yes, use this one.** It shows only that node's screen. |
+     | `lemgrid` | The Selenium Grid console and hub, for every node (`docker-compose.grid.yml`). Its live view of a session shows the same screen. | Only if `lemvnc` does not load. Open the session named `Manual Sign-in` and no other. |
+
+     `lemvnc` is documented as behind Cloudflare Access ([Selenium debugging](SELENIUM_DEBUGGING.md)), and
+     both answered with its login on 2026-12-22. Who the Access policies let in is set in Cloudflare,
+     not in this repo: **the owner confirms that only they are on both.** Both must send a stranger to
+     the Cloudflare Access login.
      Check both, every time:
 
      ```bash
@@ -153,9 +159,23 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
 **What "leave the pause on" means below.** Run `pause_on`. It sets a full 7 days, but **a deploy ends it
 sooner**: the deploy replaces this pause with its own and then lifts it (#3078), and every lane starts
 again. So until the owner decides what happens next, the operator who ran this test stays responsible for
-the pause: after every release window and every `release:now` merge, run `pause_left`, and if it shows
-0 minutes, run `pause_on` and tell the owner that lanes may have run in between. Do the same if the VPS
-restarts or a step is cut off. If the operator cannot keep doing that, they say so to the owner before
+the pause. After every release window and every `release:now` merge:
+
+1. **Wait until the deploy has finished.** Before that, `pause_left` still shows the old pause, and the
+   deploy then removes it. Repeat this until every run for the new version says `completed`:
+
+   ```bash
+   gh run list -R christopherqueenconsulting/linkedin_engagement_manager --workflow build-and-push.yml --limit 3
+   ```
+
+   A release starts a few minutes after its merge and can have two runs, so first check that the new
+   version is listed.
+2. Run `pause_left`. If the reason is `manual: #3067 test`, the pause held. If it is `deploy`, the deploy
+   is still running: wait and check again. If there is no pause, run `pause_on` and tell the owner that
+   lanes may have run in between. If it is anything else, leave it and tell the owner.
+
+Do step 2 as well if the VPS restarts or a step is cut off. After a restart, or in a new terminal, define
+the functions above again first. If the operator cannot keep doing that, they say so to the owner before
 they stop. Only the owner decides to lift the pause (`lem "print(r.resume_automation())"`).
 
 ### Operator: start it
@@ -176,7 +196,8 @@ To end it early, the owner closes the Chrome window in the viewer.
 
 1. Open <https://lemvnc.christopherqueenconsulting.com> and pass the Cloudflare Access login.
 2. Connect with the viewer password from [Selenium debugging](SELENIUM_DEBUGGING.md). You see Chrome on
-   the LinkedIn sign-in page. (Only if that address is unreachable: use the SSH tunnel described there.)
+   the LinkedIn sign-in page. If you see an empty desktop, tell the operator and type nothing. (If the
+   address does not load, use the `lemgrid` session view, or the SSH tunnel described there.)
 3. Type your email and password yourself, in the email and password form. Do not use "Sign in with
    Google" or a passkey. Sign in to the account LEM runs, and no other: the script saves whichever
    account is signed in.

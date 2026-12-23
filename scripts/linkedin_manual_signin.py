@@ -11,6 +11,9 @@ person does the whole sign-in through noVNC. When the feed is really up it calls
 
 Piped over stdin like the live probe, so it runs from a checkout with no deploy.
 
+Chrome is opened with ``headless=False``. `get_docker_driver` defaults to headless, and a headless
+Chrome draws no window, so the person would see only an empty desktop in the viewer.
+
 **The automation pause is deliberately NOT checked.** Lanes must stay stopped while a person signs
 in, so the pause is expected to be ON. This one person-driven session is the only exception to it
 (approved by the owner on 2026-12-22, #3067). The script never sets, clears or shortens the pause.
@@ -237,7 +240,7 @@ def sign_in_and_save(user_id: int, minutes: int) -> None:
         try:
             driver = selenium_util.get_docker_driver(
                 user_id=user_id, session_name=SESSION_NAME, debug_required=True,
-                user_started=True, needs_images=True)
+                user_started=True, needs_images=True, headless=False)
         except selenium_util.DebugNodeUnavailable:
             raise Refused("debug_node_unavailable") from None
         try:

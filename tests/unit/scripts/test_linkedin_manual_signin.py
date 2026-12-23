@@ -119,7 +119,13 @@ def test_success_saves_once_and_closes_the_browser(env, capsys):
 def test_browser_opens_as_a_lane_would_but_pinned_to_the_debug_node(env, capsys):
     run(env, capsys, SIGNED_IN)
     env.open.assert_called_once_with(user_id=1, session_name="Manual Sign-in", debug_required=True,
-                                     user_started=True, needs_images=True)
+                                     user_started=True, needs_images=True, headless=False)
+
+
+def test_chrome_has_a_window_for_the_person_to_use(env, capsys):
+    # get_docker_driver defaults to headless, which left the viewer blank on the first live run.
+    run(env, capsys, SIGNED_IN)
+    assert env.open.call_args.kwargs["headless"] is False
 
 
 @pytest.mark.parametrize("pages, reason", [
