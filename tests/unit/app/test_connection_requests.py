@@ -296,11 +296,16 @@ class TestAutoCheckConnectionRequests:
              patch(f"{_RS}.get_orphaned_connection_requests", return_value=[]), \
              patch(f"{_RS}.get_active_user_ids", return_value=[1]), \
              patch(f"{_RS}.update_connection_request_status") as upd, \
+             patch(f"{_RS}.log_warning") as warn, \
+             patch(f"{_RS}.log_debug") as dbg, \
              patch(f"{_RS}.send_connection_request") as task:
             out = rs.auto_check_connection_requests()
         task.apply_async.assert_not_called()
         upd.assert_not_called()
         assert "No Connection Requests" in out
+        # Expected recurring no-op (#3082): DEBUG, never a warning that escalates to $exception.
+        warn.assert_not_called()
+        assert any("not active/connected" in c.args[0] for c in dbg.call_args_list)
 
     def test_requeues_orphaned(self):
         from cqc_lem.app import run_scheduler as rs

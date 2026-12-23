@@ -559,8 +559,9 @@ def auto_check_connection_requests(self):
     budgets: dict = {}  # user_id -> remaining invites allowed today
     for request_id, user_id in approved:
         if user_id not in active_user_ids:
-            log_warning("Skipping connection request — user not active/connected",
-                        user_id=user_id, task_name="auto_check_connection_requests")
+            # Expected no-op that recurs every scan while rows wait: DEBUG, never a warning.
+            log_debug("Skipping connection request — user not active/connected",
+                      user_id=user_id, task_name="auto_check_connection_requests")
             continue
         if skip_browser_lane(user_id, "auto_check_connection_requests"):
             continue  # left 'approved' — a suggest-only account never sends (issue #2367)
