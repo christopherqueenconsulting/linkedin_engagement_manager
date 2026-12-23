@@ -107,6 +107,8 @@ class TestTheMuteDoesNotLeakIntoOtherTests:
 TELEMETRY_IS_THE_POINT = {
     "scripts/linkedin_live_validation.py":
         "read-only probe piped into celery_worker_selenium; grades PRODUCTION Selenium",
+    "scripts/linkedin_manual_signin.py":
+        "sign-in helper piped into celery_worker_selenium; a failed cookie save is a real fault",
     "scripts/linkedin_post_stats_api_probe.py":
         "token probe piped into celery_worker; answers a question about the live account",
     "scripts/linkedin_version_check.py":
