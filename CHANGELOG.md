@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.239.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.0...v0.239.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **errors:** downgrade LinkedInRateLimited in auto_post_to_group to a warning (closes [#3083](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3083)) ([#3092](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3092)) ([1c026ba](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/1c026baad8484b611d6c3cbab1d641c511c4194a))
+* **errors:** downgrade LinkedInRateLimited in capture_follower_stats to a warning (closes [#3085](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3085)) ([#3088](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3088)) ([274d5cc](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/274d5cc04e6a9f5d9cb0828c4477af6edde20ba2))
+* **errors:** downgrade tab crash in capture_follower_stats to a warning (closes [#3084](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3084)) ([#3089](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3089)) ([2deff9e](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/2deff9e42720ce5da71839b047793f563a864682))
+* **errors:** log inactive-user connection-request skip at DEBUG (closes [#3082](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3082)) ([#3091](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3091)) ([d7ff8b6](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/d7ff8b6211122c90a24daaf34784aff64cbc76c9))
+* **session:** a tab crash during the live profile refresh logs at DEBUG ([#3086](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3086)) ([aa2307e](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/aa2307e8cffc8df5f632a8562cdc1b3537d6a48a))
+* **session:** a tab crash during the live profile refresh logs at DEBUG (closes [#3086](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3086)) ([#3087](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3087)) ([aa2307e](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/aa2307e8cffc8df5f632a8562cdc1b3537d6a48a))
+
 ## [0.239.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.238.3...v0.239.0) (2026-12-22)
 
 
