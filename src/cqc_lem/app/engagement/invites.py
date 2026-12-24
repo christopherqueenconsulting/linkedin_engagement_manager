@@ -1766,6 +1766,13 @@ def invite_to_connect_now(user_id: int, profile_url: str, message: str = None,
             # gets accounts restricted, so this one fails OPEN.
             record_action(user_id, ACTION_INVITE)  # account-level governor (issue #626)
             clear_invite_dialog_misses(user_id)  # the dialog opened; the miss streak starts over
+        elif result == INVITE_NOT_SENT_MESSAGE:
+            # The dialog opened but no Send affordance resolved (#3096): the same dead-selector
+            # shape as a dialog that never opened, so it counts toward the same streak. Without
+            # it the lane re-dispatched the queue into the fault — 15 grouped errors in an hour
+            # for one user, each a ~90 s Chrome session. The error log in
+            # `_submit_connect_invite` stays: this is a lost invite, not a degraded path.
+            record_invite_dialog_miss(user_id)
     finally:
         quit_gracefully(driver)  # Close the driver
 
