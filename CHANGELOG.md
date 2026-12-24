@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.239.3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.2...v0.239.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **errors:** count a Connect dialog with no Send button toward the invite miss streak (closes [#3096](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3096)) ([#3098](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3098)) ([81d9333](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/81d933368c2a5f3e5114f480440eccb228b677da))
+
 ## [0.239.2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.1...v0.239.2) (2026-12-23)
 
 
