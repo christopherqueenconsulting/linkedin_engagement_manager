@@ -55,7 +55,7 @@ _MODULE = '''
 
     def not_a_prompt(text):
         client.embeddings.create(model="lem-embedding", input=text)
-        client.audio.speech.create(model="lem-tts", input=text, voice="x")
+        client.audio.speech.create(model="lem-tts-realtime", input=text, voice="x")
         _complete([])
     '''
 

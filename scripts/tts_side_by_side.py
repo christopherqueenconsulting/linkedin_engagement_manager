@@ -1,16 +1,15 @@
-"""Render ONE fixed tutorial narration through tts-1 and the realtime model, side by side (#2258).
+"""Render ONE fixed tutorial narration through the realtime voice, for a listen (#2258, #3046).
 
-`lem-tts` (tts-1) sunsets 2027-01-06 and its successor is realtime-only, so the swap needs a human
-listen first. This writes `tts-1.mp3` and `realtime.mp3` into one directory and prints each file's
-path, duration, character count and billed USD.
+The tts-1 half of the old side-by-side is gone with the `lem-tts` alias (tts-1 sunsets
+2027-01-06), so this now renders only the realtime voice. It writes `realtime.mp3` into one
+directory and prints the file's path, duration, character count and billed USD.
 
-Read-only towards LEM state: no DB, no publish, no upload. It calls `_tts_openai` and
-`_tts_realtime` directly, so `TUTORIAL_TTS_PROVIDER` is irrelevant.
+Read-only towards LEM state: no DB, no publish, no upload. It calls `_tts_realtime` directly, so
+`TUTORIAL_TTS_PROVIDER` is irrelevant.
 
     poetry run python scripts/tts_side_by_side.py <out_dir>
 
-Exit codes: 0 both rendered, 1 the realtime render failed (the tts-1 file is kept), 2 the tts-1
-render failed, 64 bad usage.
+Exit codes: 0 rendered, 1 the realtime render failed, 64 bad usage.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from cqc_lem.utilities.env_constants import TUTORIAL_MAX_NARRATION_CHARS  # noqa: E402
 from cqc_lem.utilities.marketing import video_tutorials as vt  # noqa: E402
 
-# Fixed on purpose: both engines read the same words, so any difference is the voice.
+# Fixed on purpose: the same words every run, so any difference between runs is the voice.
 SAMPLE_NARRATION = (
     "Welcome to LinkedIn Engagement Manager. In this short tutorial we open the content plan, "
     "review the posts scheduled for this week, and approve one for publishing. First, open the "
@@ -44,7 +43,7 @@ def _line(label: str, path: str, chars: int, usd: float) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Render both voices and report them.
+    """Render the realtime voice and report it.
 
     Args:
         argv: Arguments after the program name; `<out_dir>` is the only one.
@@ -63,14 +62,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     out_dir = args[0]
     os.makedirs(out_dir, exist_ok=True)
     chars = len(SAMPLE_NARRATION)
-
-    tts1_path = os.path.join(out_dir, "tts-1.mp3")
-    try:
-        vt._tts_openai(SAMPLE_NARRATION, tts1_path)
-    except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(f"tts-1 render failed: {exc}\n")
-        return 2
-    sys.stdout.write(_line("tts-1", tts1_path, chars, vt.tts_cost_usd(chars, "openai")))
 
     realtime_path = os.path.join(out_dir, "realtime.mp3")
     try:

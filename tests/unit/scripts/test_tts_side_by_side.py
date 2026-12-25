@@ -1,4 +1,4 @@
-"""Pins `scripts/tts_side_by_side.py` (#2258): both TTS calls mocked, no network."""
+"""Pins `scripts/tts_side_by_side.py` (#2258, #3046): the realtime call mocked, no network."""
 
 import importlib.util
 import pathlib
@@ -19,10 +19,6 @@ def script(monkeypatch):
     return mod
 
 
-def _fake_openai(text, path):
-    pathlib.Path(path).write_bytes(b"a")
-
-
 def _fake_realtime(text, path):
     pathlib.Path(path).write_bytes(b"b")
     return 0.0123
@@ -38,40 +34,27 @@ def test_sample_fits_narration_cap(script):
     assert len(script.SAMPLE_NARRATION) <= script.TUTORIAL_MAX_NARRATION_CHARS
 
 
-def test_renders_both_files_and_reports(script, monkeypatch, tmp_path, capsys):
+def test_renders_the_file_and_reports(script, monkeypatch, tmp_path, capsys):
     calls = []
-
-    def openai(t, p):
-        calls.append(t)
-        _fake_openai(t, p)
 
     def realtime(t, p):
         calls.append(t)
         return _fake_realtime(t, p)
 
-    monkeypatch.setattr(script.vt, "_tts_openai", openai)
     monkeypatch.setattr(script.vt, "_tts_realtime", realtime)
     assert script.main([str(tmp_path / "out")]) == 0
-    assert calls == [script.SAMPLE_NARRATION] * 2
-    assert (tmp_path / "out" / "tts-1.mp3").exists()
+    assert calls == [script.SAMPLE_NARRATION]
     assert (tmp_path / "out" / "realtime.mp3").exists()
     out = capsys.readouterr().out
-    assert "tts-1:" in out and "realtime:" in out
+    assert "realtime:" in out and "tts-1" not in out
     assert "duration=12.5s" in out and f"chars={len(script.SAMPLE_NARRATION)}" in out
     assert "usd=0.012300" in out
 
 
-def test_realtime_failure_keeps_tts1_and_exits_nonzero(script, monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(script.vt, "_tts_openai", _fake_openai)
+def test_realtime_failure_exits_nonzero(script, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(script.vt, "_tts_realtime", _boom("session refused"))
     assert script.main([str(tmp_path)]) == 1
-    assert (tmp_path / "tts-1.mp3").exists()
     assert "session refused" in capsys.readouterr().err
-
-
-def test_tts1_failure_exits_two(script, monkeypatch, tmp_path):
-    monkeypatch.setattr(script.vt, "_tts_openai", _boom("no key"))
-    assert script.main([str(tmp_path)]) == 2
 
 
 def test_bad_usage(script):
@@ -84,7 +67,6 @@ def test_oversize_sample_refused(script, monkeypatch, tmp_path):
 
 
 def test_duration_failure_does_not_hide_render(script, monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(script.vt, "_tts_openai", _fake_openai)
     monkeypatch.setattr(script.vt, "_tts_realtime", _fake_realtime)
     monkeypatch.setattr(script.vt, "audio_duration", _boom("no ffprobe"))
     assert script.main([str(tmp_path)]) == 0
