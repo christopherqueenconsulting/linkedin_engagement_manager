@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.239.4](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.3...v0.239.4) (2026-12-25)
+
+
+### Bug Fixes
+
+* **errors:** downgrade a crashed tab in the catch-up scan to a warning (closes [#3101](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3101)) ([#3102](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3102)) ([6965532](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/6965532cf49589c787648e70680d61442e6ea045))
+
 ## [0.239.3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.2...v0.239.3) (2026-12-24)
 
 
