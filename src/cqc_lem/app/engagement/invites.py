@@ -2065,6 +2065,13 @@ def send_connection_request(self, request_id: int):
                   action_type="invite_connect", task_name="send_connection_request")
         detail = "out of network, Follow only" if out_of_network else "email challenge, see #1836"
         return f"Connection request {request_id} -> failed ({detail})"
+    if terminal and reason == NO_CONNECT_BUTTON_MESSAGE:
+        # Expected no-op (#3100): the profile offers no Connect because the invite is usually
+        # already pending. The ceiling retiring that row is the lane working, not a defect; a real
+        # selector drift is counted by the invite miss streak, which escalates on its own.
+        log_debug(f"Connection request {request_id} exhausted its attempts; giving up: {reason}",
+                  user_id=user_id, action_type="invite_connect", task_name="send_connection_request")
+        return f"Connection request {request_id} -> failed (attempt {attempts}, giving up)"
     if terminal:
         # Escalating on purpose (issue #1814): a target that survives the ceiling has genuinely
         # never been reachable, and the recurrence rule promotes a repeat of this to ERROR — which

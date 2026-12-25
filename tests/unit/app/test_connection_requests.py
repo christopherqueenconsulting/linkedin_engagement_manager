@@ -93,6 +93,30 @@ class TestSendConnectionRequest:
         rec.assert_called_once_with(3, NO_CONNECT_BUTTON_MESSAGE, terminal=False)
         assert "giving up" in out.lower()
 
+    def test_no_connect_exhaustion_is_debug_not_warning(self):
+        # #3100: "No Connect option (may already be pending)" is a target fact, not a defect.
+        from cqc_lem.app.engagement import invites as ra
+        with patch("cqc_lem.utilities.db.get_connection_request", return_value=self._req()), \
+             patch("cqc_lem.utilities.db.count_invites_sent_today", return_value=0), \
+             patch(f"{_INV}.get_engagement_preferences", return_value={"max_invites_per_day": 10}), \
+             patch(f"{_INV}.invite_to_connect_now", return_value=(False, NO_CONNECT_BUTTON_MESSAGE)), \
+             patch("cqc_lem.utilities.db.record_connection_request_attempt", return_value=(True, 3)), \
+             patch(f"{_INV}.log_warning") as warn:
+            out = ra.send_connection_request(3)
+        warn.assert_not_called()
+        assert "giving up" in out.lower()
+
+    def test_other_exhaustion_still_warns(self):
+        from cqc_lem.app.engagement import invites as ra
+        with patch("cqc_lem.utilities.db.get_connection_request", return_value=self._req()), \
+             patch("cqc_lem.utilities.db.count_invites_sent_today", return_value=0), \
+             patch(f"{_INV}.get_engagement_preferences", return_value={"max_invites_per_day": 10}), \
+             patch(f"{_INV}.invite_to_connect_now", return_value=(False, "Some other failure")), \
+             patch("cqc_lem.utilities.db.record_connection_request_attempt", return_value=(True, 3)), \
+             patch(f"{_INV}.log_warning") as warn:
+            ra.send_connection_request(3)
+        warn.assert_called_once()
+
     def test_defers_when_cap_reached(self):
         from cqc_lem.app.engagement import invites as ra
         with patch("cqc_lem.utilities.db.get_connection_request", return_value=self._req()), \
