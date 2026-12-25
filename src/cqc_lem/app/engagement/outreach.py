@@ -5138,6 +5138,9 @@ def automate_catchup_touches(self, user_id: int, max_moments: int = 40, max_draf
             # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
             log_warning("Catch-up scan skipped — proxy failed", exc=e, user_id=user_id,
                         task_name=task_name)
+        elif note_tab_crash(e, task_name=task_name, crash_logged_upstream=True, user_id=user_id,
+                            action_type="catchup"):
+            pass  # renderer died; get_current_profile already warned, next rotation retries
         else:
             log_error("Failed to get profile for catch-up scan", exc=e, user_id=user_id,
                       task_name=task_name)
@@ -5159,6 +5162,8 @@ def automate_catchup_touches(self, user_id: int, max_moments: int = 40, max_draf
         if is_proxy_tunnel_failure(e):
             log_warning("Catch-up scrape skipped — proxy failed", exc=e, user_id=user_id,
                         task_name=task_name)
+        elif note_tab_crash(e, task_name=task_name, user_id=user_id, action_type="catchup"):
+            pass  # renderer died mid-scrape: a warning that escalates only if it recurs
         else:
             log_error("Catch-up scrape failed", exc=e, user_id=user_id, task_name=task_name)
         report["status"] = CATCHUP_STATUS_SCRAPE_FAILED
