@@ -453,6 +453,10 @@ def comment_on_post(self, user_id: int, post_link: str, comment_text: str):
         record_action(user_id, ACTION_COMMENT)
         log_info("Added Comment via Post Button")
         method_result = " | ".join(filter(None, ["Added Comment via Post Button", method_result]))
+    except SessionDeferred:
+        # The login spent this session on a warm-up: release the claim so the re-queued run can use it.
+        release_post_claim(user_id, post_link)
+        raise
     except Exception as e:
         # Nothing posted (login/compose failure) — release the claim so a later run can retry.
         release_post_claim(user_id, post_link)

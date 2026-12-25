@@ -398,7 +398,8 @@ class TestCommentOnPostTaskIdempotency:
         claim.assert_not_called()
         gdw.assert_not_called()
 
-    def test_deferred_session_releases_the_claim(self):
+    @pytest.mark.parametrize("where", ["get_driver_wait_pair", "login_to_linkedin"])
+    def test_deferred_session_releases_the_claim(self, where):
         # #3007: the account is busy, the task re-runs later; a kept claim would make that re-run skip.
         from datetime import datetime, timezone
 
@@ -410,7 +411,10 @@ class TestCommentOnPostTaskIdempotency:
              patch(f"{_FEED}.has_commented_post", return_value=False), \
              patch(f"{_FEED}.claim_post_for_comment", return_value=True), \
              patch(f"{_FEED}.release_post_claim") as release, \
-             patch(f"{_FEED}.get_driver_wait_pair", side_effect=deferred):
+             patch(f"{_FEED}.get_user_password_pair_by_id", return_value=("e@x", "pw")), \
+             patch(f"{_FEED}.quit_gracefully"), \
+             patch(f"{_FEED}.get_driver_wait_pair", return_value=(MagicMock(), MagicMock())), \
+             patch(f"{_FEED}.{where}", side_effect=deferred):
             with pytest.raises(SessionDeferred):
                 ra.comment_on_post.run(user_id=1, post_link="https://x/feed/update/1/",
                                        comment_text="hi")

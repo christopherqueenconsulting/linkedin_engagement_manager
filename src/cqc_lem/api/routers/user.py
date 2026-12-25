@@ -265,6 +265,7 @@ from cqc_lem.utilities.engagement_mode import (
 from cqc_lem.utilities.geocoding import GeocodeError, geocode_city
 from cqc_lem.utilities.group_post_slot import group_skip_undo_open, skip_undo_deadline
 from cqc_lem.utilities.linkedin.helper import load_profile_for_user
+from cqc_lem.utilities.human_pacing import note_cookie_captured
 from cqc_lem.utilities.linkedin.login_latch import clear_login_latch
 from cqc_lem.utilities.linkedin.login_status import get_login_status
 from cqc_lem.utilities.linkedin.member_post_analytics import (
@@ -4848,6 +4849,7 @@ def store_linkedin_cookie_endpoint(request: LinkedInCookieRequest,
     if not store_linkedin_li_at(user_id, li_at, jsessionid=jsessionid):
         raise HTTPException(status_code=500, detail="Could not store LinkedIn session")
     clear_login_latch(user_id, "cookie_saved")  # a new cookie is a new fact (#3008)
+    note_cookie_captured(user_id)  # the next browser session is a warm-up when that rule is on
 
     # The stored LinkedIn password is a decryptable password even after #745 encrypts it, so the
     # approved end state is to stop holding one (design §5.4). Only drop it once the cookie that

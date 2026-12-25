@@ -640,6 +640,23 @@ def list_connection_requests_for_audit() -> Optional[list]:
     except mysql.connector.Error as err:
         log_error("Could not list connection requests for audit", exc=err)
         return None
+def claim_approved_connection_request(request_id: int) -> bool:
+    """Move a request from 'approved' to 'sending'; False when it is no longer approved.
+
+    Conditional, so a request its author cancelled or edited after it was listed is never sent.
+    """
+    try:
+        with db_cursor(commit=True) as cursor:
+            cursor.execute(
+                "UPDATE connection_requests SET status = %s, failure_reason = NULL "
+                "WHERE id = %s AND status = %s",
+                (str(ConnectionRequestStatus.SENDING), request_id, str(ConnectionRequestStatus.APPROVED)))
+            return cursor.rowcount == 1
+    except mysql.connector.Error as err:
+        log_error(f"Could not claim connection request {request_id}", exc=err)
+        return False
+
+
 def update_connection_request_status(request_id: int, status: "ConnectionRequestStatus",
                                      failure_reason: str = None,
                                      count_attempt: bool = False) -> bool:

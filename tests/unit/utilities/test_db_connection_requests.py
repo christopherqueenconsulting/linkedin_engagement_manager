@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 
+import mysql.connector
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -82,6 +83,20 @@ class TestConnectionRequestDb:
             from cqc_lem.utilities.db import ConnectionRequestStatus, update_connection_request_status
             assert update_connection_request_status(7, ConnectionRequestStatus.SENT) is True
         assert "UPDATE connection_requests SET status" in cur.execute.call_args[0][0]
+
+    def test_claim_takes_only_a_row_that_is_still_approved(self, fake_cursor):
+        conn, cur = fake_cursor(lastrowid=7)
+        with patch("cqc_lem.platform.db.connection.get_db_connection", return_value=conn):
+            from cqc_lem.utilities.db import claim_approved_connection_request
+            cur.rowcount = 1
+            assert claim_approved_connection_request(7) is True
+            cur.rowcount = 0
+            assert claim_approved_connection_request(7) is False
+            cur.execute.side_effect = mysql.connector.Error("down")
+            assert claim_approved_connection_request(7) is False
+        sql, params = cur.execute.call_args[0]
+        assert "WHERE id = %s AND status = %s" in sql
+        assert params == ("sending", 7, "approved")
 
     def test_update_status_counts_the_attempt_only_when_asked(self, fake_cursor):
         # Issue #2658: a SENT row read attempts = 0; only a real dispatch passes count_attempt.
