@@ -41,3 +41,9 @@ def test_other_failures_still_error():
     _, warn, err = _run(WebDriverException("unknown error: other"))
     err.assert_called_once()
     warn.assert_not_called()
+
+
+def test_tab_crash_at_session_start_does_not_error():
+    _, warn, err = _run(WebDriverException("tab crashed\n  (Session info: chrome=158.0.8127.36)"))
+    err.assert_not_called()
+    warn.assert_not_called()  # note_tab_crash logs via selenium_util's own logger

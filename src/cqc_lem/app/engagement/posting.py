@@ -1510,6 +1510,9 @@ def sweep_reply_comments(self, user_id: int, sweep_slot: int = 0, attempt: int =
             # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
             log_warning("Reply sweep skipped — proxy failed", exc=e, user_id=user_id,
                         task_name="sweep_reply_comments")
+        elif note_tab_crash(e, task_name="sweep_reply_comments", crash_logged_upstream=True,
+                            user_id=user_id):
+            pass  # renderer died at session start; get_current_profile already warned, next sweep retries
         else:
             log_error("Error starting reply sweep", exc=e, user_id=user_id,
                       task_name="sweep_reply_comments")
