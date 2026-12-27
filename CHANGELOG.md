@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.239.5](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.4...v0.239.5) (2026-12-27)
+
+
+### Bug Fixes
+
+* **errors:** downgrade a crashed tab at reply-sweep start to a warning (closes [#3105](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3105)) ([#3108](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3108)) ([176d8b6](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/176d8b6daf0a169f01ffacf51c687ed44900f2c0))
+* **errors:** skip an unreadable group post quietly instead of warning (closes [#3106](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3106)) ([#3107](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3107)) ([8f14701](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/8f147012d168f53d45d84316e83848ede90d08a6))
+
 ## [0.239.4](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.3...v0.239.4) (2026-12-25)
 
 
