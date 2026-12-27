@@ -69,6 +69,7 @@ from cqc_lem.domain.models import FeedRunContext
 from cqc_lem.utilities import golden_hour as _golden
 from cqc_lem.utilities.ai import story_bank as _story_bank
 from cqc_lem.utilities.ai.ai_helper import (
+    _has_readable_post_body,
     choose_post_reaction,
     generate_ai_response,
     generate_group_post,
@@ -2691,6 +2692,13 @@ def _engage_card(ctx: FeedRunContext, card, key: str, content: str, author: str,
     """
     driver, wait, user_id = ctx.driver, ctx.wait, ctx.user_id
     prefs, my_profile = ctx.prefs, ctx.my_profile
+    if is_group_feed and not _has_readable_post_body(content):
+        # Group feeds carry image-only and link-only posts as a matter of course, so an unreadable
+        # body there is an expected no-op, not the scraper defect `generate_ai_response` warns on
+        # for the home feed (issue #3106). Before the claim: nothing was spent, the card re-reads.
+        log_debug("Group post has no readable body — skipped", user_id=user_id, post_id=key,
+                  action_type="comment")
+        return False
     if not claim_post_for_comment(user_id, key):
         return False
 
