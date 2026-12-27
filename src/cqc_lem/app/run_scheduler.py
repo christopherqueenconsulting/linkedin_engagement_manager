@@ -27,6 +27,7 @@ from cqc_lem.app.engagement.invites import (
     automate_invites_to_company_page_for_user,
     clean_stale_invites,
     send_connection_request,
+    send_connection_request_batch,
 )
 from cqc_lem.app.engagement.outreach import (
     CATCHUP_PHASE_SCAN,
@@ -127,7 +128,7 @@ from cqc_lem.utilities.env_constants import (
     NEWSLETTER_COVER_REMINDER_LEAD_HOURS,
     SELENIUM_KEEP_VIDEOS_X_DAYS,
 )
-from cqc_lem.utilities.flags import OCCASION_NATIVE_PUBLISH, flag_enabled
+from cqc_lem.utilities.flags import INVITE_SESSION_BATCH, OCCASION_NATIVE_PUBLISH, flag_enabled
 from cqc_lem.utilities.human_pacing import (
     ACTION_INVITE,
     PACE_RESPONSIVE,
@@ -580,6 +581,14 @@ def auto_check_connection_requests(self):
                                                  caps=engagement_caps_from_prefs(prefs))
         if budgets[user_id] <= 0:
             continue  # daily budget already spent for this user — leave the rest 'approved' for tomorrow
+        if flag_enabled(INVITE_SESSION_BATCH, user_id):
+            # One session for several invites. The rows stay 'approved' (the batch claims each as it
+            # gets to it), so the once-per-user lock can drop a repeat dispatch without losing any.
+            budgets[user_id] = 0
+            send_connection_request_batch.apply_async(kwargs={'user_id': user_id},
+                                                      countdown=_bounded_jitter())
+            dispatched += 1
+            continue
         budgets[user_id] -= 1
         # Mark 'sending' so it isn't re-dispatched on the next scan, then send. The countdown spreads
         # the day's invites instead of firing the whole approved batch on one 5-minute beat tick.

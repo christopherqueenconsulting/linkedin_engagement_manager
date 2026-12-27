@@ -58,6 +58,7 @@ index and the `CLAUDE.md` row that points at it, or the pointer becomes a dead e
 ## Engagement automation
 
 - ★ [Engagement automation internals](engagement-automation.md) — the full posture for every lane row in `CLAUDE.md`'s engagement table
+- [Session rotation and browser plan](session-rotation-and-browser-plan.md) — the browser-session budget, seeded spacing, warm-up rule and persistent-profile decision, all off by default
 - [Automation cooldown & pause](AUTOMATION_COOLDOWN.md) — the 429 circuit breaker's escalation and the operator kill-switch
 - [Event-driven reply notifications](REPLY_NOTIFICATIONS.md) — the forwarded-email reply path and its modes
 - [LinkedIn re-index playbook](linkedin-reindex-playbook.md) — what to do when LinkedIn stops surfacing the account's posts

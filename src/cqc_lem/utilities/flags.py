@@ -87,6 +87,7 @@ WEEKLY_REPORT = "weekly-report-enabled"
 COMMENT_CANDIDATE_CRAWL = "comment-candidate-crawl-enabled"
 IMPACT_REPORT = "impact-report-enabled"
 COMMENT_RAMP = "comment-ramp-enabled"
+INVITE_SESSION_BATCH = "invite-session-batch-enabled"
 PROFILE_AUDIT = "profile-audit-enabled"
 MCP_SERVER = "mcp-server-enabled"
 MCP_SERVER_WRITES = "mcp-server-writes"
@@ -153,6 +154,16 @@ FLAGS: Dict[str, FlagSpec] = {
                          "(issue #2647, Phase 5). Steps up only on healthy reply rate, no demotion "
                          "hold, no 429 in 7 days and an ok tripwire; steps down on a breach. "
                          "Lifts the brand's comment ceiling. OFF by default."),
+        ),
+        FlagSpec(
+            key=INVITE_SESSION_BATCH,
+            env_var="INVITE_SESSION_BATCH_ENABLED",
+            default=False,
+            owner="engagement",
+            description=("Send a user's approved connection requests a few at a time through one "
+                         "browser session instead of one session per invite (#3067). Changes how "
+                         "many sessions the invites take, never how many invites go out. OFF by "
+                         "default."),
         ),
         FlagSpec(
             key=COMMENT_CANDIDATE_CRAWL,

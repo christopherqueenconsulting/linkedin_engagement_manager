@@ -17,6 +17,7 @@ back-off, a dedup skip, a daily cap, a walk's own time budget, a deploy ending t
 `no_op` or `landed`, by whether anything landed.
 """
 
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Optional
 
@@ -24,17 +25,33 @@ from celery import Task
 
 from cqc_lem.utilities.ai_spend_cap import DailyAICapReached
 from cqc_lem.utilities.engagement_window import SessionDeferred
+from cqc_lem.utilities.human_pacing import (
+    BUDGET_REASON_DAY,
+    BUDGET_REASON_GAP,
+    BUDGET_REASON_HOUR,
+    BUDGET_REASON_START,
+    BUDGET_REASON_WARMUP,
+    claim_deferral,
+)
 from cqc_lem.utilities.linkedin.rate_limit import (
     begin_egress_task_scope,
     egress_unreachable_in_task,
     end_egress_task_scope,
 )
-from cqc_lem.utilities.logger import log_debug, log_warning
+from cqc_lem.utilities.logger import log_debug, log_info, log_warning
 from cqc_lem.utilities.proxy import PROXY_REQUIRED_SKIP_MESSAGE, ProxyRequired
 
 BUSY_DEFERRAL_REASON = "account_session_busy"  # `selenium_util._take_account_session_lock`
+# Neither a busy account nor a spent session budget is guaranteed to clear by its eta, so both are
+# bounded. Unbounded, each beat would add one more waiting copy of a lane the budget cannot fit.
+BUDGET_DEFERRAL_REASONS = frozenset({BUDGET_REASON_HOUR, BUDGET_REASON_DAY, BUDGET_REASON_GAP,
+                                     BUDGET_REASON_START, BUDGET_REASON_WARMUP})
 BUSY_DEFERRALS_HEADER = "lem_busy_deferrals"
 MAX_BUSY_DEFERRALS = 5
+# Arguments that say WHICH item a dropped run was for. Never message or comment text.
+_DROPPED_ITEM_KEYS = ("signal_id", "post_link", "profile_url", "dm_id", "request_id", "touch_id",
+                      "edition_id", "post_id", "group_id")
+MAX_BUDGET_DEFERRALS = 24  # each wait is at most about an hour, so this is roughly one day
 
 
 class TaskOutcome(str, Enum):
@@ -136,6 +153,13 @@ class DailyCapAwareTask(Task):
         except (TypeError, ValueError):
             return 0
 
+    @staticmethod
+    def _budget_eta(eta: datetime) -> datetime:
+        """`eta` kept inside the broker's visibility timeout, past which an eta task runs twice (#3032)."""
+        from cqc_lem.app.celeryconfig import visibility_timeout
+        longest = datetime.now(timezone.utc) + timedelta(seconds=max(60, visibility_timeout - 15 * 60))
+        return min(eta, longest)
+
     def _requeue_deferred(self, exc: SessionDeferred, args: Any, kwargs: Any) -> str:
         """Re-run this task at the next session window, so an out-of-window run is deferred, never dropped (#2628).
 
@@ -143,11 +167,24 @@ class DailyCapAwareTask(Task):
         a success.
         """
         headers: dict[str, Any] = {}
-        if exc.reason == BUSY_DEFERRAL_REASON:
+        over_budget = exc.reason in BUDGET_DEFERRAL_REASONS
+        eta = self._budget_eta(exc.eta) if over_budget else exc.eta
+        if over_budget and not claim_deferral(exc.user_id, getattr(self, "name", ""), args, kwargs, eta):
+            log_debug("Deferred task dropped: the same run is already waiting for a session",
+                      user_id=exc.user_id, task_name=getattr(self, "name", None))
+            return lane_result(TaskOutcome.NO_OP, "Dropped: the same run is already waiting for a session")
+        if exc.reason == BUSY_DEFERRAL_REASON or over_budget:
             # A busy account is not a window: nothing guarantees it frees up, and this re-queue
             # sits outside QueueOnce, so an unbounded one looped 92 sessions into a 429 (#3031).
             count = self._busy_deferrals() + 1
-            if count > MAX_BUSY_DEFERRALS:
+            if over_budget and count > MAX_BUDGET_DEFERRALS:
+                # INFO: demand above the budget is what the budget is for, not a defect.
+                item = ", ".join(f"{k}={kwargs[k]}" for k in _DROPPED_ITEM_KEYS if kwargs.get(k))
+                log_info(f"Task dropped: no browser session left in the account's budget ({item or 'no item'})",
+                         user_id=exc.user_id, task_name=getattr(self, "name", None))
+                return lane_result(TaskOutcome.NO_OP,
+                                   f"Dropped: session budget spent after {MAX_BUDGET_DEFERRALS} deferrals")
+            if not over_budget and count > MAX_BUSY_DEFERRALS:
                 log_warning("Task dropped after repeated account-busy deferrals", user_id=exc.user_id,
                             task_name=getattr(self, "name", None), deferrals=MAX_BUSY_DEFERRALS)
                 return lane_result(TaskOutcome.NO_OP,
@@ -157,12 +194,12 @@ class DailyCapAwareTask(Task):
             # Celery's own apply_async, NOT self.apply_async: a QueueOnce task still holds its dedup
             # lock while running, and a graceful rejection returns quietly, which would drop the run.
             extra = {"headers": headers} if headers else {}
-            Task.apply_async(self, args=args, kwargs=kwargs, eta=exc.eta, **extra)
+            Task.apply_async(self, args=args, kwargs=kwargs, eta=eta, **extra)
         except Exception as requeue_error:
             raise exc from requeue_error
         log_debug("Task deferred to the next session window", user_id=exc.user_id,
                   task_name=getattr(self, "name", None))
-        return lane_result(TaskOutcome.NO_OP, f"Deferred to the next session window: {exc.eta.isoformat()}")
+        return lane_result(TaskOutcome.NO_OP, f"Deferred to the next session window: {eta.isoformat()}")
 
 
 EGRESS_FAILED_PREFIX = "Egress unreachable"

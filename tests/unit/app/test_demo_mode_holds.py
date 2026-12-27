@@ -149,3 +149,33 @@ def test_control_off_the_dm_reaches_the_browser(monkeypatch):
             outreach.send_scheduled_dm(3)
     driver.assert_called_once()
     upd.assert_not_called()
+
+
+def test_a_deferred_catchup_touch_gives_the_claim_back():
+    """A kept claim would make the re-queued run mark the touch `sent` having sent nothing."""
+    from datetime import datetime, timezone
+
+    from cqc_lem.app.engagement import outreach
+    from cqc_lem.utilities.engagement_window import SessionDeferred
+    touch = {"id": 5, "user_id": 1, "profile_url": "https://www.linkedin.com/in/jane",
+             "person_name": "Jane Doe", "event_type": "job_change", "message": "Congrats Jane!",
+             "status": "sending", "event_period": "2026-10"}
+    prefs = {"max_catchup_touches_per_day": 5, "max_dms_per_day": 10,
+             "min_catchup_contact_interval_days": 0, "max_catchup_touches_per_contact_days": 0}
+    deferred = SessionDeferred(1, "Private DM", "session_budget_gap", datetime.now(timezone.utc))
+    with patch(f"{_OUT}.get_catchup_touch", return_value=touch), \
+         patch(f"{_OUT}.skip_browser_lane", return_value=None), \
+         patch(f"{_OUT}.get_engagement_preferences", return_value=prefs), \
+         patch(f"{_OUT}.max_catchup_touches_allowed", return_value=5), \
+         patch(f"{_OUT}.count_catchup_touches_sent_today", return_value=0), \
+         patch(f"{_OUT}.count_dms_sent_today", return_value=0), \
+         patch(f"{_OUT}._catchup_contact_cooldown_active", return_value=False), \
+         patch(f"{_OUT}._catchup_contact_cap_reached", return_value=False), \
+         patch(f"{_OUT}.claim_catchup_send_attempt", return_value=True), \
+         patch(f"{_OUT}.release_catchup_send_attempt") as release, \
+         patch(f"{_OUT}.send_dm_now", side_effect=deferred), \
+         patch(f"{_OUT}.update_catchup_touch_status") as upd, \
+         pytest.raises(SessionDeferred):
+        outreach.send_catchup_touch.run(touch_id=5)
+    release.assert_called_once_with(1, "https://www.linkedin.com/in/jane", "job_change", "2026-10")
+    upd.assert_not_called()

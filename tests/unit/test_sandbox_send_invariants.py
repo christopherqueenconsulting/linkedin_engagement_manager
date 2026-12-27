@@ -349,7 +349,8 @@ _DRY_RUN_LANES = [
     ("app/engagement/outreach.py", "send_scheduled_dm_batch"),
     ("app/engagement/outreach.py", "send_catchup_touch"),
     ("app/engagement/outreach.py", "_send_lead_response"),
-    ("app/engagement/invites.py", "send_connection_request"),
+    ("app/engagement/invites.py", "_send_connection_request"),
+    ("app/engagement/invites.py", "send_connection_request_batch"),
     ("app/engagement/posting.py", "post_to_linkedin"),
 ]
 
@@ -530,6 +531,7 @@ def _discover_tasks() -> dict[str, tuple[str, ast.AST]]:
 # to call a gate below, so this is a pointer, not an exemption.
 _DELEGATES = {
     "send_lead_response": "_send_lead_response",
+    "send_connection_request": "_send_connection_request",
 }
 
 # Tasks with NO LinkedIn action of their own: content or media generation, analytics and cost jobs,

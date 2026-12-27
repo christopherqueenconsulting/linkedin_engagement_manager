@@ -500,6 +500,14 @@ EVENTS = {spec.event: spec for spec in (
     )),
     EventSpec("pre_post_engagement", (prop("post_id"), prop("user_id"), label("status"))),
     EventSpec("session_window_shadow", (prop("user_id"), label("reason"), label("lane"), label("window"))),
+    # ONE browser session at its first login, or one the session budget deferred. Only emitted while
+    # SESSION_BUDGET_MODE is shadow or enforce. A None count means the cookie's age is not known.
+    EventSpec("browser_session", (
+        prop("user_id"), label("outcome"), label("lane"), label("mode"), label("budget_reason"),
+        label("browser_mode"), count("sessions_last_hour"), count("sessions_last_day"),
+        prop("minutes_since_last_session"), count_or_none("sessions_since_cookie"),
+        prop("minutes_since_cookie"),
+    )),
     # ONE proactive connection-request dispatch, whatever it did (issue #1813). `result` says
     # sent / failed / deferred and `reason` says which door it went out of, both `label()` so a
     # tile can filter and break down on them. `attempts` is the denominator that makes a run of
@@ -1735,6 +1743,11 @@ def track_session_window_shadow(user_id: Optional[int], reason: str, lane: str, 
     """Emit one session the window gate would have deferred (issue #2628, shadow mode only)."""
     _emit(EVENTS["session_window_shadow"],
           {"user_id": user_id, "reason": reason, "lane": lane, "window": window}, {})
+
+
+def track_browser_session(user_id: Optional[int], outcome: str, context: dict) -> None:
+    """Emit one browser session's outcome with the account's recent session history (#3067)."""
+    _emit(EVENTS["browser_session"], {**context, "user_id": user_id, "outcome": outcome}, {})
 
 
 def track_company_page_invite_run(user_id: Optional[int], report: Optional[dict] = None,
