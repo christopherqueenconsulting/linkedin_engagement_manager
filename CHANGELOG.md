@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.240.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.5...v0.240.0) (2026-12-27)
+
+
+### Features
+
+* **sessions:** browser-session budget, seeded spacing, warm-up rule and invite batching (off by default) ([#3079](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3079)) ([29c43c8](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/29c43c82b288824208727ce06634ce29a240dabb))
+
 ## [0.239.5](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.4...v0.239.5) (2026-12-27)
 
 
