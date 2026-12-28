@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.241.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.241.0...v0.241.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **engagement:** add role/label fallback locators for invite Send and DM composer ([#3117](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3117)) ([25cb277](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/25cb27710705e72977abb49520a5430d011d61ce))
+
 ## [0.241.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.240.0...v0.241.0) (2026-12-28)
 
 
