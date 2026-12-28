@@ -8174,6 +8174,7 @@ _CLEAN_JAR_FORM_POLLS = 6
 _CLEAN_JAR_FORM_POLL_SECONDS = 1
 _EMAIL_LIKE = re.compile(r"[\w.+%-]{1,64}@[\w-]{1,255}\.[\w.-]{1,255}")
 _LONG_TOKEN_LIKE = re.compile(r"[A-Za-z0-9_\-+/=.:%]{24,}")
+_LONG_ID_LIKE = re.compile(r"\d{8,}")
 _IPV4_LIKE = re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{1,5})?\b")
 _IPV6_LIKE = re.compile(r"\b[0-9A-Fa-f]{0,4}:[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]{1,35}\b")
 _HOST_PORT_LIKE = re.compile(r"\b[\w.-]{1,255}:\d{2,5}\b")
@@ -8226,7 +8227,7 @@ def mask_page_path(url: Optional[str]) -> str:
     parts = [p for p in (urlparse(url or "").path or "/").split("/") if p]
     if parts and parts[0] == "in":
         parts = ["in", "[redacted]"] if len(parts) > 1 else ["in"]
-    kept = [_LONG_TOKEN_LIKE.sub("[token]", p) for p in parts[:2]]
+    kept = [_LONG_ID_LIKE.sub("[id]", _LONG_TOKEN_LIKE.sub("[token]", p)) for p in parts[:2]]
     return "/" + "/".join(kept) + ("/..." if len(parts) > 2 else "")
 
 
@@ -8486,6 +8487,24 @@ def probe_clean_jar(driver, stored_cookies: Optional[list], sleep: Callable = ti
     return graded({"control": control, "clean_jar": jar, "attribution": attribution}, state, verdict)
 
 
+# Exception class name -> (reason, detail, action) for a bare-browser open that must not traceback.
+_CLEAN_JAR_OPEN_REFUSALS = {
+    "DebugNodeUnavailable": (
+        "debug_node_unavailable",
+        "the watchable debug node is busy, absent or not registered",
+        "the watchable node is busy or absent; re-run later rather than spending a slot the "
+        "engagement lanes need"),
+    "SessionDeferred": (
+        "session_deferred",
+        "another session holds this account, or the session window is closed",
+        "wait for the other session or the next window, then re-run"),
+    "ProxyRequired": (
+        "proxy_required",
+        "no usable per-user proxy, so no browser was opened",
+        "fix the user's saved proxy first; re-running alone will not help"),
+}
+
+
 def open_clean_jar_session(get_driver_wait_pair: Callable, user_id: int, require_debug_node: bool):
     """Open a BARE browser for the clean-jar probe, pinned like `open_probe_session` pins its own.
 
@@ -8505,15 +8524,15 @@ def open_clean_jar_session(get_driver_wait_pair: Callable, user_id: int, require
         kwargs["debug_required"] = True
     try:
         driver, _wait = get_driver_wait_pair(**kwargs)
-    except Exception as e:
-        if type(e).__name__ != "DebugNodeUnavailable":
+    except BaseException as e:
+        # BaseException: SessionDeferred and ProxyRequired do not derive from Exception.
+        refusal = _CLEAN_JAR_OPEN_REFUSALS.get(type(e).__name__)
+        if refusal is None:
             raise
-        raise ProbeRefused({
-            "refused": True, "reason": "debug_node_unavailable", "wait_seconds": 0,
-            # Fixed text: the exception's own message names the node host and port.
-            "detail": "the watchable debug node is busy, absent or not registered",
-            "action": "the watchable node is busy or absent; re-run later rather than spending a "
-                      "slot the engagement lanes need"}) from e
+        reason, detail, action = refusal
+        # Fixed text: the exception's own message can name a node or proxy host and port.
+        raise ProbeRefused({"refused": True, "reason": reason, "wait_seconds": 0,
+                            "detail": detail, "action": action}) from e
     return driver, {"debug_node_pin": "required" if require_debug_node else "best-effort",
                     "debug_node_pin_supported": supported, "login": "none (bare browser)"}
 

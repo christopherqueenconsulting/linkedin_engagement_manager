@@ -523,6 +523,23 @@ class TestOpenCleanJarSession:
             llv.open_clean_jar_session(pair, 1, require_debug_node=True)
         assert refused.value.refusal["reason"] == "debug_node_unavailable"
 
+    @pytest.mark.parametrize("name,reason", [("SessionDeferred", "session_deferred"),
+                                             ("ProxyRequired", "proxy_required")])
+    def test_a_deferred_or_proxyless_open_is_a_refusal(self, name, reason):
+        error = type(name, (BaseException,), {})
+
+        def pair(session_name, user_id, debug, debug_required=False):
+            raise error("proxy.internal:8080")
+
+        with pytest.raises(llv.ProbeRefused) as refused:
+            llv.open_clean_jar_session(pair, 1, require_debug_node=True)
+        assert refused.value.refusal["reason"] == reason
+        assert "proxy.internal" not in str(refused.value.refusal)
+
+    def test_a_long_numeric_id_in_the_path_is_masked(self):
+        url = "https://www.linkedin.com/posts/7212345678901234567"
+        assert llv.mask_page_path(url) == "/posts/[id]"
+
     def test_any_other_driver_failure_surfaces(self):
         def pair(session_name, user_id, debug, debug_required=False):
             raise RuntimeError("grid down")
