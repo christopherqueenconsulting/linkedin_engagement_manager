@@ -1222,7 +1222,7 @@ def _add_connect_note(driver, wait, message: str, user_id: int) -> bool:
         else:
             # Not the quota case: the dialog proven open moments ago no longer shows either of its
             # controls. This is DEBUG too, because the invite it costs us is the ONE thing
-            # _submit_connect_invite is about to log as an error — warning here would file a second
+            # _submit_connect_invite is about to log as a warning — warning here would file a second
             # grouped issue for that same lost invite, which is exactly what #1038 fixed.
             log_debug("Connect dialog is no longer showing its own controls; attaching no note",
                       user_id=user_id, action_type="invite_connect")
@@ -1279,7 +1279,7 @@ _SEND_INVITE_XPATHS = ('//button[contains(@aria-label,"Send invitation")]',
 
 def _submit_connect_invite(driver, wait, user_id: int, with_note: bool) -> bool:
     """Click Send on the open Connect dialog. False only when NEITHER Send affordance is clickable,
-    which loses the invite outright — that one stays an error (issue #573).
+    which loses the invite outright — logged as a warning that escalates on repeat (#3112).
 
     A `StaleElementReferenceException` is a DIFFERENT failure than a missing button: the dialog's
     own animation (or the note step just before this) can swap the Send button's DOM node out from
@@ -1329,11 +1329,13 @@ def _submit_connect_invite(driver, wait, user_id: int, with_note: bool) -> bool:
             last_error = e
             break
 
-    # exc= is what turns this into a fingerprinted PostHog issue (the loop that filed #573); an
-    # exc-less log_error only reaches Logs, so the one failure we deliberately keep as an error
-    # would never page anyone.
-    log_error("Failed to send the connection request (no Send button on the open Connect dialog)",
-              exc=last_error, user_id=user_id, action_type="invite_connect")
+    # A WARNING, not an error (#3112): the caller counts this toward the miss streak, whose hold
+    # is the brake (#3096), and the FAILURE row it writes is the record of the lost invite. An
+    # ERROR with exc= filed a grouped TimeoutException per lost invite even while the hold was
+    # doing its job. A run of them that outlasts the hold still escalates (once is a warning,
+    # repeatedly is a defect).
+    log_warning("Failed to send the connection request (no Send button on the open Connect dialog)",
+                exc=last_error, user_id=user_id, action_type="invite_connect")
     return False
 
 
@@ -1787,7 +1789,7 @@ def invite_to_connect_now(user_id: int, profile_url: str, message: str = None,
             # shape as a dialog that never opened, so it counts toward the same streak. Without
             # it the lane re-dispatched the queue into the fault — 15 grouped errors in an hour
             # for one user, each a ~90 s Chrome session. The error log in
-            # `_submit_connect_invite` stays: this is a lost invite, not a degraded path.
+            # `_submit_connect_invite` is a warning (#3112) that escalates on repeat.
             record_invite_dialog_miss(user_id)
     finally:
         if session is None:

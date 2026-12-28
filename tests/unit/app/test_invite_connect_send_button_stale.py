@@ -48,14 +48,14 @@ class TestSendButtonStaleElementRetry:
                                                   "found in the current frame")
 
         with patch(f"{_INV}.click_element_wait_retry", side_effect=click) as mock_click, \
-             patch(f"{_INV}.log_error") as log_error:
+             patch(f"{_INV}.log_warning") as log_warning:
             sent = ra._submit_connect_invite(MagicMock(), MagicMock(), user_id=1, with_note=False)
 
         assert sent is False
         # 2 attempts per label x 2 labels — the retry budget is bounded, never unbounded.
         assert mock_click.call_count == 4
-        log_error.assert_called_once()
-        assert isinstance(log_error.call_args.kwargs.get("exc"), StaleElementReferenceException)
+        log_warning.assert_called_once()
+        assert isinstance(log_warning.call_args.kwargs.get("exc"), StaleElementReferenceException)
 
     def test_a_wrong_label_miss_still_falls_through_to_the_other_xpath_without_retrying(self):
         """A non-stale miss (e.g. the wrong Send label for this dialog state) keeps the existing
@@ -67,9 +67,9 @@ class TestSendButtonStaleElementRetry:
             raise Exception(f"no element for {xpath}")
 
         with patch(f"{_INV}.click_element_wait_retry", side_effect=click) as mock_click, \
-             patch(f"{_INV}.log_error") as log_error:
+             patch(f"{_INV}.log_warning") as log_warning:
             sent = ra._submit_connect_invite(MagicMock(), MagicMock(), user_id=1, with_note=False)
 
         assert sent is False
         assert mock_click.call_count == 2  # one attempt per label, no stale-retry budget spent
-        log_error.assert_called_once()
+        log_warning.assert_called_once()
