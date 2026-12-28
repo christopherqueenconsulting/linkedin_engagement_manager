@@ -67,6 +67,122 @@ its line keeps the `cd` and the wrapper keeps the caller's cwd.
 |---|---|---|
 | `0 3 * * *` | `cd /opt/lem && ./scripts/backup.sh >> logs/backup.log 2>&1` | deployed tag — `/opt/lem` **is** the checkout `deploy.sh` moves to each release tag |
 
+## `LEM_NO_PUSH=1`: a job user with no GitHub credential
+
+Off by default. It lets the `deploy` user run `weekly_model_check.sh` and
+`weekly_linkedin_version_check.sh` without pushing. Nothing is pushed, no PR or issue is opened, and
+the media benchmark loop is skipped.
+
+**Set up, after the release that carries this is deployed** (an older tag ignores `LEM_NO_PUSH`):
+
+1. Give `deploy` its own clone, `/home/deploy/cron-runner/repo`, owned by `deploy`. Never give
+   `deploy` write access to a `.git` that another user runs git in (hooks and config there run as
+   that user).
+
+   ```sh
+   sudo -u deploy git clone https://github.com/christopherqueenconsulting/linkedin_engagement_manager.git /home/deploy/cron-runner/repo
+   ```
+
+2. Give `deploy` a Python with the project and dev dependencies (the version check runs pytest):
+   `sudo -u deploy bash -c 'cd /home/deploy/cron-runner/repo && poetry install'`, then put its
+   `bin/python` path (`poetry env info -p`) in `LEM_PYTHON`.
+3. `deploy` needs `docker`, read and write on `/opt/lem/.env` and `/opt/lem/.litellm/config.yaml`
+   (and their directories, for the backups), and a state directory the PR opener can read and clean:
+   `/home/deploy/weekly-checks`.
+4. Back up and edit the crontab (`sudo crontab -u deploy -l > deploy-crontab.bak`, then
+   `sudo crontab -u deploy -e`), replacing `<python>`:
+
+   ```
+   0 9 * * 0 LEM_NO_PUSH=1 LEM_NO_SUDO=1 LEM_PYTHON=<python> MODEL_CHECK_DIR=/home/deploy/weekly-checks CRON_PIN_LOG=/home/deploy/weekly-checks/pin.log /home/deploy/cron-runner/repo/scripts/run_at_deployed_tag.sh scripts/weekly_model_check.sh
+   30 9 * * 0 LEM_NO_PUSH=1 LEM_NO_SUDO=1 LEM_PYTHON=<python> LI_VERSION_CHECK_DIR=/home/deploy/weekly-checks CRON_PIN_LOG=/home/deploy/weekly-checks/pin.log /home/deploy/cron-runner/repo/scripts/run_at_deployed_tag.sh scripts/weekly_linkedin_version_check.sh
+   ```
+
+5. Prove the `deploy` setup before touching `lem`. Each command must succeed:
+
+   ```bash
+   sudo -u deploy <python> -m pytest --version
+   sudo -u deploy test -w /opt/lem/.env && sudo -u deploy test -w /opt/lem/.litellm/config.yaml && echo writable
+   sudo -u deploy env DRY_RUN=1 LEM_NO_PUSH=1 LEM_NO_SUDO=1 LEM_PYTHON=<python> LI_VERSION_CHECK_DIR=/home/deploy/weekly-checks CRON_PIN_LOG=/home/deploy/weekly-checks/pin.log /home/deploy/cron-runner/repo/scripts/run_at_deployed_tag.sh scripts/weekly_linkedin_version_check.sh
+   sudo tail -n 20 /home/deploy/weekly-checks/pin.log /home/deploy/weekly-checks/li_version_check.log
+   ```
+
+   `pin.log` must name the deployed tag with no `ERROR`, and `li_version_check.log` must end with a
+   `done` line or `nothing to do`. A wrapper failure sends no email, so do not skip this.
+6. As `lem`, back up the crontab (`crontab -l > lem-crontab.bak`), then remove the same two jobs from
+   it so they do not run twice.
+
+Each saved file is also named in an alert email. They are in `/home/deploy/weekly-checks/findings/`:
+
+| File | What it is |
+|---|---|
+| `auto-<name>-<UTC>.patch` | the commit the PR would have carried, for branch `auto/<name>` |
+| `model-issues-<UTC>.json`, `provider-issues-<UTC>.json` | the plan to file issues from |
+
+**Who and when:** the operator with a GitHub credential reads that directory after each Sunday run.
+A model-swap patch must be merged before the next release, because `deploy.sh` resets `.litellm`
+and would bring the retired model back.
+
+**Both file kinds are untrusted input**: the job user can write them, and you act with a credential.
+
+**Opening the PR.** In your own checkout, apply first and check what was actually committed. Run the
+first block, then check, then run the second block only if every check passed.
+
+```bash
+git fetch origin \
+  && git switch -C <branch> origin/main \
+  && git am <patch> \
+  && git rev-list --count origin/main..HEAD \
+  && git log --format=fuller origin/main..HEAD \
+  && git diff --no-renames --name-only origin/main..HEAD \
+  && git diff origin/main..HEAD
+```
+
+Checks, all required:
+
+- The count is `1`.
+- The message is the job's own title and `Opened by scripts/weekly_...` text, nothing more. The
+  message and author come from the untrusted patch and `--fill` publishes them: do not push if it
+  holds issue-closing keywords, `BREAKING CHANGE`, `Release-As` or extra trailers.
+- The diff changes no file mode, and every file is one of: `.env.example`,
+  `src/cqc_lem/utilities/env_constants.py`, `.litellm/config.yaml`, `.litellm/model_upgrades.yaml`,
+  `.litellm/ollama_catalog_snapshot.json`, `.litellm/provider_models_snapshot.json`,
+  `.litellm/model_prices_snapshot.json`, `tests/unit/fixtures/ollama/tags.json`, or under
+  `docs/model-benchmarks/`. Any other file: do not push. Keep the patch and check the `deploy`
+  account and its crontab.
+
+```bash
+git push -u origin <branch> && gh pr create --base main --fill
+```
+
+If the push is rejected because an old `origin/<branch>` exists, run `gh pr list --head <branch>`.
+With no open PR on it: `git push --force-with-lease -u origin <branch>`, then create the PR.
+
+| Case | Do |
+|---|---|
+| `git am` fails on `auto/model-upgrade` or `auto/li-api-version` | Keep the patch: the live box is already changed, so no later run writes it again. `git am --abort`, then `git am --3way <patch>`, or make the change by hand in a PR. Delete the patch only after that PR merges |
+| `git am` fails on any other branch | `git am --abort`, delete the patch; the next run rebuilds it from the repo |
+| The change is already on `main` (`git am` says so, or the diff is empty) | `git am --abort`, delete the patch |
+| Several patches for one branch | For `auto/model-benchmark` and `auto/media-benchmark` each is its own report: apply each. Otherwise apply the newest (by the UTC in the name) and delete the older ones once its PR merges |
+| A release shipped before a model-swap patch merged | `grep -n '<retired model>' /opt/lem/.litellm/config.yaml`; if it is back, run the command below |
+
+```bash
+sudo -u deploy env LEM_NO_PUSH=1 LEM_NO_SUDO=1 LEM_PYTHON=<python> MODEL_CHECK_DIR=/home/deploy/weekly-checks CRON_PIN_LOG=/home/deploy/weekly-checks/pin.log /home/deploy/cron-runner/repo/scripts/run_at_deployed_tag.sh scripts/weekly_model_check.sh
+```
+
+**Filing from a plan.** Read every title and body first, and file nothing that is not a
+model-catalog or provider finding: filed issues are labelled `agent:ready` under your name.
+
+```bash
+python -m json.tool <file>
+python scripts/model_health_check.py --file-issues --plan-file <file>            # model-issues-*
+python scripts/model_health_check.py --file-provider-issues --plan-file <file>   # provider-issues-*
+```
+
+Delete each file once it is handled.
+
+**Rollback:** remove the two lines from the `deploy` crontab (or restore `deploy-crontab.bak`) and
+put them back on `lem` without `LEM_NO_PUSH`.
+
 ## Install (owner, once)
 
 ```sh
