@@ -150,6 +150,7 @@ from cqc_lem.utilities.engagement_mode import (
     sandbox_dry_run,
     skip_browser_lane,
 )
+from cqc_lem.utilities.engagement_window import SessionDeferred
 from cqc_lem.utilities.env_constants import LI_API_VERSION
 from cqc_lem.utilities.flags import OCCASION_NATIVE_PUBLISH, flag_enabled
 from cqc_lem.utilities.golden_hour import _record_golden_hour_report, _reply_outcome
@@ -814,7 +815,12 @@ def capture_follower_stats(self, user_id: int):
                                                                   session_name="Audience Stats",
                                                                   measurement_only=True)
     except Exception as e:
-        if isinstance(e, TimeoutException):
+        if isinstance(e, LinkedInRateLimited):
+            # Known self-clearing back-off (429 breaker, pause, challenge cooldown) — tomorrow's
+            # beat retries, so a warning that escalates only on recurrence, not a fresh ERROR.
+            log_warning("Audience capture skipped — LinkedIn rate-limited", exc=e, user_id=user_id,
+                        task_name="capture_follower_stats")
+        elif isinstance(e, TimeoutException):
             # Login form never rendered; `get_current_profile` already warned where it happened
             # (#1908/#1919). Re-reporting here would file the same event twice — DEBUG (#2865).
             log_debug("Audience capture could not start — login selector never resolved",
@@ -824,7 +830,8 @@ def capture_follower_stats(self, user_id: int):
             # LinkedIn, and tomorrow's beat retries — a warning that escalates only on recurrence.
             log_warning("Audience capture skipped — proxy tunnel failed", exc=e, user_id=user_id,
                         task_name="capture_follower_stats")
-        else:
+        elif not note_tab_crash(e, task_name="capture_follower_stats", crash_logged_upstream=True,
+                                user_id=user_id):
             log_error("Error getting profile for audience capture", exc=e, user_id=user_id,
                       task_name="capture_follower_stats")
         return f"Failed: {e}"
@@ -857,7 +864,9 @@ def capture_follower_stats(self, user_id: int):
         return (f"Followers: {counts['follower_count'] if counts['follower_count'] is not None else 'unknown'}; "
                 f"profile views: {counts['profile_views'] if counts['profile_views'] is not None else 'unknown'}")
     except Exception as e:
-        log_error("Audience capture error", exc=e, user_id=user_id, task_name="capture_follower_stats")
+        if not note_tab_crash(e, task_name="capture_follower_stats", user_id=user_id):
+            log_error("Audience capture error", exc=e, user_id=user_id,
+                      task_name="capture_follower_stats")
         return f"Audience capture error: {e}"
     finally:
         quit_gracefully(driver)
@@ -1502,6 +1511,9 @@ def sweep_reply_comments(self, user_id: int, sweep_slot: int = 0, attempt: int =
             # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
             log_warning("Reply sweep skipped — proxy failed", exc=e, user_id=user_id,
                         task_name="sweep_reply_comments")
+        elif note_tab_crash(e, task_name="sweep_reply_comments", crash_logged_upstream=True,
+                            user_id=user_id):
+            pass  # renderer died at session start; get_current_profile already warned, next sweep retries
         else:
             log_error("Error starting reply sweep", exc=e, user_id=user_id,
                       task_name="sweep_reply_comments")
@@ -3349,6 +3361,12 @@ def auto_publish_occasion_post(self, user_id: int, post_id: int):
     try:
         driver, wait, user_email, my_profile = get_current_profile(
             user_id=user_id, session_name="Occasion Post")
+    except SessionDeferred:
+        # No composer was opened and the task base re-queues this run: un-claim the row, or the
+        # re-run would find it 'scheduled' and skip it.
+        update_db_post_status(post_id, PostStatus.APPROVED)
+        release_run_lock(lock_name, lock_token)
+        raise
     except DemoModeError:
         # DEMO_MODE (#2372) refused before a browser opened. Released to 'approved' (the branch
         # below), the dispatcher would re-run it every beat for a day and publish it once demo mode

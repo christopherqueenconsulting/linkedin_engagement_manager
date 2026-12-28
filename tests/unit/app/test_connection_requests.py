@@ -28,7 +28,7 @@ class TestSendConnectionRequest:
              patch("cqc_lem.utilities.db.update_connection_request_status") as upd, \
              patch("cqc_lem.utilities.db.record_connection_request_attempt") as rec:
             out = ra.send_connection_request(3)
-        send.assert_called_once_with(1, "https://x/in/jane", "hi jane", recipient_email=None)
+        send.assert_called_once_with(1, "https://x/in/jane", "hi jane", recipient_email=None, session=None)
         from cqc_lem.utilities.db import ConnectionRequestStatus
         upd.assert_called_once_with(3, ConnectionRequestStatus.SENT, count_attempt=True)
         rec.assert_not_called()  # a sent invite is terminal already, no attempt bookkeeping needed
@@ -47,7 +47,7 @@ class TestSendConnectionRequest:
              patch("cqc_lem.utilities.db.record_connection_request_attempt"):
             ra.send_connection_request(3)
         send.assert_called_once_with(1, "https://x/in/jane", "hi jane",
-                                     recipient_email="jane@example.com")
+                                     recipient_email="jane@example.com", session=None)
 
     def test_email_verification_required_goes_terminal_without_burning_attempts(self):
         # Class C (#1836) — a target fact, not selector drift: terminal on the FIRST occurrence,
@@ -296,11 +296,16 @@ class TestAutoCheckConnectionRequests:
              patch(f"{_RS}.get_orphaned_connection_requests", return_value=[]), \
              patch(f"{_RS}.get_active_user_ids", return_value=[1]), \
              patch(f"{_RS}.update_connection_request_status") as upd, \
+             patch(f"{_RS}.log_warning") as warn, \
+             patch(f"{_RS}.log_debug") as dbg, \
              patch(f"{_RS}.send_connection_request") as task:
             out = rs.auto_check_connection_requests()
         task.apply_async.assert_not_called()
         upd.assert_not_called()
         assert "No Connection Requests" in out
+        # Expected recurring no-op (#3082): DEBUG, never a warning that escalates to $exception.
+        warn.assert_not_called()
+        assert any("not active/connected" in c.args[0] for c in dbg.call_args_list)
 
     def test_requeues_orphaned(self):
         from cqc_lem.app import run_scheduler as rs

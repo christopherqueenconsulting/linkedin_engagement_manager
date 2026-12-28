@@ -86,6 +86,13 @@ class TestProfileRefreshLoginTimeoutLogsOnce:
         warn.assert_not_called()
         assert any("login timed out" in c.args[0] for c in dbg.call_args_list)
 
+    def test_tab_crash_is_debug(self):
+        from selenium.common.exceptions import WebDriverException
+
+        dbg, warn = self._run(WebDriverException("Message: tab crashed"))
+        warn.assert_not_called()
+        assert any("tab crashed" in c.args[0] for c in dbg.call_args_list)
+
     def test_other_failure_still_warns(self):
         _dbg, warn = self._run(RuntimeError("boom"))
         warn.assert_called_once()

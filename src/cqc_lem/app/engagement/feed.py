@@ -69,6 +69,7 @@ from cqc_lem.domain.models import FeedRunContext
 from cqc_lem.utilities import golden_hour as _golden
 from cqc_lem.utilities.ai import story_bank as _story_bank
 from cqc_lem.utilities.ai.ai_helper import (
+    _has_readable_post_body,
     choose_post_reaction,
     generate_ai_response,
     generate_group_post,
@@ -453,6 +454,10 @@ def comment_on_post(self, user_id: int, post_link: str, comment_text: str):
         record_action(user_id, ACTION_COMMENT)
         log_info("Added Comment via Post Button")
         method_result = " | ".join(filter(None, ["Added Comment via Post Button", method_result]))
+    except SessionDeferred:
+        # The login spent this session on a warm-up: release the claim so the re-queued run can use it.
+        release_post_claim(user_id, post_link)
+        raise
     except Exception as e:
         # Nothing posted (login/compose failure) — release the claim so a later run can retry.
         release_post_claim(user_id, post_link)
@@ -2691,6 +2696,13 @@ def _engage_card(ctx: FeedRunContext, card, key: str, content: str, author: str,
     """
     driver, wait, user_id = ctx.driver, ctx.wait, ctx.user_id
     prefs, my_profile = ctx.prefs, ctx.my_profile
+    if is_group_feed and not _has_readable_post_body(content):
+        # Group feeds carry image-only and link-only posts as a matter of course, so an unreadable
+        # body there is an expected no-op, not the scraper defect `generate_ai_response` warns on
+        # for the home feed (issue #3106). Before the claim: nothing was spent, the card re-reads.
+        log_debug("Group post has no readable body — skipped", user_id=user_id, post_id=key,
+                  action_type="comment")
+        return False
     if not claim_post_for_comment(user_id, key):
         return False
 
@@ -5028,6 +5040,12 @@ def auto_post_to_group(self, user_id: int, group_id: str, group_name: str = None
         # dead with images blocked.
         driver, wait, user_email, my_profile = get_current_profile(user_id=user_id, session_name="Group Post",
                                                                     needs_images=True)
+    except LinkedInRateLimited as e:
+        # A known, self-clearing back-off (429 breaker, pause, cooldown): an expected skip, not a
+        # fresh failure — it fell into the generic branch below and filed a `$exception` (#3083).
+        log_warning("Group post skipped — LinkedIn rate-limited or cooling down", exc=e,
+                    user_id=user_id, task_name="auto_post_to_group")
+        return f"Skipped — rate limited: {e}"
     except Exception as e:
         if is_proxy_tunnel_failure(e):
             # The user's proxy could not carry the navigation (#2587, #3023): transient, nothing

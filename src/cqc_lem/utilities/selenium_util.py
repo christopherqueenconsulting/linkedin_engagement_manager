@@ -1591,6 +1591,37 @@ def _refuse_while_backed_off(user_id: Optional[int], session_name: str) -> None:
             f"LinkedIn 429 circuit breaker open — not starting '{session_name}' for ~{cooldown}s.")
 
 
+def _admit_to_session_budget(user_id: Optional[int], session_name: str,
+                             exempt: bool = False) -> Optional[dict]:
+    """Ask the pacing engine whether this session may open; None when the budget is off.
+
+    Runs under the account's session lock and before Chrome starts, so a deferral costs nothing.
+    `exempt` sessions (the user asked, or the read-only probe) are counted but never deferred.
+
+    Raises:
+        SessionDeferred: `SESSION_BUDGET_MODE=enforce` and the account has no session to spend now.
+    """
+    if user_id is None:
+        return None
+    from cqc_lem.utilities.human_pacing import admit_session
+    admitted = admit_session(user_id, session_name, user_started=exempt)
+    if admitted is None:
+        return None
+    decision, context = admitted
+    context = {**context, "user_id": user_id, "exempt": exempt}
+    if decision.allowed:
+        return context
+    if context["mode"] == "enforce":
+        from cqc_lem.utilities.engagement_window import SessionDeferred
+        from cqc_lem.utilities.observability import track_browser_session
+        log_info(f"Session budget: deferring '{session_name}' ({decision.reason})", user_id=user_id)
+        track_browser_session(user_id, "deferred", context)
+        raise SessionDeferred(user_id, session_name, decision.reason,
+                              datetime.fromtimestamp(decision.retry_at, timezone.utc))
+    log_info(f"Session budget shadow: would defer '{session_name}' ({decision.reason})", user_id=user_id)
+    return context
+
+
 def get_driver_wait_pair(headless=False, session_name: str = "ChromeTests", max_retry=3, coordinates: dict = None,
                          user_id: int = None, debug: bool = None, debug_required: bool = False,
                          needs_images: bool = False, user_started: bool = False):
@@ -1616,6 +1647,8 @@ def get_driver_wait_pair(headless=False, session_name: str = "ChromeTests", max_
     account_lock = _take_account_session_lock(user_id, session_name)
     driver = None
     try:
+        budget_context = _admit_to_session_budget(user_id, session_name,
+                                                  exempt=user_started or debug_required)
         # Create the driver. Passing user_id applies that user's geo/timezone/locale spoofing.
         for attempt in range(max_retry):
             try:
@@ -1648,6 +1681,8 @@ def get_driver_wait_pair(headless=False, session_name: str = "ChromeTests", max_
         raise
 
     _release_lock_on_quit(driver, account_lock)
+    if budget_context is not None:
+        driver.lem_session_context = budget_context  # read once, by the session's first login
 
     log_info("Window handle found. Returning driver and wait pair.")
 

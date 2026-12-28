@@ -225,6 +225,7 @@ from cqc_lem.utilities.engagement_mode import (
 )
 from cqc_lem.utilities.engagement_window import (
     PRE_POST_TASK_VIEWER,
+    SessionDeferred,
     claim_pre_post_lane,
     claim_profile_viewer_touch,
 )
@@ -5138,6 +5139,9 @@ def automate_catchup_touches(self, user_id: int, max_moments: int = 40, max_draf
             # LinkedIn, so one escalating warning rather than a `$exception` per occurrence.
             log_warning("Catch-up scan skipped — proxy failed", exc=e, user_id=user_id,
                         task_name=task_name)
+        elif note_tab_crash(e, task_name=task_name, crash_logged_upstream=True, user_id=user_id,
+                            action_type="catchup"):
+            pass  # renderer died; get_current_profile already warned, next rotation retries
         else:
             log_error("Failed to get profile for catch-up scan", exc=e, user_id=user_id,
                       task_name=task_name)
@@ -5159,6 +5163,8 @@ def automate_catchup_touches(self, user_id: int, max_moments: int = 40, max_draf
         if is_proxy_tunnel_failure(e):
             log_warning("Catch-up scrape skipped — proxy failed", exc=e, user_id=user_id,
                         task_name=task_name)
+        elif note_tab_crash(e, task_name=task_name, user_id=user_id, action_type="catchup"):
+            pass  # renderer died mid-scrape: a warning that escalates only if it recurs
         else:
             log_error("Catch-up scrape failed", exc=e, user_id=user_id, task_name=task_name)
         report["status"] = CATCHUP_STATUS_SCRAPE_FAILED
@@ -5324,6 +5330,11 @@ def send_catchup_touch(self, touch_id: int):
         update_catchup_touch_status(touch_id, CatchupTouchStatus.APPROVED)
         _report(CATCHUP_STATUS_THROTTLED, user_id)
         return f"Catch-up touch {touch_id} deferred (LinkedIn throttled)"
+    except SessionDeferred:
+        # Nothing was sent and the task base re-queues this run: give the claim back, or that run
+        # would lose it and mark this touch `sent`.
+        release_catchup_send_attempt(user_id, touch["profile_url"], touch["event_type"], event_period)
+        raise
     except DemoModeError:
         # DEMO_MODE (#2372) refused before a browser opened, so nothing was sent: give the claim
         # back (or a later attempt would mark this touch `sent` having sent nothing) and hold the

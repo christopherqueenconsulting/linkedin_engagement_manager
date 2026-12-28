@@ -157,6 +157,24 @@ def _load_consumer_snapshot() -> Dict[str, List[str]]:
     return data if isinstance(data, dict) else {}
 
 
+def _pause_for_deploy(seconds: int) -> None:
+    """Pause dispatch for the deploy WITHOUT replacing a pause that is not ours (issue #3078).
+
+    `pause_automation` overwrites the key's value and TTL, so a manual or breaker pause would lose
+    its reason and remaining time — and `end_maintenance` would then see reason `deploy` and lift it.
+    A foreign pause is left untouched, so `end_maintenance` finds a non-deploy reason and keeps it.
+    A deploy pause already running is only ever extended, never shortened.
+    """
+    reason = automation_pause_reason()
+    if reason is not None and reason != MAINTENANCE_REASON:
+        log_info(f"Deploy left the existing '{reason}' pause in place "
+                 f"({automation_pause_remaining()}s left)")
+        return
+    if reason == MAINTENANCE_REASON and automation_pause_remaining() >= seconds:
+        return
+    pause_automation(seconds, MAINTENANCE_REASON)
+
+
 def begin_maintenance(pause_seconds: int = DEFAULT_PAUSE_SECONDS,
                       queues: Optional[Iterable[str]] = None) -> bool:
     """Pause dispatch and stop every worker from reserving new messages.
@@ -174,7 +192,7 @@ def begin_maintenance(pause_seconds: int = DEFAULT_PAUSE_SECONDS,
         except Exception as e:
             log_warning("Could not set the maintenance flag", exc=e)
 
-    pause_automation(seconds, MAINTENANCE_REASON)
+    _pause_for_deploy(seconds)
 
     # Cancel each worker's OWN queues only, and remember the pairs: broadcasting add_consumer on
     # resume would otherwise make e.g. the main worker consume a Selenium lane and break lane

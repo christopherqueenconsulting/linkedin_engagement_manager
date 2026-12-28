@@ -1061,6 +1061,14 @@ experiments are later phases.
 - Owner action: run shadow for 7 days or more, then `SESSION_WINDOW_MODE=enforce`. Rollback:
   `off`.
 
+## Browser-session budget (`utilities/human_pacing.py`)
+
+`SESSION_BUDGET_MODE=off|shadow|enforce` (default off) bounds how many browser sessions an account
+opens per hour and per day and spaces them with seeded gaps. `get_driver_wait_pair` asks
+`admit_session` under the account's session lock, before Chrome starts; an over-budget session raises
+`SessionDeferred`. The warm-up rule, the invite batch, the browser-profile decision and the rollout
+order are in `docs/session-rotation-and-browser-plan.md`.
+
 ## Human pacing (`utilities/human_pacing.py`, issue #626)
 
 The ONE place cadence is decided.

@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.240.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.5...v0.240.0) (2026-12-27)
+
+
+### Features
+
+* **sessions:** browser-session budget, seeded spacing, warm-up rule and invite batching (off by default) ([#3079](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3079)) ([29c43c8](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/29c43c82b288824208727ce06634ce29a240dabb))
+
+## [0.239.5](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.4...v0.239.5) (2026-12-27)
+
+
+### Bug Fixes
+
+* **errors:** downgrade a crashed tab at reply-sweep start to a warning (closes [#3105](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3105)) ([#3108](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3108)) ([176d8b6](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/176d8b6daf0a169f01ffacf51c687ed44900f2c0))
+* **errors:** skip an unreadable group post quietly instead of warning (closes [#3106](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3106)) ([#3107](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3107)) ([8f14701](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/8f147012d168f53d45d84316e83848ede90d08a6))
+
+## [0.239.4](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.3...v0.239.4) (2026-12-25)
+
+
+### Bug Fixes
+
+* **errors:** downgrade a crashed tab in the catch-up scan to a warning (closes [#3101](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3101)) ([#3102](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3102)) ([6965532](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/6965532cf49589c787648e70680d61442e6ea045))
+
+## [0.239.3](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.2...v0.239.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **errors:** count a Connect dialog with no Send button toward the invite miss streak (closes [#3096](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3096)) ([#3098](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3098)) ([81d9333](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/81d933368c2a5f3e5114f480440eccb228b677da))
+
+## [0.239.2](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.1...v0.239.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **maintenance:** deploy no longer overwrites a manual automation pause (closes [#3078](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3078)) ([#3093](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3093)) ([e702153](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/e702153449022e00d34f72ef22025cf988a9a013))
+
+## [0.239.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.0...v0.239.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **errors:** downgrade LinkedInRateLimited in auto_post_to_group to a warning (closes [#3083](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3083)) ([#3092](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3092)) ([1c026ba](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/1c026baad8484b611d6c3cbab1d641c511c4194a))
+* **errors:** downgrade LinkedInRateLimited in capture_follower_stats to a warning (closes [#3085](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3085)) ([#3088](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3088)) ([274d5cc](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/274d5cc04e6a9f5d9cb0828c4477af6edde20ba2))
+* **errors:** downgrade tab crash in capture_follower_stats to a warning (closes [#3084](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3084)) ([#3089](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3089)) ([2deff9e](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/2deff9e42720ce5da71839b047793f563a864682))
+* **errors:** log inactive-user connection-request skip at DEBUG (closes [#3082](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3082)) ([#3091](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3091)) ([d7ff8b6](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/d7ff8b6211122c90a24daaf34784aff64cbc76c9))
+* **session:** a tab crash during the live profile refresh logs at DEBUG ([#3086](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3086)) ([aa2307e](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/aa2307e8cffc8df5f632a8562cdc1b3537d6a48a))
+* **session:** a tab crash during the live profile refresh logs at DEBUG (closes [#3086](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3086)) ([#3087](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3087)) ([aa2307e](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/aa2307e8cffc8df5f632a8562cdc1b3537d6a48a))
+
 ## [0.239.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.238.3...v0.239.0) (2026-12-22)
 
 

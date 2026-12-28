@@ -697,10 +697,10 @@ class TestTheDialogIsFoundAcrossAShadowBoundary:
         dismiss = self._control("Dismiss")
         with patch(f"{_INV}.click_element_wait_retry", side_effect=Exception("not in light DOM")), \
              patch(f"{_INV}.find_deep_elements", return_value=[dismiss]), \
-             patch(f"{_INV}.log_error") as log_error:
+             patch(f"{_INV}.log_warning") as log_warning:
             assert ra._submit_connect_invite(MagicMock(), MagicMock(), 1, with_note=False) is False
         dismiss.click.assert_not_called()
-        log_error.assert_called_once()
+        log_warning.assert_called_once()
 
     def test_the_preferred_send_label_follows_whether_a_note_was_attached(self):
         from cqc_lem.app.engagement import invites as ra

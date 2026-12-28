@@ -110,7 +110,8 @@ class TestBeginMaintenance:
             "selenium-se_engage-worker@b": [{"name": "se_engage"}],
         }
         from cqc_lem.utilities import maintenance
-        with patch(f"{_MOD}.pause_automation", return_value=True) as pause:
+        with patch(f"{_MOD}.automation_pause_reason", return_value=None), \
+                patch(f"{_MOD}.pause_automation", return_value=True) as pause:
             assert maintenance.begin_maintenance(pause_seconds=600) is True
 
         pause.assert_called_once_with(600, maintenance.MAINTENANCE_REASON)
@@ -176,6 +177,89 @@ class TestBeginMaintenance:
         from cqc_lem.utilities.maintenance import begin_maintenance
         with patch(f"{_MOD}.pause_automation", return_value=True):
             assert begin_maintenance(pause_seconds=60) is False
+
+
+class _DictRedis:
+    """Minimal stateful Redis: set/get/delete/ttl, recording the expiry given."""
+
+    def __init__(self):
+        self.data = {}
+        self.ttls = {}
+
+    def set(self, key, value, ex=None):
+        self.data[key] = value.encode() if isinstance(value, str) else value
+        self.ttls[key] = ex
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def delete(self, *keys):
+        for k in keys:
+            self.data.pop(k, None)
+            self.ttls.pop(k, None)
+
+    def ttl(self, key):
+        return self.ttls.get(key, -2) if key in self.data else -2
+
+
+@pytest.fixture
+def stateful_redis():
+    client = _DictRedis()
+    with patch(f"{_MOD}._redis_client", return_value=client), \
+            patch("cqc_lem.utilities.linkedin.rate_limit._redis_client", return_value=client):
+        yield client
+
+
+class TestDeployDoesNotClobberManualPause:
+    """Issue #3078: begin_maintenance must not replace a pause it does not own."""
+
+    @staticmethod
+    def _key():
+        from cqc_lem.utilities.linkedin import rate_limit
+        return rate_limit._PAUSE_KEY
+
+    def test_manual_pause_survives_begin_and_end(self, stateful_redis, fake_control):
+        from cqc_lem.utilities import maintenance
+        from cqc_lem.utilities.linkedin.rate_limit import pause_automation
+        key = self._key()
+        pause_automation(12 * 3600, "manual: holding after 429s")
+        maintenance.begin_maintenance(pause_seconds=1800)
+        assert stateful_redis.data[key] == b"manual: holding after 429s"
+        assert abs(stateful_redis.ttls[key] - 12 * 3600) <= 1
+        assert maintenance.end_maintenance() is False
+        assert stateful_redis.data[key] == b"manual: holding after 429s"
+        assert abs(stateful_redis.ttls[key] - 12 * 3600) <= 1
+
+    def test_clean_deploy_pauses_then_clears(self, stateful_redis, fake_control):
+        from cqc_lem.utilities import maintenance
+        key = self._key()
+        maintenance.begin_maintenance(pause_seconds=1800)
+        assert stateful_redis.data[key] == b"deploy"
+        assert stateful_redis.ttls[key] == 1800
+        assert maintenance.end_maintenance() is True
+        assert key not in stateful_redis.data
+
+    def test_deploy_pause_is_extended_never_shortened(self, stateful_redis, fake_control):
+        from cqc_lem.utilities import maintenance
+        from cqc_lem.utilities.linkedin.rate_limit import pause_automation
+        key = self._key()
+        pause_automation(600, "deploy")
+        maintenance.begin_maintenance(pause_seconds=1800)
+        assert stateful_redis.ttls[key] == 1800
+        stateful_redis.ttls[key] = 3000
+        maintenance.begin_maintenance(pause_seconds=1800)
+        assert stateful_redis.ttls[key] == 3000
+        assert maintenance.end_maintenance() is True
+        assert key not in stateful_redis.data
+
+    def test_logs_info_when_leaving_manual_pause(self, stateful_redis, fake_control):
+        from cqc_lem.utilities import maintenance
+        from cqc_lem.utilities.linkedin.rate_limit import pause_automation
+        pause_automation(3600, "manual")
+        with patch(f"{_MOD}.log_info") as info:
+            maintenance.begin_maintenance(pause_seconds=1800)
+        assert any("left the existing 'manual' pause" in str(c.args[0])
+                   for c in info.call_args_list)
 
 
 class TestDrainWorkers:

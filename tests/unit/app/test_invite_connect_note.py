@@ -197,8 +197,8 @@ class TestNoteIsBestEffort:
         from cqc_lem.utilities.db import INVITE_NOT_SENT_MESSAGE
         r = _invite(found=set(), message="hi jane")
         assert r.sent is False and r.reason == INVITE_NOT_SENT_MESSAGE
-        r.log_warning.assert_not_called()
-        r.log_error.assert_called_once()  # exactly one signal for the one lost invite
+        r.log_error.assert_not_called()
+        r.log_warning.assert_called_once()  # exactly one signal for the one lost invite
         assert any("no longer showing its own controls" in m for m in _messages(r.log_debug))
 
     def test_a_note_that_cannot_be_typed_still_sends_the_invite(self):
@@ -271,6 +271,6 @@ class TestSendFailureIsStillAnError:
         r.record_action.assert_not_called()  # nothing was sent, so nothing is spent
         # Both Send labels are tried before giving up — the dialog can be in either state.
         assert _clicked(r.click)[-2:] == [_SEND_XPATH, _SEND_BARE_XPATH]
-        r.log_error.assert_called_once()
-        # exc= is what makes it a fingerprinted PostHog issue rather than a log line nobody reads.
-        assert isinstance(r.log_error.call_args.kwargs.get("exc"), Exception)
+        r.log_warning.assert_called_once()
+        r.log_error.assert_not_called()  # #3112: the streak hold is the brake, not a $exception
+        assert isinstance(r.log_warning.call_args.kwargs.get("exc"), Exception)

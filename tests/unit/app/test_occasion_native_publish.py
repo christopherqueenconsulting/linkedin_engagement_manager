@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 import mysql.connector
 import pytest
 
+from cqc_lem.utilities.engagement_window import SessionDeferred
 from cqc_lem.utilities.linkedin import share_composer as sc
 
 pytestmark = pytest.mark.unit
@@ -187,7 +188,10 @@ class TestAutoPublishOccasionPost:
                       return_value=result or _publish_result()))
             mocks["publish"] = publish
             mocks["get_current_profile"] = profile
-            answer = auto_publish_occasion_post.run(1, 5)
+            try:
+                answer = auto_publish_occasion_post.run(1, 5)
+            except SessionDeferred as deferred:
+                answer = deferred
         return answer, mocks
 
     # --- the gates, each of which must stop BEFORE a browser opens ------------------------------
@@ -274,6 +278,21 @@ class TestAutoPublishOccasionPost:
             (5, PostStatus.SCHEDULED), (5, PostStatus.ERROR)]
         mocks["publish"].assert_not_called()
         mocks["release_run_lock"].assert_called_once()
+
+    def test_a_deferred_session_gives_the_claim_back_and_still_defers(self):
+        """The task base re-queues a deferred run, which skips any row that is not `approved`."""
+        from datetime import datetime, timezone
+
+        from cqc_lem.utilities.db import PostStatus
+
+        deferred = SessionDeferred(1, "Occasion Post", "session_budget_gap", datetime.now(timezone.utc))
+        answer, mocks = self._run(session_raises=deferred)
+
+        assert answer is deferred
+        assert [c.args for c in mocks["update_db_post_status"].call_args_list] == [
+            (5, PostStatus.SCHEDULED), (5, PostStatus.APPROVED)]
+        mocks["release_run_lock"].assert_called_once()
+        mocks["publish"].assert_not_called()
 
     # --- the outcomes ---------------------------------------------------------------------------
 
