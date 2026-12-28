@@ -171,9 +171,9 @@ class TestQ1WhatIsReadableOnAStatelessRequest:
         assert resp.status_code == 200, resp.text
         caps = seen[0]["client_capabilities"]
         assert caps.elicitation.form is not None and caps.elicitation.url is None
-        # `check_capability` only tests that `elicitation` was declared at all: it cannot tell
-        # form from URL, so Phases 6 and 7 must read `.form` / `.url` themselves.
-        assert seen[0]["supports_form_and_url"] is True
+        # mcp >= 2.4 compares form and url separately, so a form-only client no longer
+        # satisfies a form+url probe (2.3 only tested that `elicitation` was declared).
+        assert seen[0]["supports_form_and_url"] is False
 
 
 def _url_error() -> UrlElicitationRequiredError:
