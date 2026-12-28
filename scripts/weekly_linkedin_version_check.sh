@@ -35,7 +35,7 @@ DRY_RUN="${DRY_RUN:-0}"
 mkdir -p "$DIR" || { echo "cannot create state directory $DIR" >&2; exit 1; }
 
 # Python with pytest (unit gate). Prefer the stable dev-checkout venv; fall back to poetry.
-_DEV_VENV_PY="/home/lem/linkedin_engagement_manager/.venv/bin/python"
+_DEV_VENV_PY="${LEM_PYTHON:-/home/lem/linkedin_engagement_manager/.venv/bin/python}"
 if [ -x "$_DEV_VENV_PY" ]; then PY=("$_DEV_VENV_PY"); else PY=(poetry run python); fi
 
 log(){ echo "[$(date -u +%FT%TZ)] $*" | tee -a "$LOG" >&2; }
@@ -125,9 +125,10 @@ open_pr(){  # mirror the bump into the repo via an EPHEMERAL worktree — never 
             # dev checkout's branch/working tree (a human may be working there). $1=version
   local version="$1" wt; wt="$(mktemp -d /tmp/li-version-wt.XXXXXX)"
   local note; note="$(mktemp)"
-  PR_NOTE="No PR was opened: the worktree could not be created."
+  PR_NOTE="No PR was opened: the worktree could not be created, see $LOG."
+  PATCH_SAVED=""
   ( cd "$REPO" && git fetch -q origin main \
-      && git worktree add -q -B auto/li-api-version "$wt" origin/main ) || { log "worktree add failed"; return 1; }
+      && git worktree add -q -B auto/li-api-version "$wt" origin/main ) || { log "worktree add failed"; [ "${LEM_NO_PUSH:-}" != "1" ] || alert "LinkedIn API-version check: $PR_NOTE"; rm -f "$note"; return 1; }
   (
     cd "$wt" || exit 1
     # Rewrite with the worktree's OWN copy of the script so the rewriter always matches the
@@ -162,9 +163,11 @@ open_pr(){  # mirror the bump into the repo via an EPHEMERAL worktree — never 
   local rc=$?
   if [ "${LEM_NO_PUSH:-}" = "1" ]; then
     if [ -s "$note" ]; then
-      PR_NOTE="No PR was opened: the findings patch is at $(cat "$note") and someone has to open the PR."
+      PATCH_SAVED="$(cat "$note")"
+      PR_NOTE="No PR was opened: the findings patch is at $PATCH_SAVED and someone has to open the PR."
+      alert "LinkedIn API-version check: $PR_NOTE"
     elif [ "$rc" -eq 0 ]; then
-      PR_NOTE="No PR was opened: the repo already matches."
+      PR_NOTE="No PR was opened: nothing was staged, see $LOG."
     else
       PR_NOTE="No PR was opened and the findings patch FAILED, see $LOG."
       alert "LinkedIn API-version check: $PR_NOTE"

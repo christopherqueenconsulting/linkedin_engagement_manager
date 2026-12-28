@@ -69,43 +69,87 @@ its line keeps the `cd` and the wrapper keeps the caller's cwd.
 
 ## `LEM_NO_PUSH=1`: a job user with no GitHub credential
 
-Off by default. Set it on the crontab line of `weekly_model_check.sh` or
-`weekly_linkedin_version_check.sh` when the job's user cannot push, together with `LEM_NO_SUDO=1`
-and two directories that user can write and the person opening the PR can read:
-`MODEL_CHECK_DIR` and `LI_VERSION_CHECK_DIR`. The user also needs write access to the checkout's
-`.git` (the job adds a worktree).
+Off by default. It lets the `deploy` user run `weekly_model_check.sh` and
+`weekly_linkedin_version_check.sh` without pushing. Nothing is pushed, no PR or issue is opened, and
+the media benchmark loop is skipped.
 
-```
-0 9 * * 0 LEM_NO_PUSH=1 LEM_NO_SUDO=1 MODEL_CHECK_DIR=<dir> <checkout>/scripts/run_at_deployed_tag.sh scripts/weekly_model_check.sh
-30 9 * * 0 LEM_NO_PUSH=1 LEM_NO_SUDO=1 LI_VERSION_CHECK_DIR=<dir> <checkout>/scripts/run_at_deployed_tag.sh scripts/weekly_linkedin_version_check.sh
-```
+**Set up, after the release that carries this is deployed** (an older tag ignores `LEM_NO_PUSH`):
 
-Nothing is pushed, no PR or issue is opened, and the media benchmark loop is skipped. Each run
-leaves files in `<dir>/findings/`:
+1. Give `deploy` its own clone, `/home/deploy/cron-runner/repo`, owned by `deploy`. Never give
+   `deploy` write access to a `.git` that another user runs git in (hooks and config there run as
+   that user).
+
+   ```sh
+   sudo -u deploy git clone https://github.com/christopherqueenconsulting/linkedin_engagement_manager.git /home/deploy/cron-runner/repo
+   ```
+
+2. Give `deploy` a Python with the project and dev dependencies (the version check runs pytest):
+   `sudo -u deploy bash -c 'cd /home/deploy/cron-runner/repo && poetry install'`, then put its
+   `bin/python` path (`poetry env info -p`) in `LEM_PYTHON`.
+3. `deploy` needs `docker`, read and write on `/opt/lem/.env` and `/opt/lem/.litellm/config.yaml`
+   (and their directories, for the backups), and a state directory the PR opener can read and clean:
+   `/home/deploy/weekly-checks`.
+4. Back up and edit the crontab (`sudo crontab -u deploy -l > deploy-crontab.bak`, then
+   `sudo crontab -u deploy -e`), replacing `<python>`:
+
+   ```
+   0 9 * * 0 LEM_NO_PUSH=1 LEM_NO_SUDO=1 LEM_PYTHON=<python> MODEL_CHECK_DIR=/home/deploy/weekly-checks CRON_PIN_LOG=/home/deploy/weekly-checks/pin.log /home/deploy/cron-runner/repo/scripts/run_at_deployed_tag.sh scripts/weekly_model_check.sh
+   30 9 * * 0 LEM_NO_PUSH=1 LEM_NO_SUDO=1 LEM_PYTHON=<python> LI_VERSION_CHECK_DIR=/home/deploy/weekly-checks CRON_PIN_LOG=/home/deploy/weekly-checks/pin.log /home/deploy/cron-runner/repo/scripts/run_at_deployed_tag.sh scripts/weekly_linkedin_version_check.sh
+   ```
+
+5. Remove the same two lines from `lem`'s crontab so the jobs do not run twice.
+
+Each saved file is also named in an alert email. They are in `/home/deploy/weekly-checks/findings/`:
 
 | File | What it is |
 |---|---|
-| `auto-<branch>-<UTC>.patch` | the commit the PR would have carried |
+| `auto-<name>-<UTC>.patch` | the commit the PR would have carried, for branch `auto/<name>` |
 | `model-issues-<UTC>.json`, `provider-issues-<UTC>.json` | the plan to file issues from |
 
-**Who and when:** the operator with a GitHub credential reads `findings/` after each Sunday run.
+**Who and when:** the operator with a GitHub credential reads that directory after each Sunday run.
 A model-swap patch must be merged before the next release, because `deploy.sh` resets `.litellm`
 and would bring the retired model back.
 
-**Opening the PR.** A patch is untrusted input: first run `git apply --stat <patch>` and continue
-only if it touches `.env.example`, `src/cqc_lem/utilities/env_constants.py`, `.litellm/`,
-`docs/model-benchmarks/` or `tests/unit/fixtures/ollama/tags.json`, then read the diff.
+**Both file kinds are untrusted input**: the job user can write them, and you act with a credential.
+
+**Opening the PR.** In your own checkout, apply first and check what was actually committed, before
+any push:
 
 ```bash
 git fetch origin && git switch -c <branch> origin/main
 git am <patch>
+git rev-list --count origin/main..HEAD           # must print 1
+git diff --no-renames --name-only origin/main..HEAD
+git diff origin/main..HEAD                       # read all of it
 git push -u origin <branch> && gh pr create --base main --fill
 ```
 
-For a plan file: `python scripts/model_health_check.py --file-issues --plan-file <file>`
-(`--file-provider-issues` for a provider plan). Delete or archive each file once it is handled.
+The only files these jobs change: `.env.example`, `src/cqc_lem/utilities/env_constants.py`,
+`.litellm/config.yaml`, `.litellm/model_upgrades.yaml`, `.litellm/ollama_catalog_snapshot.json`,
+`.litellm/provider_models_snapshot.json`, `.litellm/model_prices_snapshot.json`,
+`tests/unit/fixtures/ollama/tags.json` and files under `docs/model-benchmarks/`. Any other file:
+do not push.
 
-**Rollback:** remove `LEM_NO_PUSH` from the crontab line, or move the job back to `lem`.
+| Case | Do |
+|---|---|
+| `git am` fails | `git am --abort`, then delete the patch and wait for the next run, or make the change by hand |
+| The change is already on `main` (`git am` says it is, or the diff is empty) | `git am --abort`, delete the patch |
+| Several patches for one branch | apply only the newest (by the UTC in the name), delete the older ones |
+| A release shipped before a model-swap patch merged | `grep -n '<retired model>' /opt/lem/.litellm/config.yaml`; if it is back, rerun the model check line from the `deploy` crontab by hand |
+
+**Filing from a plan.** Read every title and body first, and file nothing that is not a
+model-catalog or provider finding: filed issues are labelled `agent:ready` under your name.
+
+```bash
+python -m json.tool <file>
+python scripts/model_health_check.py --file-issues --plan-file <file>            # model-issues-*
+python scripts/model_health_check.py --file-provider-issues --plan-file <file>   # provider-issues-*
+```
+
+Delete each file once it is handled.
+
+**Rollback:** remove the two lines from the `deploy` crontab (or restore `deploy-crontab.bak`) and
+put them back on `lem` without `LEM_NO_PUSH`.
 
 ## Install (owner, once)
 

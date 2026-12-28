@@ -42,7 +42,7 @@ mkdir -p "$DIR" || { echo "cannot create state directory $DIR" >&2; exit 1; }
 
 # Python with the `openai` client (for provider probes / config rewrite). Prefer the stable
 # dev-checkout venv; fall back to `poetry run` inside REPO if that venv is absent.
-_DEV_VENV_PY="/home/lem/linkedin_engagement_manager/.venv/bin/python"
+_DEV_VENV_PY="${LEM_PYTHON:-/home/lem/linkedin_engagement_manager/.venv/bin/python}"
 if [ -x "$_DEV_VENV_PY" ]; then PY=("$_DEV_VENV_PY"); else PY=(poetry run python); fi
 
 log(){ echo "[$(date -u +%FT%TZ)] $*" | tee -a "$LOG" >&2; }
@@ -94,9 +94,10 @@ open_pr(){  # $1=branch $2=title $3=body $4=mutate-fn (runs inside the worktree,
   local branch="$1" title="$2" body="$3" mutate="$4" wt
   wt="$(mktemp -d /tmp/model-upgrade-wt.XXXXXX)"
   local note; note="$(mktemp)"
-  PR_NOTE="No PR was opened: the worktree could not be created."
+  PR_NOTE="No PR was opened: the worktree could not be created, see $LOG."
+  PATCH_SAVED=""
   ( cd "$REPO" && git fetch -q origin main \
-      && git worktree add -q -B "$branch" "$wt" origin/main ) || { log "worktree add failed ($branch)"; return 1; }
+      && git worktree add -q -B "$branch" "$wt" origin/main ) || { log "worktree add failed ($branch)"; [ "${LEM_NO_PUSH:-}" != "1" ] || alert "Weekly model check ($branch): $PR_NOTE"; rm -f "$note"; return 1; }
   (
     cd "$wt" || exit 1
     "$mutate" "$wt" || exit 1
@@ -125,9 +126,11 @@ open_pr(){  # $1=branch $2=title $3=body $4=mutate-fn (runs inside the worktree,
   local rc=$?
   if [ "${LEM_NO_PUSH:-}" = "1" ]; then
     if [ -s "$note" ]; then
-      PR_NOTE="No PR was opened: the findings patch is at $(cat "$note") and someone has to open the PR."
+      PATCH_SAVED="$(cat "$note")"
+      PR_NOTE="No PR was opened: the findings patch is at $PATCH_SAVED and someone has to open the PR."
+      alert "Weekly model check ($branch): $PR_NOTE"
     elif [ "$rc" -eq 0 ]; then
-      PR_NOTE="No PR was opened: the repo already matches."
+      PR_NOTE="No PR was opened: nothing was staged, see $LOG."
     else
       PR_NOTE="No PR was opened and the findings patch FAILED, see $LOG."
       alert "Weekly model check ($branch): $PR_NOTE"
@@ -201,7 +204,7 @@ cd "$REPO"
 git pull -q --ff-only >>"$LOG" 2>&1 || log "repo fast-forward skipped (clone not on a clean main?)"
 
 PLAN="$("${PY[@]}" scripts/model_health_check.py --plan-json --config "$BOX_CFG" --map "$MAP" 2>>"$LOG")"
-[ -z "$PLAN" ] && { log "planner produced no output — aborting"; exit 1; }
+[ -z "$PLAN" ] && { alert "Weekly model check could not run (no planner output), see $LOG."; exit 1; }
 NSWAP=$(printf '%s' "$PLAN" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['swaps']))" 2>/dev/null || echo 0)
 NALERT=$(printf '%s' "$PLAN" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['alerts']))" 2>/dev/null || echo 0)
 log "plan: swaps=$NSWAP alerts=$NALERT"
@@ -224,7 +227,11 @@ if [ "$NSWAP" -gt 0 ]; then
       "Automated by the weekly model-health check. The replacement was verified against Ollama Cloud and every tier smoke-tested on the box before this PR." \
       mutate_swap
     if [ "${LEM_NO_PUSH:-}" = "1" ]; then
-      PR_NOTE="$PR_NOTE Merge it before the next release: deploy.sh resets .litellm and would undo the swap."
+      if [ -n "$PATCH_SAVED" ]; then
+        PR_NOTE="$PR_NOTE Merge it before the next release: deploy.sh resets .litellm and would undo the swap."
+      else
+        PR_NOTE="$PR_NOTE deploy.sh resets .litellm on the next release and would undo the swap: put it into the repo by hand before then (live config $BOX_CFG, previous config $BK)."
+      fi
     fi
     alert "Applied + verified $NSWAP model swap(s). $PR_NOTE"
   else

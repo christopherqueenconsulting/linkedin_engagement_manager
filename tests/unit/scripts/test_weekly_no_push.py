@@ -1,7 +1,7 @@
-"""LEM_NO_PUSH=1 keeps the weekly checks off GitHub (deploy user has no credential).
+"""LEM_NO_PUSH=1 stops the weekly checks pushing a branch or opening a PR.
 
-The two scripts shell out to docker, so the guard is checked statically: the findings branch must
-come before every `git push` / `gh pr create` in the file.
+The two scripts shell out to docker, so the guard order is checked statically and `open_pr` is run
+on its own against a scratch repo.
 """
 
 import os
@@ -25,7 +25,8 @@ def test_no_push_guard_precedes_push_and_pr(name: str) -> None:
     assert "git format-patch" in text
 
 
-def _open_pr(name: str, tmp_path: pathlib.Path, mutate: str, state_dir: pathlib.Path) -> str:
+def _open_pr(name: str, tmp_path: pathlib.Path, mutate: str, state_dir: pathlib.Path,
+             break_fetch: bool = False) -> str:
     """Run the script's own `open_pr` under LEM_NO_PUSH=1 against a scratch repo."""
     text = (_SCRIPTS / name).read_text()
     start = text.index("open_pr(){")
@@ -35,7 +36,8 @@ def _open_pr(name: str, tmp_path: pathlib.Path, mutate: str, state_dir: pathlib.
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.test"]
     for args in (["init", "-q", "-b", "main", str(repo)],
                  ["-C", str(repo), "commit", "-q", "--allow-empty", "-m", "base"],
-                 ["-C", str(repo), "remote", "add", "origin", str(repo)]):
+                 ["-C", str(repo), "remote", "add", "origin",
+                  str(tmp_path / "nowhere" if break_fetch else repo)]):
         subprocess.run(git + args, check=True, env=env)
     call = 'open_pr auto/x title body mutate' if "model" in name else "open_pr 202601"
     script = f"""
@@ -47,7 +49,7 @@ alert(){{ echo "ALERT $1"; }}
 mutate(){{ {mutate} "$1"; }}
 {function}
 {call}
-echo "NOTE $PR_NOTE"
+echo "NOTE ${{PR_NOTE:-}}"
 """
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env).stdout
 
@@ -70,6 +72,7 @@ def test_no_push_writes_a_readable_patch_and_says_no_pr(name: str, tmp_path: pat
     assert len(patches) == 1
     assert patches[0].stat().st_mode & 0o044 == 0o044
     assert f"NOTE No PR was opened: the findings patch is at {patches[0]}" in out
+    assert "ALERT" in out
     assert "PR opened" not in out
 
 
@@ -81,3 +84,10 @@ def test_no_push_patch_failure_alerts(name: str, tmp_path: pathlib.Path) -> None
     out = _open_pr(name, tmp_path, _stage(tmp_path), blocked)
     assert "ALERT" in out and "findings patch FAILED" in out
     assert "PR opened" not in out
+
+
+@pytest.mark.parametrize("name", ["weekly_model_check.sh", "weekly_linkedin_version_check.sh"])
+def test_no_push_worktree_failure_alerts(name: str, tmp_path: pathlib.Path) -> None:
+    """A handoff that never got a worktree is alerted, not only logged."""
+    out = _open_pr(name, tmp_path, _stage(tmp_path), tmp_path / "state", break_fetch=True)
+    assert "ALERT" in out and "worktree could not be created" in out
