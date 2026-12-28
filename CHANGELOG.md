@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.241.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.240.0...v0.241.0) (2026-12-28)
+
+
+### Features
+
+* **ops:** LEM_NO_PUSH=1 findings path for weekly checks ([#3111](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3111)) ([ad3c855](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/ad3c85570026d0e1a62b2d618d92ce4aa9974163))
+* **sessions:** helper that saves a LinkedIn session a person signs in to by hand ([#3080](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3080)) ([4fb279e](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/4fb279e5f1ba9cf7fe2340bbb688a6b786047bd8))
+
+
+### Bug Fixes
+
+* **errors:** log a Connect dialog with no Send button as a warning (closes [#3112](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3112)) ([#3113](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3113)) ([7c27f10](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/7c27f10fc8bceae0ae865d3b297b62815e012a19))
+
 ## [0.240.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.239.5...v0.240.0) (2026-12-27)
 
 
