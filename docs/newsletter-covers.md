@@ -629,11 +629,11 @@ second Next nor the guard.
 
 ## Skipped editions are hidden, and restorable
 
-`PUT /user/newsletter-draft` with `action: "skip"` sets the edition to `skipped` (terminal for the
-queue, the publish gate and the planner's slot count). Skipped editions are **hidden** from the
+`PUT /user/newsletter-draft` with `action: "skip"` sets the edition to `skipped`: it is out of the
+pending count and the publish gate, while the planner still counts its slot as covered. Skipped editions are **hidden** from the
 queue's `editions` and returned apart as `skipped_editions` (id, title, subtitle, slot; newest slot
-first, capped at 50) on `GET /user/newsletter-draft`. The queue shows them behind a collapsed
-"Show skipped (N)" toggle, reachable even when the skip emptied the queue.
+first, capped at 50, so older skips beyond that are not listed) on `GET /user/newsletter-draft`. The queue shows them behind a collapsed
+"Skipped (N)" toggle, reachable even when the skip emptied the queue.
 
 `action: "restore"` is the undo. Invariants:
 
@@ -647,3 +647,17 @@ first, capped at 50) on `GET /user/newsletter-draft`. The queue shows them behin
   edition covers), so a restored draft is not published late the moment it returns.
 - Restoring can push the queue above `max_queued_drafts`; the top-up only ever adds, so nothing is
   generated or removed because of it.
+- **What the UI tells the author** depends on `auto_publish_newsletters`: opted out, a restored draft
+  "publishes only once you approve it"; opted in, it "will auto-publish at its slot unless you skip it
+  again". It never claims approval is needed for an account that auto-publishes.
+- A `409` can mean the status changed or that the new slot was just taken (`uq_user_slot`); the
+  repository layer returns `False` for either, so the message names both.
+
+### Rollback and finding restores
+
+There is no migration, so reverting the PR is safe: restored rows are ordinary `draft` rows. Each
+restore logs `Restored skipped newsletter edition` (`action_type=newsletter_restore`) in
+`/opt/lem/logs/cqc_lem_YYYY_MM_DD.log`. To put one back, the author presses Skip again, or an
+operator runs
+`UPDATE newsletter_editions SET status = 'skipped' WHERE id = <id> AND user_id = <uid> AND status = 'draft';`
+(guarded by `status = 'draft'` so an edition approved or published since is never touched).

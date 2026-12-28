@@ -19,16 +19,16 @@ const prettyKey = (k: string) => k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.
  *  a skip still clears the list. Restoring returns the edition to `draft` — never approved — so it
  *  still waits on the same approval as any other draft. */
 function SkippedEditions(
-  { skipped, userTimezone, sessionToken, onRestored }: {
+  { skipped, userTimezone, sessionToken, onRestored, onRestoreFailed }: {
     skipped: SkippedNewsletterEdition[]
     userTimezone: string
     sessionToken: string | null
     onRestored: (id: number) => void
+    onRestoreFailed: () => void
   },
 ) {
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   const restore = useMutation({
     mutationFn: (id: number) =>
@@ -37,11 +37,7 @@ function SkippedEditions(
       await qc.invalidateQueries({ queryKey: ['newsletter-queue'] })
       onRestored(id)
     },
-    onError: (e) => {
-      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-      setMsg({ ok: false, text: typeof detail === 'string' ? detail : 'Could not restore — try again.' })
-      setTimeout(() => setMsg(null), 5000)
-    },
+    onError: onRestoreFailed,
   })
 
   if (skipped.length === 0) return null
@@ -52,19 +48,14 @@ function SkippedEditions(
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        aria-controls="skipped-editions-list"
         className="min-h-[44px] text-sm text-fg-muted hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-control px-1 transition-colors"
       >
-        {open ? 'Hide skipped' : 'Show skipped'} ({skipped.length})
+        <span aria-hidden="true">{open ? '▾' : '▸'} </span>Skipped ({skipped.length})
       </button>
-      {msg && (
-        <p role="status" className={`text-sm font-medium ${msg.ok ? 'text-success' : 'text-danger'}`}>{msg.text}</p>
-      )}
       {open && (
-        <div id="skipped-editions-list" className="space-y-2">
+        <div className="space-y-2">
           <p className="text-xs text-fg-muted">
-            Skipped editions never publish. Restore one to put it back in your drafts — it comes back
-            unapproved.
+            Skipped editions are not published. Restore one to put it back in your drafts.
           </p>
           <ul className="space-y-2">
             {skipped.map((e) => (
@@ -75,13 +66,15 @@ function SkippedEditions(
                     {' · '}
                     {e.scheduled_for ? formatInTimezone(e.scheduled_for, userTimezone) : 'Unscheduled'}
                   </span>
-                  <span className="block text-sm text-fg truncate">{e.title || 'Untitled edition'}</span>
+                  <span className="block text-sm text-fg truncate" title={e.title ?? undefined}>
+                    {e.title || 'Untitled edition'}
+                  </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => restore.mutate(e.id)}
                   disabled={restore.isPending}
-                  aria-label={`Restore ${e.title || 'untitled edition'}`}
+                  aria-label={`Restore ${e.title || `untitled edition #${e.id}`}`}
                   className="shrink-0 min-h-[44px] px-4 bg-accent/5 text-accent rounded-panel text-sm font-semibold hover:bg-accent/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 transition-colors"
                 >
                   Restore
@@ -114,6 +107,9 @@ export default function NewsletterQueue(
   // The cover URL that edition carried when generation started — the poll waits for a DIFFERENT one.
   const [coverWaitFrom, setCoverWaitFrom] = useState<string | null>(null)
   const coverFileRef = useRef<HTMLInputElement>(null)
+  // After a restore, focus moves to the restored draft's heading (the Restore button is gone).
+  const focusId = useRef<number | null>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['newsletter-queue', sessionToken],
@@ -172,7 +168,7 @@ export default function NewsletterQueue(
       qc.invalidateQueries({ queryKey: ['newsletter-queue'] })
       // Approving/skipping removes the edition from the queue — move selection off it.
       if (action !== 'save') { setSelectedId(null); setEdits(null) }
-      setMsg({ ok: true, text: action === 'skip' ? 'Skipped. You can restore it under Show skipped.' : action === 'approve' ? 'Approved.' : 'Saved.' })
+      setMsg({ ok: true, text: action === 'skip' ? 'Skipped. You can restore it under Skipped.' : action === 'approve' ? 'Approved.' : 'Saved.' })
       setTimeout(() => setMsg(null), 3000)
     },
     onError: () => {
@@ -341,6 +337,14 @@ export default function NewsletterQueue(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coverWaitId, coverWaitFrom])
 
+  // Runs after every render on purpose: the restored draft only appears once the refetch lands.
+  useEffect(() => {
+    if (focusId.current != null && draftEdit?.id === focusId.current) {
+      headingRef.current?.focus()
+      focusId.current = null
+    }
+  })
+
   const coverBusy =
     uploadCoverMutation.isPending || generateCoverMutation.isPending ||
     coverDecisionMutation.isPending || coverWaitId != null
@@ -353,20 +357,44 @@ export default function NewsletterQueue(
 
   if (isLoading) return <p className="text-fg-muted text-sm">Loading drafts…</p>
 
+  // What a restored draft does at its slot depends on the account's own setting (issue #1135), so
+  // the confirmation reports it rather than reassuring: an opted-in account still auto-publishes it.
+  const restoredText = data?.auto_publish_newsletters
+    ? 'Restored to your drafts. It will auto-publish at its slot unless you skip it again.'
+    : 'Restored to your drafts. It publishes only once you approve it.'
   const skippedSection = (
     <SkippedEditions skipped={skipped} userTimezone={userTimezone} sessionToken={sessionToken}
       onRestored={(id) => {
-        // The restored edition returns to the queue as a draft — open it, and say it is NOT approved.
+        // The restored edition returns to the queue as a draft — open it and move focus there, since
+        // the Restore button that had it is gone.
         setSelectedId(id)
         setEdits(null)
-        setMsg({ ok: true, text: 'Restored to your drafts. It still needs your approval.' })
-        setTimeout(() => setMsg(null), 5000)
+        focusId.current = id
+        setMsg({ ok: true, text: restoredText })
+        setTimeout(() => setMsg(null), 8000)
+      }}
+      onRestoreFailed={() => {
+        setMsg({ ok: false, text: 'Could not restore — refresh and try again.' })
+        setTimeout(() => setMsg(null), 6000)
       }} />
+  )
+  // ONE live region, mounted in every branch below at the same spot so it exists before its text
+  // does (a region inserted together with its text is often not announced), and sticky so a message
+  // is still in view when the editor has scrolled.
+  const status = (
+    <div role="status" className="sticky top-2 z-10">
+      {msg && (
+        <p className={`text-sm font-medium bg-raised border border-hairline rounded-panel shadow-panel px-3 py-2 ${msg.ok ? 'text-success' : 'text-danger'}`}>
+          {msg.text}
+        </p>
+      )}
+    </div>
   )
 
   if (editions.length === 0) {
     return (
       <div className="space-y-3">
+        {status}
         <div className="flex flex-col items-center text-center py-12 px-4 bg-raised rounded-panel border border-hairline">
           <div className="text-4xl mb-4">📰</div>
           <p className="text-fg-muted text-sm mb-2 max-w-sm">No newsletter drafts queued yet.</p>
@@ -381,6 +409,8 @@ export default function NewsletterQueue(
   }
 
   return (
+    <div className="space-y-3">
+    {status}
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* Queue list */}
       <div className="space-y-3">
@@ -448,7 +478,7 @@ export default function NewsletterQueue(
         <div className="sticky top-4 self-start space-y-4 max-h-[calc(100vh-2rem)] overflow-y-auto">
           <div className="bg-raised rounded-panel border border-hairline shadow-panel p-5 space-y-3">
             <div>
-              <h3 className="text-sm font-semibold text-fg">
+              <h3 ref={headingRef} tabIndex={-1} className="text-sm font-semibold text-fg focus:outline-none">
                 Review draft{' '}
                 <span className="font-mono font-normal text-fg-muted" title="Edition id">#{draftEdit.id}</span>
               </h3>
@@ -615,7 +645,6 @@ export default function NewsletterQueue(
               </button>
             </div>
 
-            {msg && <p className={`text-sm font-medium ${msg.ok ? 'text-success' : 'text-danger'}`}>{msg.text}</p>}
             {/* Two separate approvals with near-identical names: this one schedules the EDITION,
                 "Approve cover" above releases the image. Say so, or the big blue button reads as
                 approving everything on the screen (issue #1432). */}
@@ -650,6 +679,7 @@ export default function NewsletterQueue(
           />
         </div>
       )}
+    </div>
     </div>
   )
 }

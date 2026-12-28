@@ -2889,7 +2889,9 @@ def _restore_skipped_newsletter_edition(user_id: int, existing: dict) -> Respons
         new_slot = _compute_next_publish(user_id, anchor=get_latest_edition_scheduled_for(user_id))
     if not update_newsletter_edition(existing["id"], user_id, status="draft",
                                      scheduled_for=new_slot, only_if_status="skipped"):
-        raise HTTPException(status_code=409, detail="Could not restore — the edition is no longer skipped")
+        raise HTTPException(
+            status_code=409,
+            detail="Could not restore — it changed, or its slot was just taken; refresh and try again")
     log_info("Restored skipped newsletter edition", user_id=user_id, edition_id=existing["id"],
              action_type="newsletter_restore")
     return ResponseModel(status_code=200, detail="Newsletter draft restored")

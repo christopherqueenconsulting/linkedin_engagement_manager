@@ -314,6 +314,9 @@ class TestNewsletterDraft:
             resp = api_client.put("/api/user/newsletter-draft", json={
                 "session_token": _SESSION, "edition_id": 4, "action": "restore"})
         assert resp.status_code == 409
+        # False has two causes (status changed, or uq_user_slot taken): the copy must be true for both.
+        assert "changed" in resp.json()["detail"] and "slot was just taken" in resp.json()["detail"]
+        assert "no longer skipped" not in resp.json()["detail"]
 
     def test_put_restore_foreign_edition_is_404(self, api_client):
         existing = {"id": 4, "user_id": _USER + 1, "status": "skipped", "scheduled_for": None}

@@ -340,22 +340,24 @@ describe('NewsletterQueue edition id', () => {
 // A mis-click on Skip must be undoable (skipped editions are hidden from the queue, listed apart).
 describe('NewsletterQueue skipped editions', () => {
   const skippedRow = { id: 8, title: 'Oops, wrong one', subtitle: null, scheduled_for: '2026-08-01T13:00:00' }
-  const serve = (editions: NewsletterEdition[], skipped: unknown[]) =>
+  const serve = (editions: NewsletterEdition[], skipped: unknown[], autoPublish = false) =>
     get.mockImplementation(() =>
       Promise.resolve({
-        data: { detail: { editions, skipped_editions: skipped, next_publish: null, auto_publish_newsletters: false } },
+        data: { detail: { editions, skipped_editions: skipped, next_publish: null, auto_publish_newsletters: autoPublish } },
       }))
+  const openSkipped = () => fireEvent.click(screen.getByRole('button', { name: /Skipped \(1\)/ }))
+  const restoreButton = () => screen.getByRole('button', { name: 'Restore Oops, wrong one' })
 
   it('hides skipped editions by default, behind a count toggle', async () => {
     serve([edition(1, 'First up')], [skippedRow])
     harness(queue())
     await waitFor(() => expect(titleBox().value).toBe('First up'))
-    const toggle = screen.getByRole('button', { name: /Show skipped \(1\)/ })
+    const toggle = screen.getByRole('button', { name: /Skipped \(1\)/ })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('Oops, wrong one')).toBeNull()
     fireEvent.click(toggle)
     expect(screen.getByText('Oops, wrong one')).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Hide skipped \(1\)/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
   })
 
   it('shows no toggle when nothing was skipped (and tolerates an older payload without the key)', async () => {
@@ -365,55 +367,100 @@ describe('NewsletterQueue skipped editions', () => {
     expect(screen.queryByRole('button', { name: /skipped/i })).toBeNull()
   })
 
+  it('names an untitled row by its id so the Restore buttons can be told apart', async () => {
+    serve([edition(1, 'First up')], [{ ...skippedRow, title: null }])
+    harness(queue())
+    await waitFor(() => expect(titleBox().value).toBe('First up'))
+    openSkipped()
+    expect(screen.getByRole('button', { name: 'Restore untitled edition #8' })).toBeTruthy()
+  })
+
   it('restores with action "restore" only — never approve — and opens the restored draft', async () => {
     serve([edition(1, 'First up')], [skippedRow])
     put.mockResolvedValue({ data: { detail: 'Newsletter draft restored' } })
     harness(queue())
     await waitFor(() => expect(titleBox().value).toBe('First up'))
-    fireEvent.click(screen.getByRole('button', { name: /Show skipped/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Restore Oops, wrong one' }))
+    openSkipped()
+    fireEvent.click(restoreButton())
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
     expect(put).toHaveBeenCalledWith('/user/newsletter-draft', {
       session_token: 'tok', edition_id: 8, action: 'restore',
     })
-    await waitFor(() => expect(screen.getByText(/still needs your approval/)).toBeTruthy())
+    // Account opted OUT of auto-publish: approval is genuinely still required.
+    await waitFor(() => expect(screen.getByRole('status').textContent)
+      .toBe('Restored to your drafts. It publishes only once you approve it.'))
   })
 
-  it('shows the server reason when a restore is refused', async () => {
+  it('does not say a restored draft needs approval when the account auto-publishes', async () => {
+    serve([edition(1, 'First up')], [skippedRow], true)
+    put.mockResolvedValue({ data: { detail: 'ok' } })
+    harness(queue())
+    await waitFor(() => expect(titleBox().value).toBe('First up'))
+    openSkipped()
+    fireEvent.click(restoreButton())
+    await waitFor(() => expect(screen.getByRole('status').textContent)
+      .toBe('Restored to your drafts. It will auto-publish at its slot unless you skip it again.'))
+    expect(screen.getByRole('status').textContent).not.toMatch(/approve/)
+  })
+
+  it('moves focus to the restored draft once it is open', async () => {
+    const restored = edition(2, 'Back again')
+    let isRestored = false
+    get.mockImplementation(() =>
+      Promise.resolve({
+        data: { detail: {
+          editions: isRestored ? [edition(1, 'First up'), restored] : [edition(1, 'First up')],
+          skipped_editions: isRestored ? [] : [{ ...skippedRow, id: 2, title: 'Back again' }],
+          next_publish: null, auto_publish_newsletters: false,
+        } },
+      }))
+    put.mockImplementation(() => { isRestored = true; return Promise.resolve({ data: { detail: 'ok' } }) })
+    harness(queue())
+    await waitFor(() => expect(titleBox().value).toBe('First up'))
+    openSkipped()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Back again' }))
+    await waitFor(() => expect(document.activeElement?.textContent).toMatch(/Review draft/))
+    expect(titleBox().value).toBe('Back again')
+  })
+
+  it('says so, in one plain sentence, when a restore is refused', async () => {
     serve([edition(1, 'First up')], [skippedRow])
     put.mockRejectedValue({ response: { data: { detail: 'Only a skipped edition can be restored' } } })
     harness(queue())
     await waitFor(() => expect(titleBox().value).toBe('First up'))
-    fireEvent.click(screen.getByRole('button', { name: /Show skipped/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Restore Oops, wrong one' }))
-    await waitFor(() => expect(screen.getByText('Only a skipped edition can be restored')).toBeTruthy())
-  })
-
-  it('falls back to a generic message when a restore fails without a reason', async () => {
-    serve([edition(1, 'First up')], [skippedRow])
-    put.mockRejectedValue(new Error('network'))
-    harness(queue())
-    await waitFor(() => expect(titleBox().value).toBe('First up'))
-    fireEvent.click(screen.getByRole('button', { name: /Show skipped/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Restore Oops, wrong one' }))
-    await waitFor(() => expect(screen.getByText('Could not restore — try again.')).toBeTruthy())
+    openSkipped()
+    fireEvent.click(restoreButton())
+    await waitFor(() => expect(screen.getByRole('status').textContent)
+      .toBe('Could not restore — refresh and try again.'))
   })
 
   it('stays reachable when the skip emptied the queue — the accidental-skip case', async () => {
     serve([], [skippedRow])
     harness(queue())
     await waitFor(() => expect(screen.getByText('No newsletter drafts queued yet.')).toBeTruthy())
-    fireEvent.click(screen.getByRole('button', { name: /Show skipped \(1\)/ }))
-    expect(screen.getByRole('button', { name: 'Restore Oops, wrong one' })).toBeTruthy()
+    openSkipped()
+    expect(restoreButton()).toBeTruthy()
   })
 
-  it('tells the author where a skipped edition went', async () => {
-    serve([edition(1, 'First up')], [])
-    put.mockResolvedValue({ data: { detail: 'ok' } })
+  it('confirms a skip that emptied the queue, in a live region that was already on the page', async () => {
+    let skippedNow = false
+    get.mockImplementation(() =>
+      Promise.resolve({
+        data: { detail: {
+          editions: skippedNow ? [] : [edition(1, 'First up')],
+          skipped_editions: skippedNow ? [{ ...skippedRow, id: 1, title: 'First up' }] : [],
+          next_publish: null, auto_publish_newsletters: false,
+        } },
+      }))
+    put.mockImplementation(() => { skippedNow = true; return Promise.resolve({ data: { detail: 'ok' } }) })
     harness(queue())
     await waitFor(() => expect(titleBox().value).toBe('First up'))
+    const region = screen.getByRole('status')          // mounted BEFORE any message
+    expect(region.textContent).toBe('')
     fireEvent.click(screen.getByRole('button', { name: 'Skip this edition' }))
-    await waitFor(() => expect(screen.getByText(/You can restore it under Show skipped/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('No newsletter drafts queued yet.')).toBeTruthy())
+    expect(screen.getByRole('status').textContent).toBe('Skipped. You can restore it under Skipped.')
     expect(put.mock.calls[0][1].action).toBe('skip')
+    expect(screen.getByRole('button', { name: /Skipped \(1\)/ })).toBeTruthy()
   })
 })
