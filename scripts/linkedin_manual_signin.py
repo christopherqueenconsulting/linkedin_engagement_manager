@@ -9,7 +9,9 @@ person does the whole sign-in through noVNC. When the feed is really up it calls
     sudo docker exec -i celery_worker_selenium python - --user-id 1 \
         < scripts/linkedin_manual_signin.py
 
-Piped over stdin like the live probe, so it runs from a checkout with no deploy.
+Piped over stdin like the live probe, from a checkout. It needs a deployed release that has
+``get_docker_driver(verify_tls=True)`` and otherwise refuses with ``tls_verify_unsupported``
+(exit 75, no browser).
 
 Chrome is opened with ``headless=False``. `get_docker_driver` defaults to headless, and a headless
 Chrome draws no window, so the person would see only an empty desktop in the viewer.
