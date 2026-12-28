@@ -24,7 +24,7 @@ function SkippedEditions(
     userTimezone: string
     sessionToken: string | null
     onRestored: (id: number) => void
-    onRestoreFailed: () => void
+    onRestoreFailed: (id: number) => void
   },
 ) {
   const qc = useQueryClient()
@@ -37,7 +37,7 @@ function SkippedEditions(
       await qc.invalidateQueries({ queryKey: ['newsletter-queue'] })
       onRestored(id)
     },
-    onError: onRestoreFailed,
+    onError: (_err, id) => onRestoreFailed(id),
   })
 
   if (skipped.length === 0) return null
@@ -373,8 +373,11 @@ export default function NewsletterQueue(
         setMsg({ ok: true, text: restoredText })
         setTimeout(() => setMsg(null), 8000)
       }}
-      onRestoreFailed={() => {
-        setMsg({ ok: false, text: 'Could not restore — refresh and try again.' })
+      onRestoreFailed={(id) => {
+        // Name the edition: the message sits above the queue, far from the row whose button was pressed.
+        const title = skipped.find((s) => s.id === id)?.title
+        const which = title ? `“${title}”` : `untitled edition #${id}`
+        setMsg({ ok: false, text: `Could not restore ${which} — refresh and try again.` })
         setTimeout(() => setMsg(null), 6000)
       }} />
   )
@@ -478,7 +481,7 @@ export default function NewsletterQueue(
         <div className="sticky top-4 self-start space-y-4 max-h-[calc(100vh-2rem)] overflow-y-auto">
           <div className="bg-raised rounded-panel border border-hairline shadow-panel p-5 space-y-3">
             <div>
-              <h3 ref={headingRef} tabIndex={-1} className="text-sm font-semibold text-fg focus:outline-none">
+              <h3 ref={headingRef} tabIndex={-1} className="mb-1 text-sm font-semibold text-fg focus:outline-none">
                 Review draft{' '}
                 <span className="font-mono font-normal text-fg-muted" title="Edition id">#{draftEdit.id}</span>
               </h3>

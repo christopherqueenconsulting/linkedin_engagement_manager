@@ -423,7 +423,7 @@ describe('NewsletterQueue skipped editions', () => {
     expect(titleBox().value).toBe('Back again')
   })
 
-  it('says so, in one plain sentence, when a restore is refused', async () => {
+  it('says so, naming the edition, when a restore is refused', async () => {
     serve([edition(1, 'First up')], [skippedRow])
     put.mockRejectedValue({ response: { data: { detail: 'Only a skipped edition can be restored' } } })
     harness(queue())
@@ -431,7 +431,18 @@ describe('NewsletterQueue skipped editions', () => {
     openSkipped()
     fireEvent.click(restoreButton())
     await waitFor(() => expect(screen.getByRole('status').textContent)
-      .toBe('Could not restore — refresh and try again.'))
+      .toBe(`Could not restore “${skippedRow.title}” — refresh and try again.`))
+  })
+
+  it('names an untitled edition by its id when its restore is refused', async () => {
+    serve([edition(1, 'First up')], [{ ...skippedRow, id: 9, title: null }])
+    put.mockRejectedValue({ response: { data: { detail: 'Only a skipped edition can be restored' } } })
+    harness(queue())
+    await waitFor(() => expect(titleBox().value).toBe('First up'))
+    openSkipped()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore untitled edition #9' }))
+    await waitFor(() => expect(screen.getByRole('status').textContent)
+      .toBe('Could not restore untitled edition #9 — refresh and try again.'))
   })
 
   it('stays reachable when the skip emptied the queue — the accidental-skip case', async () => {
