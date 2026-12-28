@@ -41,8 +41,7 @@ class TestInviteSendFallbackXPath:
         from cqc_lem.app.engagement import invites as inv
         send = _control("Send")
         driver = MagicMock()
-        driver.find_elements.side_effect = lambda by, xpath: [send] if "'Send'" in xpath and \
-            "'Send now'" not in xpath and "invitation" not in xpath and "without" not in xpath else []
+        driver.find_elements.side_effect = lambda by, xpath: [send] if "(.)='Send'" in xpath else []
         with patch(f"{_INV}.click_element_wait_retry", side_effect=_miss), \
              patch(f"{_INV}.find_deep_elements", return_value=[]), \
              patch(f"{_INV}.log_warning") as warn:
@@ -125,7 +124,10 @@ class TestInviteSendFallbackXPath:
         from cqc_lem.app.engagement import invites as inv
         for label in ("Send", "Send now", "Send invitation", "Send without a note"):
             xpath = inv._send_fallback_xpath(label)
-            assert xpath.startswith("//*[@role='dialog'")
+            assert xpath.startswith("//*[(@role='dialog'")
+            # Scoped to the INVITE dialog, not any open dialog (#1012).
+            assert "contains(normalize-space(.),'invitation')" in xpath
+            assert ".//textarea" in xpath
             assert f"normalize-space(.)='{label}'" in xpath
 
     def test_only_the_long_labels_allow_an_aria_prefix(self):
@@ -219,6 +221,14 @@ class TestInviteSendFallbackXPath:
         assert warn.call_args.args[0].startswith("Failed to send the connection request")
         assert warn.call_args.kwargs["dialog_controls"] == ["dismiss", "add a note"]
 
+    def test_a_members_name_never_reaches_the_dialog_labels_in_the_log(self):
+        from cqc_lem.app.engagement import invites as inv
+        with patch(f"{_INV}._dialog_control_candidates",
+                   return_value=[_control("Send invitation to Jane Q. Public"),
+                                 _control("Invite Jane for coffee"), _control("Dismiss")]):
+            labels = inv._dialog_control_labels(MagicMock())
+        assert labels == ["send invitation to …", "invite jane for …", "dismiss"]
+
     def test_the_label_dump_never_raises(self):
         from cqc_lem.app.engagement import invites as inv
         with patch(f"{_INV}._dialog_control_candidates", side_effect=RuntimeError("boom")):
@@ -283,6 +293,36 @@ class TestDmComposerFallback:
         with patch(f"{_OUT}.get_element_wait_retry", return_value=None), \
              patch(f"{_OUT}.find_deep_elements", return_value=[search, unlabeled]):
             assert out._find_dm_composer(MagicMock(), MagicMock()) is None
+
+    def test_a_fallback_hit_is_logged_at_info_so_prod_can_see_it(self):
+        from cqc_lem.app.engagement import outreach as out
+        editor = self._editor(**{"aria-label": "Write a message"})
+        with patch(f"{_OUT}.get_element_wait_retry", return_value=None), \
+             patch(f"{_OUT}.find_deep_elements", return_value=[editor]), \
+             patch(f"{_OUT}.log_info") as info:
+            out._find_dm_composer(MagicMock(), MagicMock())
+        assert "role/label fallback" in info.call_args.args[0]
+
+    def test_two_message_editors_are_never_guessed_between(self):
+        # A docked overlay bubble for ANOTHER thread beside the addressed composer: typing into the
+        # wrong one is a message to a stranger, so the fallback answers nothing (#1012).
+        from cqc_lem.app.engagement import outreach as out
+        mine = self._editor(**{"aria-label": "Write a message"})
+        other = self._editor(**{"aria-label": "Write a message…"})
+        with patch(f"{_OUT}.get_element_wait_retry", return_value=None), \
+             patch(f"{_OUT}.find_deep_elements", return_value=[other, mine]), \
+             patch(f"{_OUT}.log_info") as info:
+            assert out._find_dm_composer(MagicMock(), MagicMock()) is None
+        assert "2 message editors" in info.call_args.args[0]
+
+    def test_two_editors_after_a_timeout_still_raise_the_original_timeout(self):
+        from cqc_lem.app.engagement import outreach as out
+        original = TimeoutException("Finding Message Box")
+        both = [self._editor(**{"aria-label": "Write a message"}) for _ in range(2)]
+        with patch(f"{_OUT}.get_element_wait_retry", side_effect=original), \
+             patch(f"{_OUT}.find_deep_elements", return_value=both):
+            with pytest.raises(TimeoutException):
+                out._find_dm_composer(MagicMock(), MagicMock())
 
     def test_the_original_timeout_propagates_when_every_rung_misses(self):
         from cqc_lem.app.engagement import outreach as out

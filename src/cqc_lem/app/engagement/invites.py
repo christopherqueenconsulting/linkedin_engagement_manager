@@ -1282,7 +1282,12 @@ _SEND_INVITE_XPATHS = ('//button[contains(@aria-label,"Send invitation")]',
 # page, and matches the control's WHOLE visible text or `aria-label` (or, for the two long labels
 # only, an `aria-label` prefix such as "Send invitation to <name>"): a control whose label names a
 # different action or entity is never pressed (#1012).
-_SEND_FALLBACK_DIALOG_XPATH = "//*[@role='dialog' or @role='alertdialog' or self::dialog]"
+# Only a dialog that is the INVITE dialog (it says "invitation" / "Add a note", or holds the note
+# field) counts, so another open dialog's bare `Send` can never answer (#1012).
+_SEND_FALLBACK_DIALOG_XPATH = (
+    "//*[(@role='dialog' or @role='alertdialog' or self::dialog) and "
+    "(contains(normalize-space(.),'invitation') or contains(normalize-space(.),'Add a note') "
+    "or .//textarea)]")
 _SEND_FALLBACK_PREFIX_LABELS = ("Send invitation", "Send without a note")
 _SEND_FALLBACK_NOTE_ORDER = ("Send invitation", "Send now", "Send", "Send without a note")
 
@@ -1363,6 +1368,9 @@ def _click_send_fallback(driver, user_id: int, with_note: bool) -> "tuple[bool, 
     return False, last_error
 
 
+_NAME_TAIL_RE = re.compile(r"\b(to|for|with)\b .*$")
+
+
 def _dialog_control_labels(driver, limit: int = 12) -> "list[str]":
     """The labels the open dialog's controls answer to — evidence for the next locator grounding.
 
@@ -1370,8 +1378,9 @@ def _dialog_control_labels(driver, limit: int = 12) -> "list[str]":
     raises: this is diagnostics on a path that is already failing.
     """
     try:
-        return [label for label in (element_label(c) for c in _dialog_control_candidates(driver))
-                if label][:limit]
+        labels = (element_label(c) for c in _dialog_control_candidates(driver))
+        # "send invitation to <member name>" carries a third party's name: keep the verb, drop the rest.
+        return [_NAME_TAIL_RE.sub(r"\1 …", label)[:40] for label in labels if label][:limit]
     except Exception:
         return []
 
