@@ -4967,10 +4967,18 @@
               }
             ],
             "title": "Next Publish"
+          },
+          "skipped_editions": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedNewsletterEdition"
+            },
+            "title": "Skipped Editions",
+            "type": "array"
           }
         },
         "required": [
           "editions",
+          "skipped_editions",
           "next_publish",
           "max_queued_drafts",
           "generate_lead_days",
@@ -4980,7 +4988,7 @@
         "type": "object"
       },
       "NewsletterDraftRequest": {
-        "description": "Body of `PUT /user/newsletter-draft`.\n\n`action` is `save` (fields only), `approve` or `skip`; anything else maps to no status change, so an unknown\naction saves rather than publishing.",
+        "description": "Body of `PUT /user/newsletter-draft`.\n\n`action` is `save` (fields only), `approve`, `skip` or `restore` (a skipped edition back to `draft`); anything\nelse maps to no status change, so an unknown action saves rather than publishing.",
         "properties": {
           "action": {
             "default": "save",
@@ -7860,6 +7868,56 @@
           "notice_id"
         ],
         "title": "ShippedNoticeAckRequest",
+        "type": "object"
+      },
+      "SkippedNewsletterEdition": {
+        "description": "One skipped edition, listed apart from the queue so a mis-click on Skip can be restored.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "scheduled_for": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled For"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "subtitle",
+          "scheduled_for"
+        ],
+        "title": "SkippedNewsletterEdition",
         "type": "object"
       },
       "StepUpVerifyRequest": {
@@ -16261,7 +16319,7 @@
     },
     "/api/user/newsletter-draft": {
       "get": {
-        "description": "The newsletter review queue.\n\n`next_publish` is the slot AFTER the last edition already queued, so it answers \"when would a NEW draft go out\",\nnot \"when is the next send\".\n\nA cover leaves here as a URL and its filesystem path is popped \u2014 the SPA must never be handed\na server path for an asset it only ever renders.",
+        "description": "The newsletter review queue.\n\n`next_publish` is the slot AFTER the last edition already queued, so it answers \"when would a NEW draft go out\",\nnot \"when is the next send\".\n\nA cover leaves here as a URL and its filesystem path is popped \u2014 the SPA must never be handed\na server path for an asset it only ever renders.\n\n`skipped_editions` are the user's skipped editions, hidden from `editions` and listed apart so\na mis-click on Skip can be undone (`PUT` with `action: \"restore\"`).",
         "operationId": "get_newsletter_draft_endpoint_api_user_newsletter_draft_get",
         "parameters": [
           {
@@ -16299,7 +16357,7 @@
         "summary": "Get Newsletter Draft Endpoint"
       },
       "put": {
-        "description": "Edit a queued edition, and optionally approve or skip it.\n\nAn unrecognised `action` maps to no status change, so it saves the fields rather than\npublishing on a typo. Ownership is checked against the edition's own `user_id` \u2014 a foreign\nedition id is a 404, never an edit.\n\nWhen a title/subtitle edit lands on an AI-generated cover, the cover is re-briefed from the\nupdated opening text (issue #1287). The old AI cover file is removed, a new generation is\nqueued, and the result still lands `pending_review` \u2014 the hard-approval gate is unchanged.",
+        "description": "Edit a queued edition, and optionally approve, skip or restore it.\n\nAn unrecognised `action` maps to no status change, so it saves the fields rather than\npublishing on a typo. Ownership is checked against the edition's own `user_id` \u2014 a foreign\nedition id is a 404, never an edit.\n\nWhen a title/subtitle edit lands on an AI-generated cover, the cover is re-briefed from the\nupdated opening text (issue #1287). The old AI cover file is removed, a new generation is\nqueued, and the result still lands `pending_review` \u2014 the hard-approval gate is unchanged.\n\n`restore` undoes a skip and does nothing else: the edition returns to `draft` \u2014 never `approved`,\nso it behaves like any other draft (it publishes only under `auto_publish_newsletters`, and never\npast a `fact_hold`) \u2014 and any edit fields in the body are ignored. Only a `skipped` edition can be\nrestored (409 otherwise), and the write is conditional on that status. A slot that has already\npassed is moved to the next open one, so a restored draft is never published late the moment it\nreturns.",
         "operationId": "update_newsletter_draft_endpoint_api_user_newsletter_draft_put",
         "requestBody": {
           "content": {

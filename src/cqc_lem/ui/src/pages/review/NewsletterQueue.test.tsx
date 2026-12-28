@@ -7,10 +7,11 @@ import type { NewsletterEdition } from '../account/types'
 
 const get = vi.fn()
 const post = vi.fn()
+const put = vi.fn()
 vi.mock('../../api/client', () => ({
   default: {
     get: (...args: unknown[]) => get(...args),
-    put: vi.fn(),
+    put: (...args: unknown[]) => put(...args),
     post: (...args: unknown[]) => post(...args),
   },
 }))
@@ -49,7 +50,7 @@ const boxes = () => screen.getAllByRole('textbox') as HTMLInputElement[]
 const titleBox = () => boxes()[0]
 const bodyBox = () => boxes()[2]
 
-afterEach(() => { cleanup(); get.mockReset(); post.mockReset() })
+afterEach(() => { cleanup(); get.mockReset(); post.mockReset(); put.mockReset() })
 
 describe('NewsletterQueue editor', () => {
   it('opens on the soonest queued edition', async () => {
@@ -333,5 +334,86 @@ describe('NewsletterQueue edition id', () => {
     fireEvent.click(screen.getByText('Later'))
     await waitFor(() => expect(inHeader(7)).toBe(true))
     expect(inHeader(4)).toBe(false)
+  })
+})
+
+// A mis-click on Skip must be undoable (skipped editions are hidden from the queue, listed apart).
+describe('NewsletterQueue skipped editions', () => {
+  const skippedRow = { id: 8, title: 'Oops, wrong one', subtitle: null, scheduled_for: '2026-08-01T13:00:00' }
+  const serve = (editions: NewsletterEdition[], skipped: unknown[]) =>
+    get.mockImplementation(() =>
+      Promise.resolve({
+        data: { detail: { editions, skipped_editions: skipped, next_publish: null, auto_publish_newsletters: false } },
+      }))
+
+  it('hides skipped editions by default, behind a count toggle', async () => {
+    serve([edition(1, 'First up')], [skippedRow])
+    harness(queue())
+    await waitFor(() => expect(titleBox().value).toBe('First up'))
+    const toggle = screen.getByRole('button', { name: /Show skipped \(1\)/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Oops, wrong one')).toBeNull()
+    fireEvent.click(toggle)
+    expect(screen.getByText('Oops, wrong one')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Hide skipped \(1\)/ }).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('shows no toggle when nothing was skipped (and tolerates an older payload without the key)', async () => {
+    serveQueue([edition(1, 'First up')])
+    harness(queue())
+    await waitFor(() => expect(titleBox().value).toBe('First up'))
+    expect(screen.queryByRole('button', { name: /skipped/i })).toBeNull()
+  })
+
+  it('restores with action "restore" only — never approve — and opens the restored draft', async () => {
+    serve([edition(1, 'First up')], [skippedRow])
+    put.mockResolvedValue({ data: { detail: 'Newsletter draft restored' } })
+    harness(queue())
+    await waitFor(() => expect(titleBox().value).toBe('First up'))
+    fireEvent.click(screen.getByRole('button', { name: /Show skipped/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Oops, wrong one' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put).toHaveBeenCalledWith('/user/newsletter-draft', {
+      session_token: 'tok', edition_id: 8, action: 'restore',
+    })
+    await waitFor(() => expect(screen.getByText(/still needs your approval/)).toBeTruthy())
+  })
+
+  it('shows the server reason when a restore is refused', async () => {
+    serve([edition(1, 'First up')], [skippedRow])
+    put.mockRejectedValue({ response: { data: { detail: 'Only a skipped edition can be restored' } } })
+    harness(queue())
+    await waitFor(() => expect(titleBox().value).toBe('First up'))
+    fireEvent.click(screen.getByRole('button', { name: /Show skipped/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Oops, wrong one' }))
+    await waitFor(() => expect(screen.getByText('Only a skipped edition can be restored')).toBeTruthy())
+  })
+
+  it('falls back to a generic message when a restore fails without a reason', async () => {
+    serve([edition(1, 'First up')], [skippedRow])
+    put.mockRejectedValue(new Error('network'))
+    harness(queue())
+    await waitFor(() => expect(titleBox().value).toBe('First up'))
+    fireEvent.click(screen.getByRole('button', { name: /Show skipped/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Oops, wrong one' }))
+    await waitFor(() => expect(screen.getByText('Could not restore — try again.')).toBeTruthy())
+  })
+
+  it('stays reachable when the skip emptied the queue — the accidental-skip case', async () => {
+    serve([], [skippedRow])
+    harness(queue())
+    await waitFor(() => expect(screen.getByText('No newsletter drafts queued yet.')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: /Show skipped \(1\)/ }))
+    expect(screen.getByRole('button', { name: 'Restore Oops, wrong one' })).toBeTruthy()
+  })
+
+  it('tells the author where a skipped edition went', async () => {
+    serve([edition(1, 'First up')], [])
+    put.mockResolvedValue({ data: { detail: 'ok' } })
+    harness(queue())
+    await waitFor(() => expect(titleBox().value).toBe('First up'))
+    fireEvent.click(screen.getByRole('button', { name: 'Skip this edition' }))
+    await waitFor(() => expect(screen.getByText(/You can restore it under Show skipped/)).toBeTruthy())
+    expect(put.mock.calls[0][1].action).toBe('skip')
   })
 })

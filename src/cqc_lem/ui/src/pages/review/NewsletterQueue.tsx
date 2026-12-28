@@ -4,7 +4,7 @@ import api from '../../api/client'
 import { useAuth } from '../../contexts/useAuth'
 import NewsletterArticlePreview from '../../components/NewsletterArticlePreview'
 import { formatInTimezone, toZonedInputValue, zonedInputToUtcIso } from '../../utils/datetime'
-import type { NewsletterDraft, NewsletterEdition } from '../account/types'
+import type { NewsletterDraft, NewsletterEdition, SkippedNewsletterEdition } from '../account/types'
 import { maskProps } from '../../utils/analytics'
 
 const STATUS_COLORS: Record<string, string> = {
@@ -14,6 +14,86 @@ const STATUS_COLORS: Record<string, string> = {
 
 // e.g. "case_study" -> "Case Study" for the format/hook badges.
 const prettyKey = (k: string) => k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+
+/** Skipped editions: hidden from the queue, but one click from coming back. Collapsed by default so
+ *  a skip still clears the list. Restoring returns the edition to `draft` — never approved — so it
+ *  still waits on the same approval as any other draft. */
+function SkippedEditions(
+  { skipped, userTimezone, sessionToken, onRestored }: {
+    skipped: SkippedNewsletterEdition[]
+    userTimezone: string
+    sessionToken: string | null
+    onRestored: (id: number) => void
+  },
+) {
+  const qc = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  const restore = useMutation({
+    mutationFn: (id: number) =>
+      api.put('/user/newsletter-draft', { session_token: sessionToken, edition_id: id, action: 'restore' }),
+    onSuccess: async (_res, id) => {
+      await qc.invalidateQueries({ queryKey: ['newsletter-queue'] })
+      onRestored(id)
+    },
+    onError: (e) => {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setMsg({ ok: false, text: typeof detail === 'string' ? detail : 'Could not restore — try again.' })
+      setTimeout(() => setMsg(null), 5000)
+    },
+  })
+
+  if (skipped.length === 0) return null
+
+  return (
+    <section aria-label="Skipped editions" className="space-y-2">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls="skipped-editions-list"
+        className="min-h-[44px] text-sm text-fg-muted hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-control px-1 transition-colors"
+      >
+        {open ? 'Hide skipped' : 'Show skipped'} ({skipped.length})
+      </button>
+      {msg && (
+        <p role="status" className={`text-sm font-medium ${msg.ok ? 'text-success' : 'text-danger'}`}>{msg.text}</p>
+      )}
+      {open && (
+        <div id="skipped-editions-list" className="space-y-2">
+          <p className="text-xs text-fg-muted">
+            Skipped editions never publish. Restore one to put it back in your drafts — it comes back
+            unapproved.
+          </p>
+          <ul className="space-y-2">
+            {skipped.map((e) => (
+              <li key={e.id} className="bg-raised rounded-panel border border-hairline p-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="block text-xs text-fg-muted truncate">
+                    <span className="font-mono" title="Edition id">#{e.id}</span>
+                    {' · '}
+                    {e.scheduled_for ? formatInTimezone(e.scheduled_for, userTimezone) : 'Unscheduled'}
+                  </span>
+                  <span className="block text-sm text-fg truncate">{e.title || 'Untitled edition'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => restore.mutate(e.id)}
+                  disabled={restore.isPending}
+                  aria-label={`Restore ${e.title || 'untitled edition'}`}
+                  className="shrink-0 min-h-[44px] px-4 bg-accent/5 text-accent rounded-panel text-sm font-semibold hover:bg-accent/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 transition-colors"
+                >
+                  Restore
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  )
+}
 
 export default function NewsletterQueue(
   { userTimezone, timezoneResolved }: { userTimezone: string; timezoneResolved: boolean },
@@ -46,6 +126,7 @@ export default function NewsletterQueue(
   })
 
   const editions = data?.editions ?? []
+  const skipped = data?.skipped_editions ?? []
 
   // The editor shows the selected edition — or the soonest one when the selection is gone (initial
   // load, or the draft was approved/skipped away) — with the user's own edits laid over it. Derived
@@ -91,7 +172,7 @@ export default function NewsletterQueue(
       qc.invalidateQueries({ queryKey: ['newsletter-queue'] })
       // Approving/skipping removes the edition from the queue — move selection off it.
       if (action !== 'save') { setSelectedId(null); setEdits(null) }
-      setMsg({ ok: true, text: action === 'skip' ? 'Skipped.' : action === 'approve' ? 'Approved.' : 'Saved.' })
+      setMsg({ ok: true, text: action === 'skip' ? 'Skipped. You can restore it under Show skipped.' : action === 'approve' ? 'Approved.' : 'Saved.' })
       setTimeout(() => setMsg(null), 3000)
     },
     onError: () => {
@@ -272,15 +353,29 @@ export default function NewsletterQueue(
 
   if (isLoading) return <p className="text-fg-muted text-sm">Loading drafts…</p>
 
+  const skippedSection = (
+    <SkippedEditions skipped={skipped} userTimezone={userTimezone} sessionToken={sessionToken}
+      onRestored={(id) => {
+        // The restored edition returns to the queue as a draft — open it, and say it is NOT approved.
+        setSelectedId(id)
+        setEdits(null)
+        setMsg({ ok: true, text: 'Restored to your drafts. It still needs your approval.' })
+        setTimeout(() => setMsg(null), 5000)
+      }} />
+  )
+
   if (editions.length === 0) {
     return (
-      <div className="flex flex-col items-center text-center py-12 px-4 bg-raised rounded-panel border border-hairline">
-        <div className="text-4xl mb-4">📰</div>
-        <p className="text-fg-muted text-sm mb-2 max-w-sm">No newsletter drafts queued yet.</p>
-        <p className="text-fg-muted text-xs max-w-sm">
-          Enable your newsletter and set how many drafts to keep ready on the Account page — drafts will
-          appear here for you to review, edit and approve.
-        </p>
+      <div className="space-y-3">
+        <div className="flex flex-col items-center text-center py-12 px-4 bg-raised rounded-panel border border-hairline">
+          <div className="text-4xl mb-4">📰</div>
+          <p className="text-fg-muted text-sm mb-2 max-w-sm">No newsletter drafts queued yet.</p>
+          <p className="text-fg-muted text-xs max-w-sm">
+            Enable your newsletter and set how many drafts to keep ready on the Account page — drafts will
+            appear here for you to review, edit and approve.
+          </p>
+        </div>
+        {skippedSection}
       </div>
     )
   }
@@ -345,6 +440,7 @@ export default function NewsletterQueue(
             )}
           </div>
         ))}
+        {skippedSection}
       </div>
 
       {/* Editor + preview */}

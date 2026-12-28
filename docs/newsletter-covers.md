@@ -626,3 +626,24 @@ release train. That leaves the republish guard and the other publish fixes in pl
 tests, for example because one release shipped them together, `git revert` is the only rollback.
 Never redeploy v0.199.1 or older while edition 17 is `approved`; those releases have neither the
 second Next nor the guard.
+
+## Skipped editions are hidden, and restorable
+
+`PUT /user/newsletter-draft` with `action: "skip"` sets the edition to `skipped` (terminal for the
+queue, the publish gate and the planner's slot count). Skipped editions are **hidden** from the
+queue's `editions` and returned apart as `skipped_editions` (id, title, subtitle, slot; newest slot
+first, capped at 50) on `GET /user/newsletter-draft`. The queue shows them behind a collapsed
+"Show skipped (N)" toggle, reachable even when the skip emptied the queue.
+
+`action: "restore"` is the undo. Invariants:
+
+- **It sets `draft`, never `approved`.** A restored edition is a plain draft: it publishes only
+  under `auto_publish_newsletters`, never past a `fact_hold`, and its cover still needs approval.
+  Edit fields sent with a restore are ignored.
+- **Only a `skipped` edition restores** (409 otherwise), and the write is conditional on that
+  status (`update_newsletter_edition(..., only_if_status="skipped")`), so a restore can never
+  downgrade an edition that was approved or published in between. A foreign edition id is a 404.
+- **A slot that has already passed is moved** to the next open one (the slot after the latest any
+  edition covers), so a restored draft is not published late the moment it returns.
+- Restoring can push the queue above `max_queued_drafts`; the top-up only ever adds, so nothing is
+  generated or removed because of it.

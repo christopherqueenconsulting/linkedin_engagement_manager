@@ -3208,11 +3208,14 @@ export interface paths {
          *
          *     A cover leaves here as a URL and its filesystem path is popped — the SPA must never be handed
          *     a server path for an asset it only ever renders.
+         *
+         *     `skipped_editions` are the user's skipped editions, hidden from `editions` and listed apart so
+         *     a mis-click on Skip can be undone (`PUT` with `action: "restore"`).
          */
         get: operations["get_newsletter_draft_endpoint_api_user_newsletter_draft_get"];
         /**
          * Update Newsletter Draft Endpoint
-         * @description Edit a queued edition, and optionally approve or skip it.
+         * @description Edit a queued edition, and optionally approve, skip or restore it.
          *
          *     An unrecognised `action` maps to no status change, so it saves the fields rather than
          *     publishing on a typo. Ownership is checked against the edition's own `user_id` — a foreign
@@ -3221,6 +3224,13 @@ export interface paths {
          *     When a title/subtitle edit lands on an AI-generated cover, the cover is re-briefed from the
          *     updated opening text (issue #1287). The old AI cover file is removed, a new generation is
          *     queued, and the result still lands `pending_review` — the hard-approval gate is unchanged.
+         *
+         *     `restore` undoes a skip and does nothing else: the edition returns to `draft` — never `approved`,
+         *     so it behaves like any other draft (it publishes only under `auto_publish_newsletters`, and never
+         *     past a `fact_hold`) — and any edit fields in the body are ignored. Only a `skipped` edition can be
+         *     restored (409 otherwise), and the write is conditional on that status. A slot that has already
+         *     passed is moved to the next open one, so a restored draft is never published late the moment it
+         *     returns.
          */
         put: operations["update_newsletter_draft_endpoint_api_user_newsletter_draft_put"];
         post?: never;
@@ -6538,13 +6548,15 @@ export interface components {
             max_queued_drafts: number;
             /** Next Publish */
             next_publish: string | null;
+            /** Skipped Editions */
+            skipped_editions: components["schemas"]["SkippedNewsletterEdition"][];
         };
         /**
          * NewsletterDraftRequest
          * @description Body of `PUT /user/newsletter-draft`.
          *
-         *     `action` is `save` (fields only), `approve` or `skip`; anything else maps to no status change, so an unknown
-         *     action saves rather than publishing.
+         *     `action` is `save` (fields only), `approve`, `skip` or `restore` (a skipped edition back to `draft`); anything
+         *     else maps to no status change, so an unknown action saves rather than publishing.
          */
         NewsletterDraftRequest: {
             /**
@@ -7664,6 +7676,20 @@ export interface components {
             resolved?: boolean | null;
             /** Session Token */
             session_token: string;
+        };
+        /**
+         * SkippedNewsletterEdition
+         * @description One skipped edition, listed apart from the queue so a mis-click on Skip can be restored.
+         */
+        SkippedNewsletterEdition: {
+            /** Id */
+            id: number;
+            /** Scheduled For */
+            scheduled_for: string | null;
+            /** Subtitle */
+            subtitle: string | null;
+            /** Title */
+            title: string | null;
         };
         /**
          * StepUpVerifyRequest

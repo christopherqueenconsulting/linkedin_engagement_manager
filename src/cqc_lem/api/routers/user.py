@@ -192,6 +192,7 @@ from cqc_lem.utilities.db import (
     get_open_group_post_draft,
     get_or_create_reply_inbound_token,
     get_pending_newsletter_editions,
+    get_skipped_newsletter_editions,
     get_pin_lockout,
     get_post_content,
     get_post_coverage_counts,
@@ -729,8 +730,8 @@ class NewsletterSettingsRequest(BaseModel):
 class NewsletterDraftRequest(BaseModel):
     """Body of `PUT /user/newsletter-draft`.
 
-    `action` is `save` (fields only), `approve` or `skip`; anything else maps to no status change, so an unknown
-    action saves rather than publishing.
+    `action` is `save` (fields only), `approve`, `skip` or `restore` (a skipped edition back to `draft`); anything
+    else maps to no status change, so an unknown action saves rather than publishing.
     """
 
     session_token: str
@@ -2817,6 +2818,9 @@ def get_newsletter_draft_endpoint(session_token: str) -> ResponseModel[dict[str,
 
     A cover leaves here as a URL and its filesystem path is popped — the SPA must never be handed
     a server path for an asset it only ever renders.
+
+    `skipped_editions` are the user's skipped editions, hidden from `editions` and listed apart so
+    a mis-click on Skip can be undone (`PUT` with `action: "restore"`).
     """
     user_id = _main.get_session_user_id(session_token)
     if not user_id:
@@ -2833,8 +2837,13 @@ def get_newsletter_draft_endpoint(session_token: str) -> ResponseModel[dict[str,
     anchor = get_latest_edition_scheduled_for(user_id)
     next_pub = _compute_next_publish(user_id, anchor=anchor)
     settings = get_newsletter_settings(user_id)
+    skipped = get_skipped_newsletter_editions(user_id)
+    for e in skipped:
+        if e.get("scheduled_for") is not None:
+            e["scheduled_for"] = _main._utc_iso(e["scheduled_for"])
     return ResponseModel(status_code=200, detail={
         "editions": editions,
+        "skipped_editions": skipped,
         "next_publish": _main._utc_iso(next_pub),
         "max_queued_drafts": settings.get("max_queued_drafts", 1),
         "generate_lead_days": settings.get("generate_lead_days", 3),
@@ -2867,9 +2876,28 @@ def _should_rebrief_cover(existing: dict, request: "NewsletterDraftRequest") -> 
     return new_title != existing_title or new_subtitle != existing_subtitle
 
 
+def _restore_skipped_newsletter_edition(user_id: int, existing: dict) -> ResponseModel[str]:
+    """Put a skipped edition back in the review queue as a plain `draft` (never `approved`)."""
+    from datetime import datetime as _dt, timezone as _tz
+
+    if existing.get("status") != "skipped":
+        raise HTTPException(status_code=409, detail="Only a skipped edition can be restored")
+    slot = existing.get("scheduled_for")
+    new_slot = None
+    if slot is not None and slot <= _dt.now(_tz.utc).replace(tzinfo=None):
+        # Naive UTC both sides. Next slot after the latest ANY edition covers, so uq_user_slot holds.
+        new_slot = _compute_next_publish(user_id, anchor=get_latest_edition_scheduled_for(user_id))
+    if not update_newsletter_edition(existing["id"], user_id, status="draft",
+                                     scheduled_for=new_slot, only_if_status="skipped"):
+        raise HTTPException(status_code=409, detail="Could not restore — the edition is no longer skipped")
+    log_info("Restored skipped newsletter edition", user_id=user_id, edition_id=existing["id"],
+             action_type="newsletter_restore")
+    return ResponseModel(status_code=200, detail="Newsletter draft restored")
+
+
 @router.put("/newsletter-draft")
 def update_newsletter_draft_endpoint(request: NewsletterDraftRequest) -> ResponseModel[str]:
-    """Edit a queued edition, and optionally approve or skip it.
+    """Edit a queued edition, and optionally approve, skip or restore it.
 
     An unrecognised `action` maps to no status change, so it saves the fields rather than
     publishing on a typo. Ownership is checked against the edition's own `user_id` — a foreign
@@ -2878,6 +2906,13 @@ def update_newsletter_draft_endpoint(request: NewsletterDraftRequest) -> Respons
     When a title/subtitle edit lands on an AI-generated cover, the cover is re-briefed from the
     updated opening text (issue #1287). The old AI cover file is removed, a new generation is
     queued, and the result still lands `pending_review` — the hard-approval gate is unchanged.
+
+    `restore` undoes a skip and does nothing else: the edition returns to `draft` — never `approved`,
+    so it behaves like any other draft (it publishes only under `auto_publish_newsletters`, and never
+    past a `fact_hold`) — and any edit fields in the body are ignored. Only a `skipped` edition can be
+    restored (409 otherwise), and the write is conditional on that status. A slot that has already
+    passed is moved to the next open one, so a restored draft is never published late the moment it
+    returns.
     """
     user_id = _main.get_session_user_id(request.session_token)
     if not user_id:
@@ -2885,6 +2920,8 @@ def update_newsletter_draft_endpoint(request: NewsletterDraftRequest) -> Respons
     existing = get_newsletter_edition(request.edition_id)
     if not existing or existing.get("user_id") != user_id:
         raise HTTPException(status_code=404, detail="Edition not found")
+    if request.action == "restore":
+        return _restore_skipped_newsletter_edition(user_id, existing)
     status = {"approve": "approved", "skip": "skipped"}.get(request.action)  # None for 'save'
     rebrief = _should_rebrief_cover(existing, request)
     if not update_newsletter_edition(request.edition_id, user_id, title=request.title,

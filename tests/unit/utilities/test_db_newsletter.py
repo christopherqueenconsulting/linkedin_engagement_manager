@@ -314,6 +314,69 @@ class TestEditions:
         # (title, subtitle, subject, format, hook_style, opening_line, blueprint, body, status, scheduled_for, id, user_id)
         assert params == (None, None, None, None, None, None, None, None, "approved", None, 4, 1)
 
+    def test_get_skipped_editions_scoped_lean_and_newest_first(self, fake_cursor):
+        rows = [{"id": 9, "title": "A", "subtitle": None, "scheduled_for": None}]
+        conn, cur = fake_cursor(fetch_all=rows)
+        with patch("cqc_lem.platform.db.connection.get_db_connection", return_value=conn):
+            from cqc_lem.utilities.db import get_skipped_newsletter_editions
+            assert get_skipped_newsletter_editions(1) == rows
+        sql, params = cur.execute.call_args[0]
+        assert "status = 'skipped'" in sql and "user_id = %s" in sql
+        assert "ORDER BY scheduled_for DESC" in sql
+        assert "body" not in sql  # lean: the list only has to be recognisable
+        assert params == (1, 50)
+
+    def test_get_skipped_editions_db_error_is_empty(self, fake_cursor):
+        import mysql.connector
+        conn, _ = fake_cursor(execute_error=mysql.connector.Error("boom"))
+        with patch("cqc_lem.platform.db.connection.get_db_connection", return_value=conn):
+            from cqc_lem.utilities.db import get_skipped_newsletter_editions
+            assert get_skipped_newsletter_editions(1) == []
+
+    def test_a_skipped_edition_is_not_in_the_review_queue_or_the_count(self, fake_cursor):
+        """Skipped stays terminal for every queue reader: only draft/approved are 'pending'."""
+        from cqc_lem.utilities.db import (
+            count_pending_newsletter_editions,
+            get_pending_newsletter_editions,
+        )
+        for fn in (get_pending_newsletter_editions, count_pending_newsletter_editions):
+            conn, cur = fake_cursor()
+            with patch("cqc_lem.platform.db.connection.get_db_connection", return_value=conn):
+                fn(1)
+            assert "status IN ('draft', 'approved')" in cur.execute.call_args[0][0]
+
+    def test_the_publish_gate_is_unchanged_for_a_restored_draft(self, fake_cursor):
+        """A restored edition is a plain `draft`, gated exactly like any other.
+
+        Due only under auto_publish_newsletters and never past a fact_hold; a still-skipped one is
+        not selectable at all.
+        """
+        from datetime import datetime
+        conn, cur = fake_cursor()
+        with patch("cqc_lem.platform.db.connection.get_db_connection", return_value=conn):
+            from cqc_lem.utilities.db import get_editions_due_to_publish
+            get_editions_due_to_publish(datetime(2026, 7, 1))
+        sql = cur.execute.call_args[0][0]
+        assert "skipped" not in sql
+        assert "e.status = 'approved'" in sql
+        assert "e.status = 'draft' AND e.fact_hold IS NULL" in sql
+        assert "COALESCE(s.auto_publish_newsletters, 0) = 1" in sql
+
+    def test_update_only_if_status_guards_the_write(self, fake_cursor):
+        conn, cur = fake_cursor(rowcount=1)
+        with patch("cqc_lem.platform.db.connection.get_db_connection", return_value=conn):
+            from cqc_lem.utilities.db import update_newsletter_edition
+            assert update_newsletter_edition(4, 1, status="draft", only_if_status="skipped") is True
+        sql, params = cur.execute.call_args[0]
+        assert sql.endswith("WHERE id = %s AND user_id = %s AND status = %s")
+        assert params[-3:] == (4, 1, "skipped")
+
+    def test_update_only_if_status_no_match_is_false(self, fake_cursor):
+        conn, _ = fake_cursor(rowcount=0)
+        with patch("cqc_lem.platform.db.connection.get_db_connection", return_value=conn):
+            from cqc_lem.utilities.db import update_newsletter_edition
+            assert update_newsletter_edition(4, 1, status="draft", only_if_status="skipped") is False
+
     def test_update_persists_subject(self, fake_cursor):
         conn, cur = fake_cursor(rowcount=1)
         with patch("cqc_lem.platform.db.connection.get_db_connection", return_value=conn):
