@@ -156,6 +156,11 @@ class TestNewsletterSubscribers:
 
 
 class TestNewsletterDraft:
+    @pytest.fixture(autouse=True)
+    def _no_skipped_by_default(self):
+        with patch("cqc_lem.api.routers.user.get_skipped_newsletter_editions", return_value=[]):
+            yield
+
     def test_get_returns_editions_and_next_publish(self, api_client):
         from datetime import datetime
         editions = [{"id": 4, "title": "T", "subtitle": "S", "body": "B", "status": "draft",
@@ -227,6 +232,107 @@ class TestNewsletterDraft:
                 "session_token": _SESSION, "edition_id": 4, "action": "skip"})
         assert resp.status_code == 200
         assert upd.call_args.kwargs["status"] == "skipped"
+
+    def test_get_lists_skipped_editions_apart_from_the_queue(self, api_client):
+        """Skipped editions are HIDDEN from `editions` and listed in `skipped_editions` (UTC 'Z')."""
+        from datetime import datetime
+        skipped = [{"id": 8, "title": "Oops", "subtitle": None,
+                    "scheduled_for": datetime(2026, 7, 1, 13, 0, 0)}]
+        settings = {"publish_day": 1, "publish_hour": 9, "cadence": "weekly", "last_published_at": None,
+                    "max_queued_drafts": 1, "generate_lead_days": 3}
+        with patch("cqc_lem.api.main.get_session_user_id", return_value=_USER), \
+             patch("cqc_lem.api.routers.user.get_pending_newsletter_editions", return_value=[]), \
+             patch("cqc_lem.api.routers.user.get_skipped_newsletter_editions",
+                   return_value=skipped) as got, \
+             patch("cqc_lem.api.routers.user.get_latest_edition_scheduled_for", return_value=None), \
+             patch("cqc_lem.api.routers.user.get_newsletter_settings", return_value=settings), \
+             patch("cqc_lem.api.routers.user.get_user_timezone", return_value="UTC"):
+            resp = api_client.get(f"/api/user/newsletter-draft?session_token={_SESSION}")
+        assert resp.status_code == 200
+        detail = resp.json()["detail"]
+        got.assert_called_once_with(_USER)  # the session user's own, never a caller-supplied id
+        assert detail["editions"] == []
+        assert detail["skipped_editions"] == [
+            {"id": 8, "title": "Oops", "subtitle": None, "scheduled_for": "2026-07-01T13:00:00Z"}]
+
+    def test_put_restore_returns_a_skipped_edition_to_draft_never_approved(self, api_client):
+        from datetime import datetime, timedelta
+        future = datetime.utcnow() + timedelta(days=3)
+        existing = {"id": 4, "user_id": _USER, "status": "skipped", "scheduled_for": future}
+        with patch("cqc_lem.api.main.get_session_user_id", return_value=_USER), \
+             patch("cqc_lem.api.routers.user.get_newsletter_edition", return_value=existing), \
+             patch("cqc_lem.api.routers.user.update_newsletter_edition", return_value=True) as upd:
+            resp = api_client.put("/api/user/newsletter-draft", json={
+                "session_token": _SESSION, "edition_id": 4, "action": "restore",
+                # edit fields on a restore are ignored: it undoes the skip and nothing else
+                "title": "ignored", "body": "ignored", "scheduled_datetime": "2020-01-01T00:00:00"})
+        assert resp.status_code == 200
+        assert upd.call_args.args == (4, _USER)
+        assert upd.call_args.kwargs == {"status": "draft", "scheduled_for": None,
+                                        "only_if_status": "skipped"}
+
+    def test_put_restore_moves_a_passed_slot_to_the_next_open_one(self, api_client):
+        """A restored draft is moved off a slot that already passed.
+
+        Left there, under auto-publish it would go out late the moment it came back.
+        """
+        from datetime import datetime, timedelta
+        past = datetime.utcnow() - timedelta(days=2)
+        next_slot = datetime.utcnow() + timedelta(days=9)
+        existing = {"id": 4, "user_id": _USER, "status": "skipped", "scheduled_for": past}
+        with patch("cqc_lem.api.main.get_session_user_id", return_value=_USER), \
+             patch("cqc_lem.api.routers.user.get_newsletter_edition", return_value=existing), \
+             patch("cqc_lem.api.routers.user.get_latest_edition_scheduled_for",
+                   return_value=past) as latest, \
+             patch("cqc_lem.api.routers.user._compute_next_publish", return_value=next_slot) as nxt, \
+             patch("cqc_lem.api.routers.user.update_newsletter_edition", return_value=True) as upd:
+            resp = api_client.put("/api/user/newsletter-draft", json={
+                "session_token": _SESSION, "edition_id": 4, "action": "restore"})
+        assert resp.status_code == 200
+        nxt.assert_called_once_with(_USER, anchor=past)
+        latest.assert_called_once_with(_USER)
+        assert upd.call_args.kwargs["scheduled_for"] == next_slot
+        assert upd.call_args.kwargs["status"] == "draft"
+
+    @pytest.mark.parametrize("status", ["draft", "approved", "published", "failed"])
+    def test_put_restore_refuses_an_edition_that_is_not_skipped(self, api_client, status):
+        """Restore on a live edition would downgrade it (approved/published -> draft): 409, no write."""
+        existing = {"id": 4, "user_id": _USER, "status": status, "scheduled_for": None}
+        with patch("cqc_lem.api.main.get_session_user_id", return_value=_USER), \
+             patch("cqc_lem.api.routers.user.get_newsletter_edition", return_value=existing), \
+             patch("cqc_lem.api.routers.user.update_newsletter_edition") as upd:
+            resp = api_client.put("/api/user/newsletter-draft", json={
+                "session_token": _SESSION, "edition_id": 4, "action": "restore"})
+        assert resp.status_code == 409
+        upd.assert_not_called()
+
+    def test_put_restore_lost_race_is_409(self, api_client):
+        existing = {"id": 4, "user_id": _USER, "status": "skipped", "scheduled_for": None}
+        with patch("cqc_lem.api.main.get_session_user_id", return_value=_USER), \
+             patch("cqc_lem.api.routers.user.get_newsletter_edition", return_value=existing), \
+             patch("cqc_lem.api.routers.user.update_newsletter_edition", return_value=False):
+            resp = api_client.put("/api/user/newsletter-draft", json={
+                "session_token": _SESSION, "edition_id": 4, "action": "restore"})
+        assert resp.status_code == 409
+        # False has two causes (status changed, or uq_user_slot taken): the copy must be true for both.
+        assert "changed" in resp.json()["detail"] and "slot was just taken" in resp.json()["detail"]
+        assert "no longer skipped" not in resp.json()["detail"]
+
+    def test_put_restore_foreign_edition_is_404(self, api_client):
+        existing = {"id": 4, "user_id": _USER + 1, "status": "skipped", "scheduled_for": None}
+        with patch("cqc_lem.api.main.get_session_user_id", return_value=_USER), \
+             patch("cqc_lem.api.routers.user.get_newsletter_edition", return_value=existing), \
+             patch("cqc_lem.api.routers.user.update_newsletter_edition") as upd:
+            resp = api_client.put("/api/user/newsletter-draft", json={
+                "session_token": _SESSION, "edition_id": 4, "action": "restore"})
+        assert resp.status_code == 404
+        upd.assert_not_called()
+
+    def test_put_restore_401(self, api_client):
+        with patch("cqc_lem.api.main.get_session_user_id", return_value=None):
+            resp = api_client.put("/api/user/newsletter-draft", json={
+                "session_token": "bad", "edition_id": 4, "action": "restore"})
+        assert resp.status_code == 401
 
     def test_put_save_leaves_status_none(self, api_client):
         with patch("cqc_lem.api.main.get_session_user_id", return_value=_USER), \

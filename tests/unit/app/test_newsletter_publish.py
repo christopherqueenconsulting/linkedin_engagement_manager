@@ -86,6 +86,15 @@ class TestAutoPublishEdition:
         assert "not publishable" in result
         gp.assert_not_called()
 
+    def test_a_skipped_edition_is_never_published(self):
+        """A skipped edition stays out of the publish path; only a restore (-> draft) re-enters it."""
+        from cqc_lem.app.engagement.newsletter import auto_publish_edition
+        with patch(f"{_NL}.get_newsletter_edition", return_value={"user_id": 1, "status": "skipped"}), \
+             patch(f"{_NL}.get_current_profile") as gp:
+            result = auto_publish_edition.run(edition_id=9)
+        assert "not publishable" in result
+        gp.assert_not_called()
+
     def test_skips_when_missing(self):
         from cqc_lem.app.engagement.newsletter import auto_publish_edition
         with patch(f"{_NL}.get_newsletter_edition", return_value=None), \

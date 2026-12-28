@@ -257,6 +257,23 @@ def get_pending_newsletter_editions(user_id: int) -> list:
     except mysql.connector.Error as err:
         log_error("Could not get pending newsletter editions", exc=err, user_id=user_id)
         return []
+def get_skipped_newsletter_editions(user_id: int, limit: int = 50) -> list:
+    """The user's skipped editions, newest slot first — the "Skipped" list the queue hides by default.
+
+    Lean on purpose (no body, no cover): the list only has to let the author recognise an edition
+    and restore it, and the full row is a draft again once restored. Capped, so a long history of
+    skips cannot bloat the queue response.
+    """
+    try:
+        with db_cursor(dictionary=True) as cursor:
+            cursor.execute(
+                "SELECT id, title, subtitle, scheduled_for FROM newsletter_editions "
+                "WHERE user_id = %s AND status = 'skipped' "
+                "ORDER BY scheduled_for DESC LIMIT %s", (user_id, limit))
+            return cursor.fetchall()
+    except mysql.connector.Error as err:
+        log_error("Could not get skipped newsletter editions", exc=err, user_id=user_id)
+        return []
 def get_latest_edition_scheduled_for(user_id: int) -> "datetime | None":
     """The latest slot already covered by ANY edition (any status), so the next slot never re-covers it."""
     try:
@@ -273,8 +290,13 @@ def update_newsletter_edition(edition_id: int, user_id: int, title: str = None,
                               status: str = None, subject: str = None,
                               edition_format: str = None, hook_style: str = None,
                               opening_line: str = None, blueprint: dict = None,
-                              scheduled_for=None) -> bool:
-    """Update only the provided fields on an edition, scoped to its owner (COALESCE-style)."""
+                              scheduled_for=None, only_if_status: str = None) -> bool:
+    """Update only the provided fields on an edition, scoped to its owner (COALESCE-style).
+
+    `only_if_status` makes the write conditional on the edition CURRENTLY holding that status, and
+    then a no-op match returns False — so a restore can never overwrite an edition that was approved
+    or published between the read and the write.
+    """
     try:
         with db_cursor(commit=True) as cursor:
             scheduled_for = to_naive_utc(scheduled_for)
@@ -286,11 +308,11 @@ def update_newsletter_edition(edition_id: int, user_id: int, title: str = None,
                 "opening_line = COALESCE(%s, opening_line), blueprint = COALESCE(%s, blueprint), "
                 "body = COALESCE(%s, body), status = COALESCE(%s, status), "
                 "scheduled_for = COALESCE(%s, scheduled_for) "
-                "WHERE id = %s AND user_id = %s",
+                "WHERE id = %s AND user_id = %s" + (" AND status = %s" if only_if_status else ""),
                 (title, subtitle, subject, edition_format, hook_style, opening_line,
                  json.dumps(blueprint) if blueprint else None, body, status, scheduled_for,
-                 edition_id, user_id))
-            return cursor.rowcount >= 0
+                 edition_id, user_id) + ((only_if_status,) if only_if_status else ()))
+            return cursor.rowcount > 0 if only_if_status else cursor.rowcount >= 0
     except mysql.connector.Error as err:
         log_error(f"Could not update newsletter edition {edition_id}", exc=err)
         return False

@@ -116,6 +116,10 @@ export type NewsletterEdition = Editable<
   'id' | 'title' | 'subtitle' | 'body' | 'status' | 'scheduled_for'
 >
 
+/** One skipped edition, listed apart from the queue so a mis-click on Skip can be undone. Lean on
+ *  purpose: restoring turns it back into a draft, which the queue then reads in full. */
+export type SkippedNewsletterEdition = NonNullable<NewsletterDraftPayload['skipped_editions']>[number]
+
 /** The review queue. `next_publish` is the slot AFTER the last edition already queued — when a NEW
  *  draft would go out, not when the next send is. */
 export type NewsletterDraft = Editable<NewsletterDraftPayload, 'editions' | 'next_publish'>

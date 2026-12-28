@@ -468,6 +468,15 @@ class NewsletterEdition(BaseModel):
     fact_hold: Optional[str]
 
 
+class SkippedNewsletterEdition(BaseModel):
+    """One skipped edition, listed apart from the queue so a mis-click on Skip can be restored."""
+
+    id: int
+    title: Optional[str]
+    subtitle: Optional[str]
+    scheduled_for: Optional[str]
+
+
 class NewsletterDraftDetail(BaseModel):
     """`detail` of `GET /user/newsletter-draft`.
 
@@ -480,6 +489,7 @@ class NewsletterDraftDetail(BaseModel):
     """
 
     editions: List[NewsletterEdition]
+    skipped_editions: List[SkippedNewsletterEdition]
     next_publish: Optional[str]
     max_queued_drafts: int
     generate_lead_days: int
