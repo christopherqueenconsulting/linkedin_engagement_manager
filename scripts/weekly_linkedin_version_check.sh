@@ -137,6 +137,15 @@ open_pr(){  # mirror the bump into the repo via an EPHEMERAL worktree — never 
     git commit -q -m "fix(linkedin): bump LI_API_VERSION to $version [weekly version check]" \
         -m "Opened by scripts/weekly_linkedin_version_check.sh after probing LinkedIn for the live version window, passing the unit suite, and smoke-testing the bump on the box." >>"$LOG" 2>&1 \
         || { log "no repo diff to PR"; exit 0; }
+    # LEM_NO_PUSH=1 (the deploy user: no GitHub credential): save the commit as a findings patch and
+    # stop. An ea-lem run on the dev checkout opens the PR from it.
+    if [ "${LEM_NO_PUSH:-}" = "1" ]; then
+      mkdir -p "$DIR/findings" \
+        && git format-patch -1 --stdout > "$DIR/findings/auto-li-api-version.patch" 2>>"$LOG" \
+        && log "LEM_NO_PUSH: findings patch written, no push or PR" \
+        || log "LEM_NO_PUSH: findings patch FAILED"
+      exit 0
+    fi
     git push -q -u origin auto/li-api-version >>"$LOG" 2>&1
     gh pr create --base main --head auto/li-api-version \
        --title "fix(linkedin): bump LI_API_VERSION to $version" \

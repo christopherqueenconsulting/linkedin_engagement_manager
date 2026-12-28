@@ -99,6 +99,15 @@ open_pr(){  # $1=branch $2=title $3=body $4=mutate-fn (runs inside the worktree,
     "$mutate" "$wt" || exit 1
     git commit -q -m "$title" \
         -m "Opened by scripts/weekly_model_check.sh." >>"$LOG" 2>&1 || { log "no repo diff to PR ($branch)"; exit 0; }
+    # LEM_NO_PUSH=1 (the deploy user: no GitHub credential): save the commit as a findings patch and
+    # stop. An ea-lem run on the dev checkout opens the PR from it.
+    if [ "${LEM_NO_PUSH:-}" = "1" ]; then
+      mkdir -p "$DIR/findings" \
+        && git format-patch -1 --stdout > "$DIR/findings/${branch//\//-}.patch" 2>>"$LOG" \
+        && log "LEM_NO_PUSH: findings patch written ($branch), no push or PR" \
+        || log "LEM_NO_PUSH: findings patch FAILED ($branch)"
+      exit 0
+    fi
     # The branch is bot-owned and recreated from origin/main every run, so a stale remote head is
     # replaced rather than left to fail the push (which used to drop the PR silently).
     git push -q -u origin "$branch" >>"$LOG" 2>&1 || git push -q -f -u origin "$branch" >>"$LOG" 2>&1
