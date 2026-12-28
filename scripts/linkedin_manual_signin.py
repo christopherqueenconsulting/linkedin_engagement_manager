@@ -24,6 +24,7 @@ debug node or account busy). ``2`` is argparse's own "bad arguments", for exampl
 """
 
 import argparse
+import inspect
 import json
 import sys
 import time
@@ -230,6 +231,9 @@ def pause_line() -> str:
 
 def sign_in_and_save(user_id: int, minutes: int) -> None:
     """Run the gates, open Chrome, wait for the person, save once, and always close Chrome."""
+    # The script is piped into the deployed image, which may predate the certificate check.
+    if "verify_tls" not in inspect.signature(selenium_util.get_docker_driver).parameters:
+        raise Refused("tls_verify_unsupported")
     require_breaker_closed()
     if debug_node_sessions():
         raise Refused("debug_node_busy")
@@ -242,7 +246,7 @@ def sign_in_and_save(user_id: int, minutes: int) -> None:
         try:
             driver = selenium_util.get_docker_driver(
                 user_id=user_id, session_name=SESSION_NAME, debug_required=True,
-                user_started=True, needs_images=True, headless=False)
+                user_started=True, needs_images=True, headless=False, verify_tls=True)
         except selenium_util.DebugNodeUnavailable:
             raise Refused("debug_node_unavailable") from None
         try:

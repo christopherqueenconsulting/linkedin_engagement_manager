@@ -86,11 +86,12 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
 
 1. **Get the owner's go-ahead for this run.** LinkedIn may ask for a security check, and in the worst
    case it may restrict the account. LEM cannot undo that.
-2. **Stay clear of deploys.** A deploy removes the pause
-   ([#3078](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3078))
-   and can close the browser. Releases ship at about 12 AM, 6 AM, 12 PM and 6 PM Eastern (standard
-   time), and a PR labelled `release:now` ships when it merges, so check that none is open. The
-   sign-in and both lane checks take over two hours.
+2. **Stay clear of deploys.** A deploy leaves a manual pause in place
+   ([#3078](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3078),
+   fixed), but it recreates the containers, which ends a running sign-in and can close the browser.
+   Releases ship at about 12 AM, 6 AM, 12 PM and 6 PM Eastern (standard time), and a PR labelled
+   `release:now` ships when it merges, so check that none is open. The sign-in and both lane checks
+   take over two hours.
 3. **Make sure nobody else can see the screen.** The owner types a password on it, and the viewer
    password is public (it is in this repo), so it protects nothing.
    - Two public hostnames reach this Chrome, and they are not the same thing:
@@ -100,8 +101,7 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
      | `lemvnc` | The noVNC screen of the debug node, the one node this script uses ([Selenium Grid](SELENIUM_GRID.md)) | **Yes, use this one.** It shows only that node's screen. |
      | `lemgrid` | The Selenium Grid console and hub, for every node (`docker-compose.grid.yml`). Its live view of a session shows the same screen. | Only if `lemvnc` does not load. Open the session named `Manual Sign-in` and no other. |
 
-     `lemvnc` is documented as behind Cloudflare Access ([Selenium debugging](SELENIUM_DEBUGGING.md)), and
-     both answered with its login on 2026-12-22. Who the Access policies let in is set in Cloudflare,
+     `lemvnc` is documented as behind Cloudflare Access ([Selenium debugging](SELENIUM_DEBUGGING.md)). Who the Access policies let in is set in Cloudflare,
      not in this repo: **the owner confirms that only they are on both.** Both must send a stranger to
      the Cloudflare Access login.
      Check both, every time:
@@ -156,23 +156,22 @@ breaker is different: if it is open or cannot be read, the script refuses, and t
      as it is and tell the owner. The sign-in can go ahead under it if at least 60 minutes are left. The
      lane check cannot, until the owner has ended that pause and `pause_on` prints `pause set: True`.
 
-**What "leave the pause on" means below.** Run `pause_on`. It sets a full 7 days, but **a deploy ends it
-sooner**: the deploy replaces this pause with its own and then lifts it (#3078), and every lane starts
-again. So until the owner decides what happens next, the operator who ran this test stays responsible for
-the pause. After every release window and every `release:now` merge:
+**What "leave the pause on" means below.** Run `pause_on`. It sets a full 7 days, and a deploy leaves
+that pause in place with its reason and remaining time (#3078). Until the owner decides what happens
+next, the operator who ran this test stays responsible for the pause. As a precaution, after every
+release window and every `release:now` merge:
 
-1. **Wait until the deploy has finished.** Before that, `pause_left` still shows the old pause, and the
-   deploy then removes it. Repeat this until every run for the new version says `completed`:
+1. **Wait until the deploy has finished.** Repeat this until every run for the new version says
+   `completed`:
 
    ```bash
    gh run list -R christopherqueenconsulting/linkedin_engagement_manager --workflow build-and-push.yml --limit 3
    ```
 
-   A release starts a few minutes after its merge and can have two runs, so first check that the new
-   version is listed.
 2. Run `pause_left`. If the reason is `manual: #3067 test`, the pause held. If it is `deploy`, the deploy
-   is still running: wait and check again. If there is no pause, run `pause_on` and tell the owner that
-   lanes may have run in between. If it is anything else, leave it and tell the owner.
+   is still running: wait and run it again. If it shows no reason, the pause ran out, was lifted, or
+   Redis cannot be read: find out which, tell the owner that lanes may have run, then run `pause_on`.
+   Leave any other reason as it is and tell the owner.
 
 Do step 2 as well if the VPS restarts or a step is cut off. After a restart, or in a new terminal, define
 the functions above again first. If the operator cannot keep doing that, they say so to the owner before
@@ -182,7 +181,8 @@ they stop. Only the owner decides to lift the pause (`lem "print(r.resume_automa
 
 **Only for the owner's own account (`--user-id 1`). Never run it for another user.** Check step 3
 above first. Then, on the VPS, from the root of a checkout that has the script
-(`ls scripts/linkedin_manual_signin.py`):
+(`ls scripts/linkedin_manual_signin.py`). The run needs a deployed release that has the
+certificate check, and refuses with `tls_verify_unsupported` otherwise:
 
 ```bash
 sudo docker exec -i celery_worker_selenium python - --user-id 1 < scripts/linkedin_manual_signin.py
@@ -198,7 +198,8 @@ To end it early, the owner closes the Chrome window in the viewer.
 2. Connect with the viewer password from [Selenium debugging](SELENIUM_DEBUGGING.md). You see Chrome on
    the LinkedIn sign-in page. If you see an empty desktop, tell the operator and type nothing. (If the
    address does not load, use the `lemgrid` session view, or the SSH tunnel described there.)
-3. Type your email and password yourself, in the email and password form. Do not use "Sign in with
+3. If Chrome shows a certificate warning, type nothing and tell the operator, who stops the run.
+   Otherwise type your email and password yourself, in the email and password form. Do not use "Sign in with
    Google" or a passkey. Sign in to the account LEM runs, and no other: the script saves whichever
    account is signed in.
 4. If "Keep me logged in" is shown, leave it on. Click **Sign in** once.
@@ -225,6 +226,7 @@ the pause on and note it on #3067.
 | `not saved: store_failed` | 1 | The sign-in worked but the save did not. Look for `Could not persist` in the log. |
 | `not saved: unknown_user` | 1 | No account email was found for that `--user-id`. |
 | `not saved: error_<type>` | 1 | Something unexpected failed. The log has a `Manual sign-in failed` line with the error type and code location. |
+| `not saved: tls_verify_unsupported` | 75 | No browser opened. The deployed release cannot verify certificates yet: wait for the release that ships this script. |
 | `not saved: breaker_open` or `breaker_unreadable` | 75 | No browser opened. Wait for the 429 breaker to clear. |
 | `not saved: debug_node_busy`, `debug_node_unavailable` or `debug_node_unreadable` | 75 | No browser opened. The debug node is in use, or could not be reached. |
 | `not saved: account_busy` or `account_lock_unavailable` | 75 | No browser opened. Another session holds the account, or its lock could not be taken. |
@@ -251,7 +253,7 @@ paste a log line or terminal output: the app's log lines name the proxy host.
 This lets one real lane run. Follow-ups starts on the hour, and only when a follow-up is due. It may
 send that follow-up, as it would on any other day.
 
-1. Wait at least 60 minutes, then run `pause_left`. If it shows 0 minutes, a deploy removed the pause or
+1. Wait at least 60 minutes, then run `pause_left`. If it shows 0 minutes, the pause ran out, was lifted, or
    Redis cannot be reached. Run `pause_on`, check that it prints `pause set: True`, and start the 60
    minutes again: a lane may have used the session.
 2. Two or three minutes before the hour, count the follow-ups that are due. Avoid 7 PM Eastern

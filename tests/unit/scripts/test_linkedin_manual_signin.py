@@ -1,6 +1,7 @@
 """Unit tests for the person-driven LinkedIn sign-in helper (scripts/linkedin_manual_signin.py)."""
 
 import importlib.util
+import inspect
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -87,6 +88,7 @@ def env(monkeypatch):
     monkeypatch.setattr(lms.selenium_util, "_take_account_session_lock", e.take_lock)
     e.take_lock.return_value = ("account-session:1", "token")
     monkeypatch.setattr(lms.selenium_util, "_release_account_session_lock", e.release_lock)
+    e.open.__signature__ = inspect.signature(lms.selenium_util.get_docker_driver)
     monkeypatch.setattr(lms.selenium_util, "get_docker_driver", e.open)
     e.persist.return_value = True
     monkeypatch.setattr(lms, "_persist_session_cookies", e.persist)
@@ -118,7 +120,15 @@ def test_success_saves_once_and_closes_the_browser(env, capsys):
 def test_browser_opens_as_a_lane_would_but_pinned_to_the_debug_node(env, capsys):
     run(env, capsys, SIGNED_IN)
     env.open.assert_called_once_with(user_id=1, session_name="Manual Sign-in", debug_required=True,
-                                     user_started=True, needs_images=True, headless=False)
+                                     user_started=True, needs_images=True, headless=False,
+                                     verify_tls=True)
+
+
+def test_an_image_without_the_certificate_check_opens_no_browser(env, capsys, monkeypatch):
+    monkeypatch.setattr(lms.selenium_util, "get_docker_driver", lambda user_id=None: None)
+    code, report, _ = run(env, capsys, SIGNED_IN)
+    assert (code, report["reason"]) == (75, "tls_verify_unsupported")
+    env.persist.assert_not_called()
 
 
 def test_chrome_has_a_window_for_the_person_to_use(env, capsys):
