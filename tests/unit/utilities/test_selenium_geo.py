@@ -27,6 +27,20 @@ def _run(user_id=None, geo=None, headless=False):
     return cdp_calls
 
 
+class TestTlsVerification:
+    @pytest.mark.parametrize("verify", [True, False])
+    def test_certificate_flags_follow_verify_tls(self, verify):
+        with patch(f"{_MOD}._wait_for_selenium_ready"), \
+             patch(f"{_MOD}.DEVICE_FARM_PROJECT_ARN", None), \
+             patch(f"{_MOD}.TEST_GRID_PROJECT_ARN", None), \
+             patch(f"{_MOD}.webdriver.Remote") as remote:
+            from cqc_lem.utilities.selenium_util import get_docker_driver
+            get_docker_driver(verify_tls=verify)
+        arguments = remote.call_args.kwargs["options"].arguments
+        assert ("--ignore-certificate-errors" in arguments) is not verify
+        assert ("--ignore-ssl-errors=yes" in arguments) is not verify
+
+
 class TestPerUserGeo:
     def test_applies_user_geo_timezone_locale(self):
         geo = {"latitude": 51.5, "longitude": -0.12, "timezone": "Europe/London",

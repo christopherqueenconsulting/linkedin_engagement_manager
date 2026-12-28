@@ -303,7 +303,7 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
                       user_id: int = None, lat: float = None, lng: float = None,
                       debug: bool = None, debug_required: bool = False,
                       needs_images: bool = False, demo_safe: bool = False,
-                      user_started: bool = False) -> webdriver.Remote:
+                      user_started: bool = False, verify_tls: bool = False) -> webdriver.Remote:
     """Open a Chrome session on the standalone-chrome container — the ONE way a driver is created.
 
     Everything that makes a session look like the user rather than a datacenter bot is applied here:
@@ -341,6 +341,9 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
     Selenium transport's choke point, so no LinkedIn lane can open a browser in demo mode.
     `demo_safe=True` is the exemption for a session that films our OWN SPA and never navigates to
     LinkedIn (the tutorial recorder); `test_demo_mode.py` pins who may pass it.
+
+    `verify_tls=True` keeps Chrome's certificate checks on, for a session a person types a password
+    into. The default stays off, as every lane runs.
 
     `user_started=True` is the explicit exemption from the session window (#2628) for a session
     the USER asked for (on-demand profile refresh); it is never inferred from the session name.
@@ -428,8 +431,9 @@ def get_docker_driver(headless: bool = True, session_name: str = "ChromeTests", 
     # to EVERY proxied session, the fastboot (`needs_images`) lanes included — #1774 needs `<img>`
     # load events to mount the app, never video or Chrome's own update/telemetry calls.
     options = getBaseOptions(block_images=bandwidth_saver, lean_network=proxy_saver)
-    options.add_argument("--ignore-ssl-errors=yes")
-    options.add_argument("--ignore-certificate-errors")
+    if not verify_tls:  # a session a person types a password into keeps Chrome's certificate checks
+        options.add_argument("--ignore-ssl-errors=yes")
+        options.add_argument("--ignore-certificate-errors")
     options.add_argument(f"--lang={user_locale}")
     if effective_proxy:
         apply_proxy(options, effective_proxy, user_id=user_id)
