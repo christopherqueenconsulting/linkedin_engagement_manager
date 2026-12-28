@@ -83,8 +83,8 @@ class TestProactiveWrapper:
 
 
 class TestOneLostInviteFilesOneIssue:
-    def test_the_dialog_with_no_send_button_escalates_exactly_once(self):
-        """End to end through the real core: the ONE escalating log is the owner's, with exc=."""
+    def test_the_dialog_with_no_send_button_warns_exactly_once(self):
+        """End to end through the real core: the ONE log is a warning, with exc=."""
         from cqc_lem.app.engagement import invites as ra
 
         def click(driver, wait, xpath, label, **kwargs):
@@ -105,6 +105,6 @@ class TestOneLostInviteFilesOneIssue:
             out = ra.invite_to_connect(1, "https://x/in/jane")
 
         assert INVITE_NOT_SENT_MESSAGE in out
-        log_error.assert_called_once()
-        assert isinstance(log_error.call_args.kwargs.get("exc"), Exception)
-        log_warning.assert_not_called()  # no second fingerprint for the same lost invite
+        log_warning.assert_called_once()  # #3112: a warning; repeats escalate via the recurrence rule
+        assert isinstance(log_warning.call_args.kwargs.get("exc"), Exception)
+        log_error.assert_not_called()  # no per-invite ERROR fingerprint for the same lost invite
