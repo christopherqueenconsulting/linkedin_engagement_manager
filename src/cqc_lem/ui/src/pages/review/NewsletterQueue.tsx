@@ -17,7 +17,7 @@ const prettyKey = (k: string) => k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.
 
 /** Skipped editions: hidden from the queue, but one click from coming back. Collapsed by default so
  *  a skip still clears the list. Restoring returns the edition to `draft` — never approved — so it
- *  still waits on the same approval as any other draft. */
+ *  is an ordinary draft again, gated exactly like any other (auto-publish only if the account opted in). */
 function SkippedEditions(
   { skipped, userTimezone, sessionToken, onRestored, onRestoreFailed }: {
     skipped: SkippedNewsletterEdition[]
