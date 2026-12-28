@@ -48,13 +48,13 @@ function SkippedEditions(
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="min-h-[44px] text-sm text-fg-muted hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-control px-1 transition-colors"
+        className="min-h-[44px] text-base text-fg-muted hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-control px-1 transition-colors"
       >
         <span aria-hidden="true">{open ? '▾' : '▸'} </span>Skipped ({skipped.length})
       </button>
       {open && (
         <div className="space-y-2">
-          <p className="text-xs text-fg-muted">
+          <p className="text-base text-fg-muted">
             Skipped editions are not published. Restore one to put it back in your drafts.
           </p>
           <ul className="space-y-2">
@@ -66,7 +66,7 @@ function SkippedEditions(
                     {' · '}
                     {e.scheduled_for ? formatInTimezone(e.scheduled_for, userTimezone) : 'Unscheduled'}
                   </span>
-                  <span className="block text-sm text-fg truncate" title={e.title ?? undefined}>
+                  <span className="block text-base text-fg truncate" title={e.title ?? undefined}>
                     {e.title || 'Untitled edition'}
                   </span>
                 </div>
@@ -75,7 +75,7 @@ function SkippedEditions(
                   onClick={() => restore.mutate(e.id)}
                   disabled={restore.isPending}
                   aria-label={`Restore ${e.title || `untitled edition #${e.id}`}`}
-                  className="shrink-0 min-h-[44px] px-4 bg-accent/5 text-accent rounded-panel text-sm font-semibold hover:bg-accent/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 transition-colors"
+                  className="shrink-0 min-h-[44px] px-4 bg-accent/5 text-accent rounded-panel text-base font-semibold hover:bg-accent/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 transition-colors"
                 >
                   Restore
                 </button>
@@ -663,7 +663,7 @@ export default function NewsletterQueue(
                 Save Draft
               </button>
               <button type="button" onClick={() => draftMutation.mutate('approve')} disabled={busy}
-                className="bg-accent text-white py-2 rounded-panel text-sm font-semibold hover:bg-accent/90 disabled:opacity-50 transition-colors">
+                className="bg-accent text-white py-2 rounded-panel text-sm font-semibold hover:bg-accent/90 focus-visible:outline-accent! disabled:opacity-50 transition-colors">
                 Approve &amp; Schedule
               </button>
             </div>
