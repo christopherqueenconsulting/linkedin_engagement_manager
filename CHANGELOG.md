@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.242.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.241.1...v0.242.0) (2026-12-28)
+
+
+### Features
+
+* **newsletter:** hide skipped editions and add a Restore to undo a skip ([#3119](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3119)) ([937539c](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/937539c423af790e218a99753f94d0fd44a29e0f))
+
 ## [0.241.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.241.0...v0.241.1) (2026-12-28)
 
 
