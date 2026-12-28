@@ -32,7 +32,7 @@ MIN_HEADROOM="${MIN_HEADROOM:-2}"
 # DRY_RUN=1 plans and runs the unit gate, but never writes .env, recreates containers, opens a
 # PR or emails — so the bump path can be rehearsed against prod safely.
 DRY_RUN="${DRY_RUN:-0}"
-mkdir -p "$DIR"
+mkdir -p "$DIR" || { echo "cannot create state directory $DIR" >&2; exit 1; }
 
 # Python with pytest (unit gate). Prefer the stable dev-checkout venv; fall back to poetry.
 _DEV_VENV_PY="/home/lem/linkedin_engagement_manager/.venv/bin/python"
@@ -40,6 +40,7 @@ if [ -x "$_DEV_VENV_PY" ]; then PY=("$_DEV_VENV_PY"); else PY=(poetry run python
 
 log(){ echo "[$(date -u +%FT%TZ)] $*" | tee -a "$LOG" >&2; }
 . "$(dirname "${BASH_SOURCE[0]}")/lib/app_container.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib/findings_patch.sh"
 APP_CONTAINER="${APP_CONTAINER:-$(active_api_container)}"  # never web_app — the nginx edge (#2160)
 # The serving API container must be RECREATED with the new .env for smoke() to read the bump off it.
 # `web_app` is left out: it is nginx with no env_file, so recreating it re-read nothing.
@@ -123,6 +124,8 @@ PY
 open_pr(){  # mirror the bump into the repo via an EPHEMERAL worktree — never touches the shared
             # dev checkout's branch/working tree (a human may be working there). $1=version
   local version="$1" wt; wt="$(mktemp -d /tmp/li-version-wt.XXXXXX)"
+  local note; note="$(mktemp)"
+  PR_NOTE="No PR was opened: the worktree could not be created."
   ( cd "$REPO" && git fetch -q origin main \
       && git worktree add -q -B auto/li-api-version "$wt" origin/main ) || { log "worktree add failed"; return 1; }
   (
@@ -134,16 +137,20 @@ open_pr(){  # mirror the bump into the repo via an EPHEMERAL worktree — never 
     "${PY[@]}" "$rewriter" --rewrite-repo-defaults "$wt" \
         --version "$version" >>"$LOG" 2>&1
     git add .env.example src/cqc_lem/utilities/env_constants.py
-    git commit -q -m "fix(linkedin): bump LI_API_VERSION to $version [weekly version check]" \
-        -m "Opened by scripts/weekly_linkedin_version_check.sh after probing LinkedIn for the live version window, passing the unit suite, and smoke-testing the bump on the box." >>"$LOG" 2>&1 \
-        || { log "no repo diff to PR"; exit 0; }
-    # LEM_NO_PUSH=1 (the deploy user: no GitHub credential): save the commit as a findings patch and
-    # stop. An ea-lem run on the dev checkout opens the PR from it.
+    git diff --cached --quiet && { log "no repo diff to PR"; exit 0; }
+    # A user with no git config still has to be able to commit the patch.
     if [ "${LEM_NO_PUSH:-}" = "1" ]; then
-      mkdir -p "$DIR/findings" \
-        && git format-patch -1 --stdout > "$DIR/findings/auto-li-api-version.patch" 2>>"$LOG" \
-        && log "LEM_NO_PUSH: findings patch written, no push or PR" \
-        || log "LEM_NO_PUSH: findings patch FAILED"
+      export GIT_AUTHOR_NAME="LEM weekly check" GIT_AUTHOR_EMAIL="noreply@localhost"
+      export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+    fi
+    git commit -q -m "fix(linkedin): bump LI_API_VERSION to $version [weekly version check]" \
+        -m "Opened by scripts/weekly_linkedin_version_check.sh after probing LinkedIn for the live version window, passing the unit suite, and smoke-testing the bump on the box." >>"$LOG" 2>&1 || exit 11
+    # LEM_NO_PUSH=1 (the deploy user: no GitHub credential): save the commit as a findings patch and
+    # stop. Someone with a credential opens the PR from it (docs/host-crons.md).
+    if [ "${LEM_NO_PUSH:-}" = "1" ]; then
+      patch="$(save_findings "$DIR" "auto-li-api-version" patch git format-patch -1 --stdout 2>>"$LOG")" || exit 11
+      log "LEM_NO_PUSH: findings patch written to $patch, no push or PR"
+      printf '%s' "$patch" >"$note"
       exit 0
     fi
     git push -q -u origin auto/li-api-version >>"$LOG" 2>&1
@@ -152,6 +159,20 @@ open_pr(){  # mirror the bump into the repo via an EPHEMERAL worktree — never 
        --body "Automated by the weekly LinkedIn API-version check. \`$version\` was probe-verified against the live API, the unit suite passed, and the bump was smoke-tested on the box before this PR. Production is already on it — this keeps the repo defaults in step." >>"$LOG" 2>&1 \
        && log "PR opened" || log "PR create skipped (maybe one already open)"
   )
+  local rc=$?
+  if [ "${LEM_NO_PUSH:-}" = "1" ]; then
+    if [ -s "$note" ]; then
+      PR_NOTE="No PR was opened: the findings patch is at $(cat "$note") and someone has to open the PR."
+    elif [ "$rc" -eq 0 ]; then
+      PR_NOTE="No PR was opened: the repo already matches."
+    else
+      PR_NOTE="No PR was opened and the findings patch FAILED, see $LOG."
+      alert "LinkedIn API-version check: $PR_NOTE"
+    fi
+    rm -f "$note"
+  else
+    PR_NOTE="PR opened to sync the repo defaults."
+  fi
   ( cd "$REPO" && git worktree remove --force "$wt" 2>/dev/null ) || true
 }
 
@@ -211,7 +232,7 @@ wait_healthy || log "warning: containers still reporting 'health: starting' afte
 if smoke "$TARGET"; then
   log "bump verified — keeping"
   open_pr "$TARGET"
-  alert "LinkedIn API version bumped ${CURRENT:-<unset>} -> $TARGET and verified live. Reason: $REASON. PR opened to sync the repo defaults."
+  alert "LinkedIn API version bumped ${CURRENT:-<unset>} -> $TARGET and verified live. Reason: $REASON. $PR_NOTE"
 else
   log "smoke FAILED — rolling back to $BK"
   priv cp -a "$BK" "$ENV_FILE"

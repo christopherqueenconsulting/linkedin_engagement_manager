@@ -67,6 +67,46 @@ its line keeps the `cd` and the wrapper keeps the caller's cwd.
 |---|---|---|
 | `0 3 * * *` | `cd /opt/lem && ./scripts/backup.sh >> logs/backup.log 2>&1` | deployed tag — `/opt/lem` **is** the checkout `deploy.sh` moves to each release tag |
 
+## `LEM_NO_PUSH=1`: a job user with no GitHub credential
+
+Off by default. Set it on the crontab line of `weekly_model_check.sh` or
+`weekly_linkedin_version_check.sh` when the job's user cannot push, together with `LEM_NO_SUDO=1`
+and two directories that user can write and the person opening the PR can read:
+`MODEL_CHECK_DIR` and `LI_VERSION_CHECK_DIR`. The user also needs write access to the checkout's
+`.git` (the job adds a worktree).
+
+```
+0 9 * * 0 LEM_NO_PUSH=1 LEM_NO_SUDO=1 MODEL_CHECK_DIR=<dir> <checkout>/scripts/run_at_deployed_tag.sh scripts/weekly_model_check.sh
+30 9 * * 0 LEM_NO_PUSH=1 LEM_NO_SUDO=1 LI_VERSION_CHECK_DIR=<dir> <checkout>/scripts/run_at_deployed_tag.sh scripts/weekly_linkedin_version_check.sh
+```
+
+Nothing is pushed, no PR or issue is opened, and the media benchmark loop is skipped. Each run
+leaves files in `<dir>/findings/`:
+
+| File | What it is |
+|---|---|
+| `auto-<branch>-<UTC>.patch` | the commit the PR would have carried |
+| `model-issues-<UTC>.json`, `provider-issues-<UTC>.json` | the plan to file issues from |
+
+**Who and when:** the operator with a GitHub credential reads `findings/` after each Sunday run.
+A model-swap patch must be merged before the next release, because `deploy.sh` resets `.litellm`
+and would bring the retired model back.
+
+**Opening the PR.** A patch is untrusted input: first run `git apply --stat <patch>` and continue
+only if it touches `.env.example`, `src/cqc_lem/utilities/env_constants.py`, `.litellm/`,
+`docs/model-benchmarks/` or `tests/unit/fixtures/ollama/tags.json`, then read the diff.
+
+```bash
+git fetch origin && git switch -c <branch> origin/main
+git am <patch>
+git push -u origin <branch> && gh pr create --base main --fill
+```
+
+For a plan file: `python scripts/model_health_check.py --file-issues --plan-file <file>`
+(`--file-provider-issues` for a provider plan). Delete or archive each file once it is handled.
+
+**Rollback:** remove `LEM_NO_PUSH` from the crontab line, or move the job back to `lem`.
+
 ## Install (owner, once)
 
 ```sh

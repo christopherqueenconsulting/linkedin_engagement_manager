@@ -34,11 +34,11 @@ REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 BOX_CFG="/opt/lem/.litellm/config.yaml"
 MAP="$REPO/.litellm/model_upgrades.yaml"
 SNAP="$REPO/.litellm/ollama_catalog_snapshot.json"
-DIR="/home/lem/model-check"
+DIR="${MODEL_CHECK_DIR:-/home/lem/model-check}"
 LOG="$DIR/model_check.log"
 COMPOSE="priv docker compose -f /opt/lem/docker-compose.yml -f /opt/lem/docker-compose.prod.yml"
 TIERS="lem-simple lem-medium lem-complex lem-router"
-mkdir -p "$DIR"
+mkdir -p "$DIR" || { echo "cannot create state directory $DIR" >&2; exit 1; }
 
 # Python with the `openai` client (for provider probes / config rewrite). Prefer the stable
 # dev-checkout venv; fall back to `poetry run` inside REPO if that venv is absent.
@@ -47,6 +47,7 @@ if [ -x "$_DEV_VENV_PY" ]; then PY=("$_DEV_VENV_PY"); else PY=(poetry run python
 
 log(){ echo "[$(date -u +%FT%TZ)] $*" | tee -a "$LOG" >&2; }
 . "$(dirname "${BASH_SOURCE[0]}")/lib/app_container.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib/findings_patch.sh"
 APP_CONTAINER="${APP_CONTAINER:-$(active_api_container)}"  # never web_app — the nginx edge (#2160)
 
 alert(){  # log + best-effort email to the admin; never fails the run
@@ -92,20 +93,27 @@ open_pr(){  # $1=branch $2=title $3=body $4=mutate-fn (runs inside the worktree,
             # dev checkout's branch/working tree (a human may be working there).
   local branch="$1" title="$2" body="$3" mutate="$4" wt
   wt="$(mktemp -d /tmp/model-upgrade-wt.XXXXXX)"
+  local note; note="$(mktemp)"
+  PR_NOTE="No PR was opened: the worktree could not be created."
   ( cd "$REPO" && git fetch -q origin main \
       && git worktree add -q -B "$branch" "$wt" origin/main ) || { log "worktree add failed ($branch)"; return 1; }
   (
     cd "$wt" || exit 1
     "$mutate" "$wt" || exit 1
-    git commit -q -m "$title" \
-        -m "Opened by scripts/weekly_model_check.sh." >>"$LOG" 2>&1 || { log "no repo diff to PR ($branch)"; exit 0; }
-    # LEM_NO_PUSH=1 (the deploy user: no GitHub credential): save the commit as a findings patch and
-    # stop. An ea-lem run on the dev checkout opens the PR from it.
+    git diff --cached --quiet && { log "no repo diff to PR ($branch)"; exit 0; }
+    # A user with no git config still has to be able to commit the patch.
     if [ "${LEM_NO_PUSH:-}" = "1" ]; then
-      mkdir -p "$DIR/findings" \
-        && git format-patch -1 --stdout > "$DIR/findings/${branch//\//-}.patch" 2>>"$LOG" \
-        && log "LEM_NO_PUSH: findings patch written ($branch), no push or PR" \
-        || log "LEM_NO_PUSH: findings patch FAILED ($branch)"
+      export GIT_AUTHOR_NAME="LEM weekly check" GIT_AUTHOR_EMAIL="noreply@localhost"
+      export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+    fi
+    git commit -q -m "$title" \
+        -m "Opened by scripts/weekly_model_check.sh." >>"$LOG" 2>&1 || exit 11
+    # LEM_NO_PUSH=1 (the deploy user: no GitHub credential): save the commit as a findings patch and
+    # stop. Someone with a credential opens the PR from it (docs/host-crons.md).
+    if [ "${LEM_NO_PUSH:-}" = "1" ]; then
+      patch="$(save_findings "$DIR" "${branch//\//-}" patch git format-patch -1 --stdout 2>>"$LOG")" || exit 11
+      log "LEM_NO_PUSH: findings patch written to $patch, no push or PR"
+      printf '%s' "$patch" >"$note"
       exit 0
     fi
     # The branch is bot-owned and recreated from origin/main every run, so a stale remote head is
@@ -114,6 +122,20 @@ open_pr(){  # $1=branch $2=title $3=body $4=mutate-fn (runs inside the worktree,
     gh pr create --base main --head "$branch" --title "$title" --body "$body" >>"$LOG" 2>&1 \
        && log "PR opened ($branch)" || log "PR create skipped ($branch; maybe one already open)"
   )
+  local rc=$?
+  if [ "${LEM_NO_PUSH:-}" = "1" ]; then
+    if [ -s "$note" ]; then
+      PR_NOTE="No PR was opened: the findings patch is at $(cat "$note") and someone has to open the PR."
+    elif [ "$rc" -eq 0 ]; then
+      PR_NOTE="No PR was opened: the repo already matches."
+    else
+      PR_NOTE="No PR was opened and the findings patch FAILED, see $LOG."
+      alert "Weekly model check ($branch): $PR_NOTE"
+    fi
+    rm -f "$note"
+  else
+    PR_NOTE="PR opened to make it durable."
+  fi
   ( cd "$REPO" && git worktree remove --force "$wt" 2>/dev/null ) || true
 }
 
@@ -201,7 +223,10 @@ if [ "$NSWAP" -gt 0 ]; then
     open_pr "auto/model-upgrade" "fix(litellm): auto-swap retired Ollama model(s)" \
       "Automated by the weekly model-health check. The replacement was verified against Ollama Cloud and every tier smoke-tested on the box before this PR." \
       mutate_swap
-    alert "Applied + verified $NSWAP model swap(s); PR opened to make it durable."
+    if [ "${LEM_NO_PUSH:-}" = "1" ]; then
+      PR_NOTE="$PR_NOTE Merge it before the next release: deploy.sh resets .litellm and would undo the swap."
+    fi
+    alert "Applied + verified $NSWAP model swap(s). $PR_NOTE"
   else
     log "smoke FAILED after swaps — rolling back to $BK"
     priv cp "$BK" "$BOX_CFG"; restart_litellm
@@ -279,11 +304,20 @@ import sys, json; print((json.load(sys.stdin).get('pr') or {}).get('body') or ''
     # snapshot PR opened just above makes those tags no longer "new", so the issue would be lost for
     # good rather than retried next week.
     PLANF="$(mktemp)"; printf '%s' "$CAT" >"$PLANF"
-    "${PY[@]}" scripts/model_health_check.py --file-issues --plan-file "$PLANF" >>"$LOG" 2>&1
-    RC=$?
-    rm -f "$PLANF"
-    # 0/2/3 are the planner's own nothing/actions/alerts codes — only anything else is a failure.
-    case "$RC" in 0|2|3) ;; *) log "issue filing failed (non-fatal, rc=$RC)";; esac
+    if [ "${LEM_NO_PUSH:-}" = "1" ]; then
+      if SAVED="$(save_findings "$DIR" model-issues json cat "$PLANF")"; then
+        alert "No issues were filed (LEM_NO_PUSH). The plan to file from is at $SAVED"
+      else
+        alert "No issues were filed (LEM_NO_PUSH) and the plan could not be saved, see $LOG"
+      fi
+      rm -f "$PLANF"
+    else
+      "${PY[@]}" scripts/model_health_check.py --file-issues --plan-file "$PLANF" >>"$LOG" 2>&1
+      RC=$?
+      rm -f "$PLANF"
+      # 0/2/3 are the planner's own nothing/actions/alerts codes — only anything else is a failure.
+      case "$RC" in 0|2|3) ;; *) log "issue filing failed (non-fatal, rc=$RC)";; esac
+    fi
   fi
 
   # ── model-tier benchmark: is the candidate any GOOD? (issue #721) ──────────────────────────
@@ -375,9 +409,18 @@ print(len(p['sunsets']), len(p['upgrades']), len(p['vanished']), int(bool(p['sna
   fi
   if [ "${NSUN:-0}" -gt 0 ] || [ "${NPUPG:-0}" -gt 0 ] || [ "${NPVAN:-0}" -gt 0 ]; then
     PPLANF="$(mktemp)"; printf '%s' "$PROV" >"$PPLANF"
-    "${PY[@]}" scripts/model_health_check.py --file-provider-issues --plan-file "$PPLANF" >>"$LOG" 2>&1
-    PRC=$?; rm -f "$PPLANF"
-    case "$PRC" in 0|2|3) ;; *) log "provider issue filing failed (non-fatal, rc=$PRC)";; esac
+    if [ "${LEM_NO_PUSH:-}" = "1" ]; then
+      if SAVED="$(save_findings "$DIR" provider-issues json cat "$PPLANF")"; then
+        alert "No issues were filed (LEM_NO_PUSH). The plan to file from is at $SAVED"
+      else
+        alert "No issues were filed (LEM_NO_PUSH) and the plan could not be saved, see $LOG"
+      fi
+      rm -f "$PPLANF"
+    else
+      "${PY[@]}" scripts/model_health_check.py --file-provider-issues --plan-file "$PPLANF" >>"$LOG" 2>&1
+      PRC=$?; rm -f "$PPLANF"
+      case "$PRC" in 0|2|3) ;; *) log "provider issue filing failed (non-fatal, rc=$PRC)";; esac
+    fi
   fi
 fi
 
@@ -387,6 +430,8 @@ fi
 # run is spend-capped by BENCHMARK_MAX_SPEND_USD inside benchmark_models.py.
 if [ "${BENCHMARK_ENABLED:-false}" != "true" ]; then
   log "model-eval loop: BENCHMARK_ENABLED not set — skipping"
+elif [ "${LEM_NO_PUSH:-}" = "1" ]; then
+  log "model-eval loop: skipped under LEM_NO_PUSH (it lists and comments on PRs)"
 else
   MEDIA_RESULTS="$("${PY[@]}" scripts/model_eval_loop.py --state "$DIR/model-eval-state.json" \
       --results-dir "$DIR" --repo-dir "$REPO" 2>>"$LOG")"
