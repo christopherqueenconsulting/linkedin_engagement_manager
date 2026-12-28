@@ -1277,6 +1277,114 @@ _SEND_INVITE_XPATHS = ('//button[contains(@aria-label,"Send invitation")]',
                        _SEND_WITHOUT_NOTE_XPATH)
 
 
+# Fallback rungs for the Send control (2026-12-28; locators unverified against the live DOM — the
+# `li_at` was rejected, so no probe could run). Every one is scoped to the OPEN DIALOG, never the
+# page, and matches the control's WHOLE visible text or `aria-label` (or, for the two long labels
+# only, an `aria-label` prefix such as "Send invitation to <name>"): a control whose label names a
+# different action or entity is never pressed (#1012).
+# Only a dialog that is the INVITE dialog (it says "invitation" / "Add a note", or holds the note
+# field) counts, so another open dialog's bare `Send` can never answer (#1012).
+_SEND_FALLBACK_DIALOG_XPATH = (
+    "//*[(@role='dialog' or @role='alertdialog' or self::dialog) and "
+    "(contains(normalize-space(.),'invitation') or contains(normalize-space(.),'Add a note') "
+    "or .//textarea)]")
+_SEND_FALLBACK_PREFIX_LABELS = ("Send invitation", "Send without a note")
+_SEND_FALLBACK_NOTE_ORDER = ("Send invitation", "Send now", "Send", "Send without a note")
+
+
+def _send_fallback_labels(with_note: bool) -> "tuple[str, ...]":
+    """The fallback Send labels, the one this dialog state most likely wants first."""
+    if with_note:
+        return _SEND_FALLBACK_NOTE_ORDER
+    return ("Send without a note",) + tuple(
+        label for label in _SEND_FALLBACK_NOTE_ORDER if label != "Send without a note")
+
+
+def _send_fallback_xpath(label: str) -> str:
+    """XPath for a button-ish element INSIDE the dialog whose whole text/aria-label is `label`."""
+    clauses = [f"normalize-space(.)='{label}'", f"normalize-space(@aria-label)='{label}'"]
+    if label in _SEND_FALLBACK_PREFIX_LABELS:
+        clauses.append(f"starts-with(normalize-space(@aria-label),'{label}')")
+    return (f"{_SEND_FALLBACK_DIALOG_XPATH}//*[(self::button or @role='button') "
+            f"and ({' or '.join(clauses)})]")
+
+
+def _scoped_dialog_control(driver, labels: "tuple[str, ...]"):
+    """The first control INSIDE an open dialog whose whole label is one of `labels`, else None."""
+    for container in find_deep_elements(driver, _CONNECT_DIALOG_CONTAINER_CSS,
+                                        visible_only=True, limit=3):
+        controls = find_deep_elements(driver, _CONNECT_DIALOG_CONTROL_CSS, visible_only=True,
+                                      limit=60, root=container)
+        for wanted in labels:
+            for control in controls:
+                if element_label(control) == wanted:
+                    return control
+    return None
+
+
+def _click_send_fallback(driver, user_id: int, with_note: bool) -> "tuple[bool, Exception | None]":
+    """Press the dialog's Send control by role + visible text, light DOM then shadow roots.
+
+    No waits: the dialog is already proven open, so a miss here is a miss, and every rung before this
+    one has already spent its timeout. Returns `(clicked, last_error)`.
+    """
+    last_error: Exception = None
+    labels = _send_fallback_labels(with_note)
+    for label in labels:
+        try:
+            candidates = driver.find_elements(By.XPATH, _send_fallback_xpath(label))
+        except WebDriverException as e:
+            last_error = e
+            continue
+        for element in candidates:
+            try:
+                if not element.is_displayed():
+                    continue
+                element.click()
+                log_info("Found Send Connection Button by role/text fallback and clicked it")
+                return True, None
+            except WebDriverException as e:  # stale or intercepted: try the next candidate
+                last_error = e
+
+    # DIALOG-SCOPED ONLY, never the document-wide fallback `_deep_dialog_control` allows: a bare
+    # `Send` is a label a feed card and a messaging form also carry (#1012).
+    exact = tuple(label.lower() for label in labels)
+    for attempt in range(2):
+        send = _scoped_dialog_control(driver, exact)
+        if send is None:
+            break
+        try:
+            send.click()
+            log_info("Found Send Connection Button by exact label in the dialog's shadow root "
+                     "and clicked it")
+            return True, None
+        except StaleElementReferenceException as e:
+            last_error = e
+            if attempt == 0:
+                continue
+        except WebDriverException as e:
+            last_error = e
+            break
+    return False, last_error
+
+
+_NAME_TAIL_RE = re.compile(r"\b(to|for|with)\b .*$")
+
+
+def _dialog_control_labels(driver, limit: int = 12) -> "list[str]":
+    """The labels the open dialog's controls answer to — evidence for the next locator grounding.
+
+    Carried on the miss warning as context (not in its message, so the dedup key stays stable). Never
+    raises: this is diagnostics on a path that is already failing.
+    """
+    try:
+        labels = (element_label(c) for c in _dialog_control_candidates(driver))
+        # "send invitation to <member name>" carries a third party's name: keep the verb, drop the rest.
+        return [_NAME_TAIL_RE.sub(r"\1 …", label)[:40] for label in labels if label][:limit]
+    except Exception:
+        return []
+
+
 def _submit_connect_invite(driver, wait, user_id: int, with_note: bool) -> bool:
     """Click Send on the open Connect dialog. False only when NEITHER Send affordance is clickable,
     which loses the invite outright — logged as a warning that escalates on repeat (#3112).
@@ -1329,13 +1437,23 @@ def _submit_connect_invite(driver, wait, user_id: int, with_note: bool) -> bool:
             last_error = e
             break
 
+    # Last rungs of the chain (2026-12-28): the same dialog's controls by ROLE and VISIBLE TEXT
+    # rather than by a `<button aria-label=...>` shape, for a rotation that renders Send as a
+    # `role=button` element or labels it plainly `Send` / `Send now`. Everything above ran first, so
+    # a dialog that still answers to the old shapes behaves exactly as before.
+    clicked, fallback_error = _click_send_fallback(driver, user_id, with_note)
+    if clicked:
+        return True
+    last_error = fallback_error or last_error
+
     # A WARNING, not an error (#3112): the caller counts this toward the miss streak, whose hold
     # is the brake (#3096), and the FAILURE row it writes is the record of the lost invite. An
     # ERROR with exc= filed a grouped TimeoutException per lost invite even while the hold was
     # doing its job. A run of them that outlasts the hold still escalates (once is a warning,
     # repeatedly is a defect).
     log_warning("Failed to send the connection request (no Send button on the open Connect dialog)",
-                exc=last_error, user_id=user_id, action_type="invite_connect")
+                exc=last_error, user_id=user_id, action_type="invite_connect",
+                dialog_controls=_dialog_control_labels(driver))
     return False
 
 

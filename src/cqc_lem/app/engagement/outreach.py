@@ -3017,6 +3017,62 @@ DM_COMPOSER_ATTEMPTS = int(os.getenv("DM_COMPOSER_ATTEMPTS", "3"))
 _DM_COMPOSER_SETTLE_SECONDS = 1.5
 
 
+# Fallback rungs for the composer (2026-12-28; locators unverified against the live DOM — the
+# `li_at` was rejected, so no probe could run). The class-name XPath above rots with LinkedIn's
+# `msg-*` classes; these name the editor the way a person does — by its role and its label — the
+# same approach `message_thread._MESSAGE_EDITOR_JS` takes. The compose screen is the full-page one
+# `open_addressed_composer` just proved addressed, so there is one editor to find.
+_DM_EDITOR_DEEP_CSS = "[contenteditable='true'], [role='textbox'], textarea"
+_DM_EDITOR_LABEL_ATTRIBUTES = ("aria-label", "aria-placeholder", "placeholder", "data-placeholder")
+_DM_EDITOR_LABEL_RE = re.compile(r"\bmessage\b", re.IGNORECASE)
+_DM_EDITOR_EXCLUDE_RE = re.compile(r"search", re.IGNORECASE)
+
+
+def _is_dm_editor(element: WebElement) -> bool:
+    """Whether `element` is labelled as a message editor (and is not a messaging SEARCH box)."""
+    try:
+        label = " ".join(element.get_attribute(name) or "" for name in _DM_EDITOR_LABEL_ATTRIBUTES)
+    except WebDriverException:
+        return False
+    return bool(_DM_EDITOR_LABEL_RE.search(label)) and not _DM_EDITOR_EXCLUDE_RE.search(label)
+
+
+def _find_dm_composer(driver: WebDriver, wait) -> "WebElement | None":
+    """The DM composer's editable element — the class-name XPath first, then role/label fallbacks.
+
+    The original XPath keeps its place and its wait, so a page that still matches it behaves exactly
+    as before. Only a miss (its `TimeoutException`, or None) falls through, to a visible
+    `contenteditable` / `role=textbox` / `textarea` whose own label says "message", shadow roots
+    included. When every rung misses, the ORIGINAL timeout is what propagates, so the caller's
+    "Send button not found" handling and its log level are unchanged.
+    """
+    primary_error: TimeoutException = None
+    try:
+        box = get_element_wait_retry(driver, wait, _DM_COMPOSER_XPATH, 'Finding Message Box',
+                                     max_try=1)
+        if box is not None:
+            return box
+    except TimeoutException as e:
+        primary_error = e
+
+    editors = [el for el in find_deep_elements(driver, _DM_EDITOR_DEEP_CSS, limit=40)
+               if _is_dm_editor(el)]
+    if len(editors) == 1:
+        # INFO, not DEBUG: prod runs at INFO, and this line is the only way an operator can tell the
+        # blind fallback answered. INFO never escalates.
+        log_info("Message composer found by role/label fallback", action_type="dm")
+        return editors[0]
+    if len(editors) > 1:
+        # More than one message editor on the page (a docked overlay bubble for ANOTHER thread beside
+        # the addressed composer) cannot be told apart by label, and typing into the wrong one is a
+        # message to a stranger (#1012). Sending nothing is recoverable; that is not.
+        log_info(f"{len(editors)} message editors on the page; not guessing which is the addressed "
+                 "composer", action_type="dm")
+    if primary_error is not None:
+        raise primary_error
+    return None
+
+
 def _type_dm_into_composer(driver: WebDriver, wait, message: str) -> None:
     """Clear the composer and type the message, re-finding the box on every attempt.
 
@@ -3029,8 +3085,7 @@ def _type_dm_into_composer(driver: WebDriver, wait, message: str) -> None:
     attempts = max(1, DM_COMPOSER_ATTEMPTS)
     for attempt in range(attempts):
         try:
-            box = get_element_wait_retry(driver, wait, _DM_COMPOSER_XPATH, 'Finding Message Box',
-                                         max_try=1)
+            box = _find_dm_composer(driver, wait)
             if box is None:
                 raise NoSuchElementException("no message composer to type into")
             # Select All then Delete — `clear()` does not work on a contenteditable.
