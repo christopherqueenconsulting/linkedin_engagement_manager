@@ -420,6 +420,29 @@ class TestCommentOnPostTaskIdempotency:
                                        comment_text="hi")
         release.assert_called_once_with(1, "https://x/feed/update/1/")
 
+    def test_missing_session_cookie_defers_without_an_error(self):
+        # #3121: a rejected li_at raises LinkedInSessionMissing out of login; that is a self-clearing
+        # back-off, so it must release the claim and log DEBUG, never log_error.
+        from cqc_lem.app.engagement import feed as ra
+        from cqc_lem.utilities.linkedin.rate_limit import LinkedInSessionMissing
+        missing = LinkedInSessionMissing("Not signed in: stored LinkedIn session cookie was rejected.")
+        with patch(f"{_FEED}.skip_browser_lane", return_value=None), \
+             patch(f"{_FEED}.has_user_commented_on_post_url", return_value=False), \
+             patch(f"{_FEED}.has_commented_post", return_value=False), \
+             patch(f"{_FEED}.claim_post_for_comment", return_value=True), \
+             patch(f"{_FEED}.release_post_claim") as release, \
+             patch(f"{_FEED}.get_user_password_pair_by_id", return_value=("e@x", "pw")), \
+             patch(f"{_FEED}.quit_gracefully") as quit_, \
+             patch(f"{_FEED}.get_driver_wait_pair", return_value=(MagicMock(), MagicMock())), \
+             patch(f"{_FEED}.login_to_linkedin", side_effect=missing), \
+             patch(f"{_FEED}.log_error") as err:
+            result = ra.comment_on_post.run(user_id=1, post_link="https://x/feed/update/1/",
+                                            comment_text="hi")
+        err.assert_not_called()
+        release.assert_called_once_with(1, "https://x/feed/update/1/")
+        quit_.assert_called_once()
+        assert result.startswith("Skipped")
+
 
 class TestFeedFunnelAndFallback:
     def test_funnel_recorded(self):
