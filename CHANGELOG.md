@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.242.1](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.242.0...v0.242.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **engagement:** defer comment_on_post on a refused login instead of log_error ([#3121](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3121)) ([a9f435d](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/a9f435d698aeb7ffb86dc8a434693166edfd4c50))
+* **engagement:** defer comment_on_post on a refused login instead of log_error (closes [#3121](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3121)) ([#3122](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/issues/3122)) ([a9f435d](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/commit/a9f435d698aeb7ffb86dc8a434693166edfd4c50))
+
 ## [0.242.0](https://github.com/christopherqueenconsulting/linkedin_engagement_manager/compare/v0.241.1...v0.242.0) (2026-12-28)
 
 
