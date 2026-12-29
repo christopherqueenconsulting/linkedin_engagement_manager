@@ -300,18 +300,10 @@ model_list:
       request_timeout: 120
       rpm: 50
 
-  # ── TTS: tutorial voice-over (issue #505). tts-1 is the cheapest useful option
-  # ($15 / 1M characters) and streams straight back as mp3 bytes.
-  # tts-1 shuts down 2027-01-06 and its named successor is realtime-only, so this is NOT a
-  # model-name swap: docs/model-benchmarks/README.md, "lem-tts successor" (#2258).
-  - model_name: lem-tts
-    litellm_params:
-      model: openai/tts-1
-      api_key: os.environ/OPENAI_API_KEY
-
-  # tts-1's named successor, reachable ONLY over /v1/realtime (a websocket), never /audio/speech.
-  # The DEFAULT voice-over provider since #2258 (TUTORIAL_TTS_PROVIDER=openai-realtime);
-  # lem-tts stays on tts-1 only as the revert path until its 2027-01-06 sunset.
+  # ── TTS: tutorial voice-over (issue #505). The old `lem-tts` (tts-1) alias is retired (#3046):
+  # tts-1 shuts down 2027-01-06. Its named successor is reachable ONLY over /v1/realtime
+  # (a websocket), never /audio/speech. The DEFAULT voice-over provider since #2258
+  # (TUTORIAL_TTS_PROVIDER=openai-realtime); docs/model-benchmarks/README.md, "lem-tts successor".
   - model_name: lem-tts-realtime
     litellm_params:
       model: openai/gpt-realtime-2.1-mini

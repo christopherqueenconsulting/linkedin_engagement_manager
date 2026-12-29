@@ -338,31 +338,23 @@ class TestScriptGeneration:
 
 
 class TestVoiceOver:
-    def test_openai_provider_writes_audio_and_bills_the_characters(self, tmp_path, monkeypatch):
+    def test_retired_openai_provider_value_narrates_through_realtime(self, tmp_path, monkeypatch):
+        """`TUTORIAL_TTS_PROVIDER=openai` (tts-1, retired #3046) must not fail a render."""
         monkeypatch.setattr(vt, "TUTORIAL_TTS_PROVIDER", "openai")
         out = str(tmp_path / "seg.mp3")
-        response = SimpleNamespace(content=b"mp3-bytes")
-        with patch("cqc_lem.utilities.ai.client.client.audio.speech.create",
-                   return_value=response) as create, \
+        with patch(f"{_MOD}._tts_realtime", side_effect=_fake_tts_realtime) as rt, \
              patch(f"{_MOD}.track_media_cost") as track:
-            vt.synthesize_segment("hello there", out)
-        written = Path(out).read_bytes()
-        assert written == b"mp3-bytes"
-        assert create.call_args.kwargs["model"] == "lem-tts"
-        kind, provider, usd = track.call_args[0]
-        assert (kind, provider) == ("audio", "openai")
-        assert usd == pytest.approx(0.015 * len("hello there") / 1000)
+            usd = vt.synthesize_segment("hello there", out)
+        rt.assert_called_once_with("hello there", out)
+        assert usd == pytest.approx(0.001)
+        kind, provider, billed = track.call_args[0]
+        assert (kind, provider, billed) == ("audio", "openai-realtime", usd)
+        assert track.call_args.kwargs["model"] == "lem-tts-realtime"
         assert track.call_args.kwargs["feature"] == "marketing"
 
-    def test_openai_write_to_file_wrapper_is_used_when_present(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(vt, "TUTORIAL_TTS_PROVIDER", "openai")
-        out = str(tmp_path / "seg.mp3")
-        response = MagicMock()
-        response.write_to_file.side_effect = lambda p: Path(p).write_bytes(b"x")
-        with patch("cqc_lem.utilities.ai.client.client.audio.speech.create",
-                   return_value=response), patch(f"{_MOD}.track_media_cost"):
-            vt.synthesize_segment("hi", out)
-        response.write_to_file.assert_called_once_with(out)
+    def test_the_openai_speech_path_is_gone(self):
+        assert not hasattr(vt, "_tts_openai")
+        assert not hasattr(vt, "TUTORIAL_TTS_MODEL")
 
     def test_elevenlabs_provider_posts_to_the_premium_api(self, tmp_path, monkeypatch):
         monkeypatch.setattr(vt, "TUTORIAL_TTS_PROVIDER", "elevenlabs")
@@ -388,18 +380,18 @@ class TestVoiceOver:
         from cqc_lem.utilities import env_constants
         assert env_constants.TUTORIAL_TTS_PROVIDER == "openai-realtime"
 
-    def test_cost_rates_differ_per_provider(self):
-        assert vt.tts_cost_usd(1000, "openai") == pytest.approx(0.015)
+    def test_per_character_cost_is_the_elevenlabs_rate(self):
         assert vt.tts_cost_usd(1000, "elevenlabs") == pytest.approx(0.15)
         assert vt.tts_cost_usd(0) == 0.0
 
-    def test_synthesize_segment_returns_what_it_billed(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(vt, "TUTORIAL_TTS_PROVIDER", "openai")
-        with patch("cqc_lem.utilities.ai.client.client.audio.speech.create",
-                   return_value=SimpleNamespace(content=b"x")), \
+    def test_elevenlabs_segment_returns_what_it_billed(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(vt, "TUTORIAL_TTS_PROVIDER", "elevenlabs")
+        monkeypatch.setattr(vt, "ELEVENLABS_API_KEY", "k")
+        monkeypatch.setattr(vt, "ELEVENLABS_VOICE_ID", "v1")
+        with patch("requests.post", return_value=MagicMock(content=b"x")), \
              patch(f"{_MOD}.track_media_cost") as track:
             usd = vt.synthesize_segment("hello", str(tmp_path / "seg.mp3"))
-        assert usd == track.call_args[0][2] == pytest.approx(0.015 * 5 / 1000)
+        assert usd == track.call_args[0][2] == pytest.approx(0.15 * 5 / 1000)
 
 
 def _realtime_events(*events):
@@ -670,11 +662,17 @@ class TestYouTubePublish:
             assert vt.publish_to_youtube(str(tmp_path / "a.mp4"), "t", "d") is None
 
 
+def _fake_tts_realtime(text, out_path):
+    """Stands in for `_tts_realtime`: writes a stub mp3 and returns a non-zero USD."""
+    Path(out_path).write_bytes(b"mp3")
+    return 0.001
+
+
 class TestProduceTutorial:
     def _patched(self, monkeypatch, duration="4.0"):
         monkeypatch.setattr(vt.shutil, "which", lambda name: f"/usr/bin/{name}")
-        # These tests mock the `audio.speech` path; the default is the websocket realtime one.
-        monkeypatch.setattr(vt, "TUTORIAL_TTS_PROVIDER", "openai")
+        # These tests mock `_tts_realtime`, the default voice-over path.
+        monkeypatch.setattr(vt, "TUTORIAL_TTS_PROVIDER", "openai-realtime")
         element = MagicMock()
         element.text = "Powerful Features"
         return element
@@ -715,8 +713,7 @@ class TestProduceTutorial:
              patch("cqc_lem.utilities.selenium_util.find_first", return_value=element), \
              patch("cqc_lem.utilities.ai.ai_helper._call_llm",
                    return_value=_llm_response(_script_json(segments))), \
-             patch("cqc_lem.utilities.ai.client.client.audio.speech.create",
-                   return_value=SimpleNamespace(content=b"mp3")), \
+             patch(f"{_MOD}._tts_realtime", side_effect=_fake_tts_realtime), \
              patch("subprocess.run", side_effect=_fake_ffmpeg("4.0")), \
              patch("requests.post", side_effect=[preflight, token, session]), \
              patch("requests.put", return_value=done), \
@@ -762,7 +759,7 @@ class TestProduceTutorial:
         with patch("cqc_lem.utilities.selenium_util.get_docker_driver", return_value=_driver()), \
              patch("cqc_lem.utilities.selenium_util.find_first", return_value=None), \
              patch("cqc_lem.utilities.ai.ai_helper._call_llm") as call, \
-             patch("cqc_lem.utilities.ai.client.client.audio.speech.create") as tts:
+             patch(f"{_MOD}._tts_realtime") as tts:
             with pytest.raises(vt.TutorialCaptureError):
                 vt.produce_tutorial()
         call.assert_not_called()
@@ -774,7 +771,7 @@ class TestProduceTutorial:
         with patch("cqc_lem.utilities.selenium_util.get_docker_driver", return_value=_driver()), \
              patch("cqc_lem.utilities.selenium_util.find_first", return_value=element), \
              patch("cqc_lem.utilities.ai.ai_helper._call_llm", return_value=_llm_response(raw)), \
-             patch("cqc_lem.utilities.ai.client.client.audio.speech.create") as tts:
+             patch(f"{_MOD}._tts_realtime") as tts:
             with pytest.raises(vt.TutorialGuardrailError):
                 vt.produce_tutorial()
         tts.assert_not_called()
@@ -789,7 +786,7 @@ class TestProduceTutorial:
                    return_value=_token_response(400, {"error": "invalid_grant"})), \
              patch("cqc_lem.utilities.selenium_util.get_docker_driver") as get_driver, \
              patch("cqc_lem.utilities.ai.ai_helper._call_llm") as call, \
-             patch("cqc_lem.utilities.ai.client.client.audio.speech.create") as tts:
+             patch(f"{_MOD}._tts_realtime") as tts:
             assert vt.produce_tutorial() is None
         get_driver.assert_not_called()
         call.assert_not_called()
@@ -804,8 +801,7 @@ class TestProduceTutorial:
              patch("cqc_lem.utilities.selenium_util.find_first", return_value=element), \
              patch("cqc_lem.utilities.ai.ai_helper._call_llm",
                    return_value=_llm_response(_script_json(3))), \
-             patch("cqc_lem.utilities.ai.client.client.audio.speech.create",
-                   return_value=SimpleNamespace(content=b"mp3")), \
+             patch(f"{_MOD}._tts_realtime", side_effect=_fake_tts_realtime), \
              patch("subprocess.run", side_effect=_fake_ffmpeg("4.0")), \
              patch("requests.post") as post:
             record = vt.produce_tutorial()
@@ -822,8 +818,7 @@ class TestProduceTutorial:
              patch("cqc_lem.utilities.selenium_util.find_first", return_value=element), \
              patch("cqc_lem.utilities.ai.ai_helper._call_llm",
                    return_value=_llm_response(_script_json(3))), \
-             patch("cqc_lem.utilities.ai.client.client.audio.speech.create",
-                   return_value=SimpleNamespace(content=b"mp3")), \
+             patch(f"{_MOD}._tts_realtime", side_effect=_fake_tts_realtime), \
              patch("subprocess.run", side_effect=_fake_ffmpeg("4.0")), \
              patch("requests.post", side_effect=OSError("network down")):
             record = vt.produce_tutorial()
