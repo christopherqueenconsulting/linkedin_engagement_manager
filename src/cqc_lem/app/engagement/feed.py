@@ -458,6 +458,14 @@ def comment_on_post(self, user_id: int, post_link: str, comment_text: str):
         # The login spent this session on a warm-up: release the claim so the re-queued run can use it.
         release_post_claim(user_id, post_link)
         raise
+    except LinkedInRateLimited as e:
+        # Login refused: the 429 breaker, a pause, a challenge cooldown, or no usable li_at
+        # (`LinkedInSessionMissing`, #3121). Self-clearing and already reported where it was
+        # detected, so DEBUG — log_error here filed a defect per comment while a cookie was stale.
+        release_post_claim(user_id, post_link)
+        log_debug(f"Comment skipped — LinkedIn login refused: {e}", user_id=user_id,
+                  post_id=post_link, action_type="comment")
+        method_result = f"Skipped — rate limited: {e}"
     except Exception as e:
         # Nothing posted (login/compose failure) — release the claim so a later run can retry.
         release_post_claim(user_id, post_link)
