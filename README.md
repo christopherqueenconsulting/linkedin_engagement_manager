@@ -1,8 +1,25 @@
 # LinkedIn Engagement Manager (LEM)
 
+**Status:** Live in production. Health and running version: `/api/app-info` on the hosted app (https://lem.christopherqueenconsulting.com/api/app-info).
+
 ## Overview
 
-LinkedIn Engagement Manager (LEM) is an automated solution for managing engagement and post interactions on LinkedIn. It builds a 30-day content plan, publishes AI-generated posts (text, carousels, native video, native PDF documents) around peak hours, and runs the day-to-day engagement — feed commenting, replies, direct messages, and follow-ups — on your behalf. All content is AI-generated via a LiteLLM proxy, passes through quality gates (a slop lint and an authenticity score, with content-quality telemetry underneath), and can flow through a preview/approval workflow before publishing. Engagement is shaped by per-user targeting, voice/tone, and daily-cap preferences.
+Staying visible on LinkedIn means posting on a schedule and answering people promptly, and most professionals cannot keep that up by hand. LEM does the routine part. It builds a 30-day content plan, publishes AI-generated posts (text, carousels, native video, native PDF documents) around peak hours, and runs the day-to-day engagement — feed commenting, replies, direct messages, and follow-ups — on your behalf. All content is AI-generated via a LiteLLM proxy, passes through quality gates (a slop lint and an authenticity score, with content-quality telemetry underneath), and can flow through a preview/approval workflow before publishing. Engagement is shaped by per-user targeting, voice/tone, and daily-cap preferences.
+
+## How it works
+
+```mermaid
+flowchart LR
+    UI[React SPA] --> API[FastAPI]
+    API --> DB[(MySQL)]
+    Beat[Celery beat] --> Q[Redis queue]
+    Q --> W[Celery workers]
+    W --> DB
+    W --> LLM[LiteLLM proxy] --> Models[LLM providers]
+    W --> Sel[Selenium Chrome] --> LI[LinkedIn]
+```
+
+The API and React SPA hold each user's preferences and the approval queue. Celery beat schedules the work, and workers generate content through the LiteLLM proxy. Selenium workers then act on LinkedIn through the user's own proxy and session. Everything runs in one Docker Compose stack.
 
 ## Key Features
 
@@ -214,5 +231,17 @@ View test results in the GitHub Actions tab of the repository.
 ## Contributing
 We welcome contributions to the project. Please submit a pull request with clear documentation of any changes. All required checks above must pass before review. See `CONTRIBUTING.md`.
 
+## Limits
+
+- LEM drives LinkedIn through a browser, not an official posting API, so LinkedIn layout changes can break a lane until its selectors are updated.
+- A LinkedIn browser session needs the user's own proxy; without one, LEM opens no LinkedIn session.
+- It does not guarantee reach, replies or leads. Caps and pacing keep activity modest on purpose.
+- Generated content is a draft until it passes the quality gates and, where the user enables it, manual approval.
+- Docker Compose on a single host is the only supported deployment.
+
 ## License
 MIT License.
+
+---
+
+Built and maintained by [Christopher Queen Consulting](https://github.com/christopherqueenconsulting).
